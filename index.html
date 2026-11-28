@@ -352,7 +352,7 @@ const Undo = {
 // =====================================================================
 // Settings (the "config" record) and defaults
 // =====================================================================
-const UNIT_TYPES = { main: 'Main branch', large: 'Large branch', outlet: 'Outlet / small branch', franchise: 'Franchise', restaurant: 'Restaurant' };
+const UNIT_TYPES = { main: 'Main branch', large: 'Large branch', outlet: 'Small branch / outlet', franchise: 'Franchise', restaurant: 'Restaurant' };
 const MODEL_TYPES = { small_branch: { name: 'Small branch', unitType: 'outlet' }, large_branch: { name: 'Large branch', unitType: 'large' }, small_franchise: { name: 'Small franchise', unitType: 'franchise' }, large_franchise: { name: 'Large franchise', unitType: 'franchise' } };
 
 function defaultSections() {
@@ -375,6 +375,8 @@ function upgradeConfig(c) {
   c.cats.forEach(k => { if (!k.kind) { k.kind = 'bakery'; changed = true; } });
   if (!c.cats.some(k => k.kind === 'restaurant')) { c.cats.push(...defaultRestCats()); changed = true; }
   if (!c.plan.n) { c.plan.n = 12; changed = true; }
+  if (!c.disc) { c.disc = {}; changed = true; }
+  if (!c.split || !('small' in c.split)) { c.split = { large: 20, small: 10 }; changed = true; }
   c.sections.forEach(t => { if (!Array.isArray(t.cats)) { t.cats = c.cats.filter(k => (k.kind || 'bakery') === 'bakery' && k.section === t.id).map(k => k.id); changed = true; } });
   return changed;
 }
@@ -401,7 +403,7 @@ function defaultConfig(pinHash) {
   return {
     v: 1, plan: { start: ymAdd(thisYm(), 1), n: 12 },
     regions: [], units: [], sections: defaultSections(), cats: defaultCats(), models: defaultModels(),
-    split: { main: 50, large: 30, others: 20 },
+    split: { large: 20, small: 10 }, disc: {},
     tax: { corp: 15, ssclRate: 2.5, ssclThreshold: 36000000, ssclShare: 100, vatRate: 18, vatThreshold: 60000000 },
     bench: defaultBench(), alerts: { amber: 5, red: 10 }, pinHash, opsHash: null, budgetId: null,
   };
@@ -435,7 +437,7 @@ const isProducer = u => ['main', 'large', 'restaurant'].includes(u.type);
 const hasOwnProd = u => { const b = Store.get('base:' + u.id) || {}; return isProducer(u) || Object.keys(b.prod || {}).length > 0 || (b.small || []).length > 0; };
 const unitsIn = rid => CFG().units.filter(u => u.regionId === rid);
 const openIn = (u, ym) => (!u.opens || u.opens <= ym) && (!u.closes || u.closes > ym);
-const splitCat = u => u.type === 'main' ? 'main' : u.type === 'large' ? 'large' : u.type === 'franchise' ? null : 'others';
+const splitCat = u => u.type === 'main' ? 'main' : u.type === 'large' ? 'large' : u.type === 'outlet' ? 'small' : null;
 function supplierOf(u) {
   if (isProducer(u)) return u.id;
   if (u.supplier && unitById(u.supplier)) return u.supplier;
@@ -458,16 +460,18 @@ const scopeAllRest = scope => { const us = scopeUnits(scope); return us.length >
 // =====================================================================
 // Line definitions
 // =====================================================================
-// L (one unit-month P&L) fields: sales, salesC{cat}, tin (transfer margin from outlets), rm, rmC{cat}, tr, trC{cat} (transfer cost at transfer price),
-// trm, trmC{cat} (the internal margin inside the transfer cost), trFrom (supplying branch), gp, wastage, gaspack, branchExp, gc,
+// L (one unit-month P&L) fields: sales, salesC{cat} (own sales), osales, osalesC{cat} (outlet sales: goods sold to outlets at the discounted price),
+// supC{cat}, supV (the outlets' selling value of those goods), rm, rmC{cat}, tr, trC{cat} (an outlet's purchases from a main branch), trFromC{cat} (which main branch),
+// discMiss[] (categories with no discount set), gp, wastage, gaspack, branchExp, gc,
 // prodS{unit}, secSales{unit} (sales its production unit makes, across the outlets it supplies), chef, prod, ss, oh (incl. maint), maint, bm, nc,
 // bo, comp, ho, rmSal, back, pbt, tax, np, capex, pac (profit after Capex)
 const COST_KEYS = ['rm', 'tr', 'wastage', 'gaspack', 'branchExp', 'capex', 'maint', 'prod', 'chef', 'ss', 'oh', 'bm', 'ohbm', 'borm', 'bo', 'comp', 'ho', 'rmSal', 'back', 'tax'];
 const isCostKey = k => COST_KEYS.includes(k) || k.startsWith('rmC.') || k.startsWith('trC.') || k.startsWith('prodS.');
-function blankL() { return { sales: 0, salesC: {}, tin: 0, rm: 0, rmC: {}, tr: 0, trC: {}, trm: 0, trmC: {}, gp: 0, wastage: 0, gaspack: 0, branchExp: 0, capex: 0, maint: 0, gc: 0, prodS: {}, chef: 0, prod: 0, ss: 0, oh: 0, bm: 0, nc: 0, bo: 0, comp: 0, ho: 0, rmSal: 0, back: 0, pbt: 0, tax: 0, np: 0, pac: 0, secSales: {}, n: 0 }; }
+function blankL() { return { sales: 0, salesC: {}, osales: 0, osalesC: {}, supC: {}, supV: 0, trFromC: {}, discMiss: [], rm: 0, rmC: {}, tr: 0, trC: {}, gp: 0, wastage: 0, gaspack: 0, branchExp: 0, capex: 0, maint: 0, gc: 0, prodS: {}, chef: 0, prod: 0, ss: 0, oh: 0, bm: 0, nc: 0, bo: 0, comp: 0, ho: 0, rmSal: 0, back: 0, pbt: 0, tax: 0, np: 0, pac: 0, secSales: {}, n: 0 }; }
 function finalize(L, u) {
-  L.sales = sum(Object.values(L.salesC)); L.rm = sum(Object.values(L.rmC)); L.tr = sum(Object.values(L.trC || {})); L.trm = sum(Object.values(L.trmC || {}));
-  L.gp = L.sales + (L.tin || 0) - L.rm - L.tr; L.gc = L.gp - L.wastage - L.gaspack - L.branchExp;
+  L.sales = sum(Object.values(L.salesC)); L.rm = sum(Object.values(L.rmC)); L.tr = sum(Object.values(L.trC || {}));
+  L.osales = sum(Object.values(L.osalesC || {})); L.supV = sum(Object.values(L.supC || {}));
+  L.gp = L.sales + L.osales - L.rm - L.tr; L.gc = L.gp - L.wastage - L.gaspack - L.branchExp;
   L.prod = sum(Object.values(L.prodS)) + L.chef;
   L.nc = L.gc - L.prod - L.ss - L.oh - L.bm; L.back = L.bo + L.comp + L.ho + L.rmSal; L.pbt = L.nc - L.back;
   L.tax = u ? Math.max(0, L.pbt) * num(CFG().tax.corp) / 100 : L.tax; L.np = L.pbt - L.tax; L.pac = L.np - (L.capex || 0); L.n = 1;
@@ -484,30 +488,32 @@ function sumL(list) {
   }
   return T;
 }
-// Inside one region view, an outlet's transfer margin and its branch's transfer income cancel: totals show the true raw material cost.
+// When the main branch and its outlet are both in view, the outlet's purchases and the branch's outlet sales cancel:
+// totals show the shops' selling value as sales and the true raw material cost.
 function sumScope(pairs) {
   const T = sumL(pairs.map(p => p[1])), ids = new Set(pairs.map(p => p[0].id));
   for (const [, L] of pairs) {
-    if (!L || !L.trFrom || !ids.has(L.trFrom) || !L.tr) continue;
-    for (const c of Object.keys(L.trC || {})) {
-      const t = L.trC[c] || 0, m = (L.trmC || {})[c] || 0;
-      T.rmC[c] = (T.rmC[c] || 0) + t - m; T.trC[c] -= t; T.trmC[c] = (T.trmC[c] || 0) - m;
+    if (!L) continue;
+    for (const [c, X] of Object.entries(L.trFromC || {})) {
+      if (!ids.has(X)) continue;
+      const t = (L.trC || {})[c] || 0, v = L.salesC[c] || 0;
+      T.trC[c] = (T.trC[c] || 0) - t; T.tr -= t; T.osalesC[c] = (T.osalesC[c] || 0) - t; T.osales -= t; T.supC[c] = (T.supC[c] || 0) - v; T.supV -= v;
     }
-    T.rm += L.tr - L.trm; T.tr -= L.tr; T.tin -= L.trm; T.trm -= L.trm;
   }
-  for (const k of ['tr', 'tin', 'trm']) if (Math.abs(T[k]) < 0.5) T[k] = 0;
-  for (const m of ['trC', 'trmC']) for (const c of Object.keys(T[m])) if (Math.abs(T[m][c]) < 0.5) delete T[m][c];
+  for (const k of ['tr', 'osales', 'supV']) if (Math.abs(T[k]) < 0.5) T[k] = 0;
+  for (const m of ['trC', 'osalesC', 'supC']) for (const c of Object.keys(T[m])) if (Math.abs(T[m][c]) < 0.5) delete T[m][c];
   return T;
 }
 function getV(L, k) {
   if (!L) return null;
   if (k === 'ohbm') return L.oh + L.bm;
   if (k === 'borm') return L.bo + L.rmSal;
+  if (k === 'rev') return L.sales + (L.osales || 0);
   if (k.includes('.')) { const i = k.indexOf('.'), a = k.slice(0, i), b = k.slice(i + 1); return (L[a] || {})[b] || 0; }
   return L[k];
 }
 function lineLabel(k) {
-  const M = { sales: 'Sales', tin: 'Transfer margin from outlets', rm: 'Raw material cost', tr: 'Transfer cost', gp: 'Gross profit', wastage: 'Wastage', gaspack: 'Gas & packing', branchExp: 'Branch expenses', capex: 'Capex', maint: 'of which Maintenance',
+  const M = { sales: 'Sales', osales: 'Outlet sales (to outlets, after discount)', rev: 'Sales incl. outlet sales', rm: 'Raw material cost', tr: 'Purchases from main branch', gp: 'Gross profit', wastage: 'Wastage', gaspack: 'Gas & packing', branchExp: 'Branch expenses', capex: 'Capex', maint: 'of which Maintenance',
     gc: 'Gross contribution', prod: 'Production staff', chef: 'of which Chef', ss: 'Sales & service staff', oh: 'Branch overheads', bm: 'Branch manager', ohbm: 'Branch overheads', borm: 'Back office staff', pac: 'Profit after Capex', nc: 'Net contribution',
     bo: 'Back office staff', comp: 'Compliance cost', ho: 'HO fees', rmSal: 'Regional manager salary', back: 'Back office cost', pbt: 'Profit before tax', tax: 'Corporate tax', np: 'Net profit' };
   if (k.startsWith('salesC.')) return catById(k.slice(7)).name;
@@ -523,7 +529,7 @@ function plRows(opts = {}) {
   const add = (k, t = '', extra = {}) => R.push({ k, t, ...extra });
   add('sales', 'total');
   if (opts.cats) Object.keys(L.salesC).filter(c => L.salesC[c]).forEach(c => add('salesC.' + c, 'sub'));
-  if (Math.abs(L.tin || 0) >= 0.5) add('tin', 'inc');
+  if (Math.abs(L.osales || 0) >= 0.5) add('osales', 'inc');
   add('rm'); if (Math.abs(L.tr || 0) >= 0.5) add('tr');
   add('gp', 'total'); if (!opts.rest) add('wastage'); add('gaspack'); add('branchExp');
   add('gc', 'total'); add('prod');
@@ -536,21 +542,31 @@ function plRows(opts = {}) {
   return R;
 }
 // Ratios: line / sales (production units: / the sales of what they make; categories: cost / category sales)
+// What each line is measured against: sales staff and wastage on the shop's own sales; production and gas & packing on all it makes
+// (own sales + the outlets' selling value of what it supplies); raw material by category on what was made; everything else on sales + outlet sales.
+function shareBase(L, k) {
+  if (!L) return 0;
+  if (k === 'ss' || k === 'wastage' || k.startsWith('salesC.')) return L.sales;
+  if (k.startsWith('rmC.')) { const c = k.slice(4); return (L.salesC[c] || 0) + ((L.supC || {})[c] || 0); }
+  if (k.startsWith('trC.')) return L.salesC[k.slice(4)] || 0;
+  if (k.startsWith('prodS.')) return (L.secSales || {})[k.slice(6)] || 0;
+  if (k === 'prod' || k === 'chef' || k === 'gaspack') return L.sales + (L.supV || 0);
+  return L.sales + (L.osales || 0);
+}
 function ratioRows(L, opts = {}) {
   const R = [];
-  const r = (k, label, v, base) => R.push({ k, label, v: base ? v / base : null });
+  const r = (k, label, v) => { const base = shareBase(L, k); R.push({ k, label, v: base ? v / base : null }); };
   if (!L) return R;
-  const S = L.sales;
-  r('rm', 'Raw material cost', L.rm, S);
-  if (!opts.rest) Object.keys(L.salesC).filter(c => L.salesC[c]).forEach(c => { if ((L.trC || {})[c]) r('trC.' + c, '  Transfer · ' + catById(c).name, L.trC[c], L.salesC[c]); else r('rmC.' + c, '  RM · ' + catById(c).name, L.rmC[c] || 0, L.salesC[c]); });
-  if (L.tr) r('tr', 'Transfer cost', L.tr, S);
-  r('gp', 'Gross profit', L.gp, S); if (!opts.rest) r('wastage', 'Wastage', L.wastage, S); r('gaspack', 'Gas & packing', L.gaspack, S); r('branchExp', 'Branch expenses', L.branchExp, S);
-  r('gc', 'Gross contribution', L.gc, S); r('prod', 'Production staff', L.prod, S);
-  Object.keys(L.prodS).filter(s => L.prodS[s]).forEach(s => r('prodS.' + s, '  Production · ' + secById(s).name + ' (of the sales it makes)', L.prodS[s], (L.secSales || {})[s] || 0));
-  r('ss', 'Sales & service staff', L.ss, S);
-  if (opts.staff ?? foldPay()) r('ohbm', 'Branch overheads', L.oh + L.bm, S); else { r('oh', 'Branch overheads', L.oh, S); r('bm', 'Branch manager', L.bm, S); }
-  if (!opts.rest) r('nc', 'Net contribution', L.nc, S);
-  r('back', 'Back office cost', L.back, S); r('pbt', 'Profit before tax', L.pbt, S); r('np', 'Net profit', L.np, S); r('pac', 'Profit after Capex', L.pac, S);
+  r('rm', 'Raw material cost', L.rm);
+  if (!opts.rest) Object.keys({ ...L.salesC, ...(L.supC || {}) }).filter(c => L.salesC[c] || (L.supC || {})[c]).forEach(c => { if ((L.trC || {})[c]) r('trC.' + c, '  Purchases · ' + catById(c).name + ' (of its sales)', L.trC[c]); if ((L.rmC || {})[c]) r('rmC.' + c, '  RM · ' + catById(c).name + ((L.supC || {})[c] ? ' (of all it makes)' : ''), L.rmC[c]); });
+  if (L.tr) r('tr', 'Purchases from main branch', L.tr);
+  r('gp', 'Gross profit', L.gp); if (!opts.rest) r('wastage', 'Wastage (of own sales)', L.wastage); r('gaspack', 'Gas & packing', L.gaspack); r('branchExp', 'Branch expenses', L.branchExp);
+  r('gc', 'Gross contribution', L.gc); r('prod', 'Production staff', L.prod);
+  Object.keys(L.prodS).filter(s => L.prodS[s]).forEach(s => r('prodS.' + s, '  Production · ' + secById(s).name + ' (of the sales it makes)', L.prodS[s]));
+  r('ss', 'Sales & service staff (of own sales)', L.ss);
+  if (opts.staff ?? foldPay()) r('ohbm', 'Branch overheads', L.oh + L.bm); else { r('oh', 'Branch overheads', L.oh); r('bm', 'Branch manager', L.bm); }
+  if (!opts.rest) r('nc', 'Net contribution', L.nc);
+  r('back', 'Back office cost', L.back); r('pbt', 'Profit before tax', L.pbt); r('np', 'Net profit', L.np); r('pac', 'Profit after Capex', L.pac);
   return R;
 }
 
@@ -565,41 +581,63 @@ const Engine = {
 const BASE_LINES = ['wastage', 'gaspack', 'branchExp', 'ss', 'oh', 'bm', 'chef', 'bo', 'comp', 'ho', 'rmSal'];
 const REG_LINES = ['bo', 'comp', 'ho', 'rmSal'];
 // Fixed costs (rupees a month): branch lines, and for restaurants their own back office. Wastage and gas & packing stay a % of sales.
-const FIX_LINES = ['ss', 'branchExp', 'oh', 'chef', 'bo', 'comp', 'ho'];
+const FIX_LINES = ['branchExp', 'oh', 'chef', 'bo', 'comp', 'ho']; // sales & service staff is now headcount-based (see staff)
 const FIX_REG = ['bo', 'comp', 'ho'];
 
 function baseOf(u) {
   const b = Store.get('base:' + u.id) || {};
-  return { sales: b.sales || {}, rm: b.rm || {}, prod: b.prod || {}, small: b.small || [], gets: b.gets, ...Object.fromEntries(BASE_LINES.map(k => [k, num(b[k])])) };
+  return { sales: b.sales || {}, rm: b.rm || {}, prod: b.prod || {}, small: b.small || [], src: b.src || {}, disc: b.disc || {}, pack: b.pack, ssSen: num(b.ssSen), ssJun: num(b.ssJun), ...Object.fromEntries(BASE_LINES.map(k => [k, num(b[k])])) };
 }
 const baseSales = u => sum(u.cats.map(c => num(baseOf(u).sales[c])));
 const isRestRegion = rid => { const r = regionById(rid); return !!r && r.kind === 'restaurants'; };
 
-// ---------- Production: who makes each category a unit sells ----------
-// Main production units: types (Benchmarks) a branch runs, with its own people and pay (base.prod).
-// Outlets tick the types they get from their branch (base.gets). Small in-house centres (base.small) make their own ticked categories.
+// ---------- Where each category a unit sells comes from ----------
+// Sources (base.src[cat]): 'own' (the branch's own production units, by type), 'sm:<id>' (one of its small kitchens),
+// 'u:<id>' (bought from a main branch at the selling price less a discount), 'out' (bought from outside, with a cost %).
+// Main production units: types (Benchmarks) a branch runs, with people and pay (base.prod). Small kitchens: base.small.
 const typeCats = t => (CFG().sections.find(s => s.id === t) || { cats: [] }).cats || [];
 const smallKey = id => 'sm:' + id;
-function getsOf(u, b = baseOf(u)) {
-  if (isProducer(u) || isRest(u)) return [];
-  if (Array.isArray(b.gets)) return b.gets;
-  const sup = unitById(supplierOf(u)); return sup && sup.id !== u.id ? Object.keys(baseOf(sup).prod) : []; // not chosen yet: everything its branch makes
+const mainsIn = rid => unitsIn(rid).filter(u => u.type === 'main');
+const canBuy = u => !isRest(u) && u.type !== 'main';          // large branches, outlets and franchises can buy from a main branch
+const isOutletType = u => u.type === 'outlet' || u.type === 'franchise';
+const ownType = (u, c, b = baseOf(u)) => Object.keys(b.prod || {}).find(t => typeCats(t).includes(c)) || null;
+function srcOf(u, c, b = baseOf(u)) {
+  if (isRest(u)) return { how: 'own', key: 'kitchen' };
+  const s = (b.src || {})[c];
+  if (s) {
+    if (s.startsWith('u:') && canBuy(u)) { const X = unitById(s.slice(2)); if (X && X.type === 'main' && X.regionId === u.regionId) return { how: 'main', from: X.id }; }
+    if (s.startsWith('sm:')) { const k = (b.small || []).find(x => smallKey(x.id) === s); if (k) return { how: 'small', key: s }; }
+    if (s === 'own' && ownType(u, c, b)) return { how: 'own', key: ownType(u, c, b) };
+    if (s === 'out') return { how: 'out' };
+  }
+  // Not chosen yet: a small kitchen that makes it, then the branch's own production, then (outlets) the region's main branch, else bought outside.
+  const sm = (b.small || []).find(x => (x.cats || []).includes(c)); if (sm) return { how: 'small', key: smallKey(sm.id) };
+  if (ownType(u, c, b)) return { how: 'own', key: ownType(u, c, b) };
+  if (isOutletType(u)) { const X = unitById(u.supplier) && unitById(u.supplier).type === 'main' ? unitById(u.supplier) : mainsIn(u.regionId)[0]; if (X) return { how: 'main', from: X.id }; }
+  return { how: 'out' };
 }
-// category -> { pid (the unit whose staff make it), key (production unit key), how }
+const isSupplied = (u, c) => srcOf(u, c).how === 'main';
+// Discount on goods from a main branch: the outlet's own % if set, otherwise the region's % for the category. null = not set yet.
+function discOf(u, c) {
+  const b = baseOf(u); if (isNum(b.disc[c])) return +b.disc[c];
+  const r = ((CFG().disc || {})[u.regionId] || {})[c]; return isNum(r) ? +r : null;
+}
+// Categories a main branch makes for others (whether or not it sells them itself).
+const suppliedCats = X => Engine.m('sc:' + X.id, () => [...new Set(unitsIn(X.regionId).flatMap(w => w.cats.filter(c => { const s = srcOf(w, c); return s.how === 'main' && s.from === X.id; })))]);
+const costCats = u => Engine.m('cc:' + u.id, () => [...new Set([...u.cats, ...(u.type === 'main' ? suppliedCats(u) : [])])]);
+// The production unit that makes a category at a branch (for production efficiency).
+function makerKey(X, c, b = baseOf(X)) { const sm = (b.small || []).find(x => (x.cats || []).includes(c)); return sm ? smallKey(sm.id) : ownType(X, c, b); }
+// category -> { pid (the unit whose staff make it), key (production unit), how }
 function coverageOf(u, b = baseOf(u)) {
-  const map = {}, clash = [];
-  const put = (c, v) => { if (!u.cats.includes(c)) return; if (map[c]) clash.push({ c, a: map[c], b: v }); else map[c] = v; };
-  if (isRest(u)) { u.cats.forEach(c => { map[c] = { pid: u.id, key: 'kitchen', how: 'own' }; }); return { map, clash }; }
-  for (const t of Object.keys(b.prod)) typeCats(t).forEach(c => put(c, { pid: u.id, key: t, how: 'own' }));
-  const sup = supplierOf(u);
-  for (const t of getsOf(u, b)) typeCats(t).forEach(c => put(c, { pid: sup, key: t, how: 'supplied' }));
-  for (const s of b.small) (s.cats || []).forEach(c => put(c, { pid: u.id, key: smallKey(s.id), how: 'small' }));
-  return { map, clash };
+  const map = {};
+  for (const c of u.cats) {
+    const s = srcOf(u, c, b);
+    if (s.how === 'own' || s.how === 'small') map[c] = { pid: u.id, key: s.key, how: s.how };
+    else if (s.how === 'main') { const X = unitById(s.from); map[c] = { pid: s.from, key: X ? makerKey(X, c) : null, how: 'supplied' }; }
+  }
+  return { map, clash: [] };
 }
 const coverage = u => Engine.m('cov:' + u.id, () => coverageOf(u).map);
-// Is this category supplied by the branch at a transfer price? (outlets with a transfer margin)
-const transferMargin = u => (!isProducer(u) && !isRest(u) && num(u.margin) > 0) ? num(u.margin) : 0;
-const isTransferCat = (u, c) => { const cv = coverage(u)[c]; return transferMargin(u) > 0 && !!cv && cv.how === 'supplied'; };
 // Production cost stays where the staff work; each unit's efficiency is measured on all the sales it makes, at its branch and the outlets it supplies.
 function setSecSales(us, out) {
   for (const u of us) if (out[u.id]) out[u.id].secSales = {};
@@ -607,31 +645,53 @@ function setSecSales(us, out) {
     const L = out[w.id]; if (!L) continue;
     if (isRest(w)) { L.secSales.kitchen = sum(Object.values(L.salesC)); continue; }
     const cv = coverage(w);
-    for (const [c, v] of Object.entries(L.salesC)) { const x = cv[c]; if (x && out[x.pid]) out[x.pid].secSales[x.key] = (out[x.pid].secSales[x.key] || 0) + v; }
+    for (const [c, v] of Object.entries(L.salesC)) { const x = cv[c]; if (x && x.key && out[x.pid]) out[x.pid].secSales[x.key] = (out[x.pid].secSales[x.key] || 0) + v; }
   }
 }
-// Outlets' transfer margins become their branch's transfer income.
-function setTransferIncome(us, out) {
-  for (const u of us) if (out[u.id]) out[u.id].tin = 0;
-  for (const w of us) { const L = out[w.id]; if (!L || !L.trFrom) continue; const m = sum(Object.values(L.trmC || {})); if (out[L.trFrom]) out[L.trFrom].tin += m; }
+// Goods from a main branch: the outlet buys at its selling price less the discount (or, for actuals, the invoices entered);
+// the branch shows that as outlet sales, and the outlet's selling value as goods it supplies (for production and gas & packing).
+function setSupply(us, out, actual) {
+  for (const u of us) if (out[u.id]) Object.assign(out[u.id], { osalesC: {}, supC: {}, trFromC: {}, discMiss: [] });
+  for (const w of us) {
+    const L = out[w.id]; if (!L || isRest(w)) continue;
+    for (const c of w.cats) {
+      const s = srcOf(w, c); if (s.how !== 'main') continue;
+      const v = L.salesC[c] || 0; let t;
+      if (actual) t = num((L.trC || {})[c]);
+      else { const d = discOf(w, c); if (d == null) { if (v) L.discMiss.push(c); t = 0; } else t = v * (1 - d / 100); }
+      L.trC[c] = t; L.trFromC[c] = s.from;
+      const X = out[s.from]; if (X) { X.osalesC[c] = (X.osalesC[c] || 0) + t; X.supC[c] = (X.supC[c] || 0) + v; }
+    }
+  }
 }
-// Splits a category's cost into raw material or transfer cost. truePct = true raw material % of sales.
-function putCost(L, u, c, truePct, transferRs) {
-  const s = L.salesC[c] || 0;
-  if (isTransferCat(u, c)) {
-    const m = transferMargin(u); L.trmC[c] = s * m / 100; L.trC[c] = transferRs != null ? transferRs : s * (truePct + m) / 100; L.rmC[c] = 0; L.trFrom = supplierOf(u);
-  } else L.rmC[c] = transferRs != null ? transferRs : s * truePct / 100;
+// Gas & packing for outlets that use %: kitchen gas % on what each kitchen makes, packing % on everything else they sell.
+const usesPackPct = u => isOutletType(u) && isNum(baseOf(u).pack);
+function packGasRs(u, salesC, b = baseOf(u)) {
+  let t = 0;
+  for (const c of u.cats) { const s = srcOf(u, c, b), v = num(salesC[c]); if (s.how === 'small') { const k = b.small.find(x => smallKey(x.id) === s.key); t += v * num(k && k.gas) / 100; } else t += v * num(b.pack) / 100; }
+  return t;
 }
-function prodCostsBase(u) { const b = baseOf(u), o = {}; for (const [t, x] of Object.entries(b.prod)) o[t] = { heads: num(x.heads), salary: num(x.salary) }; for (const s of b.small) o[smallKey(s.id)] = { heads: num(s.heads), salary: num(s.salary) }; return o; }
+// Staff groups: each production unit / kitchen and 'ss' (sales & service staff). Base: total monthly cost, and senior and junior headcount;
+// the average pay per person is cost ÷ people. (Older records kept people × pay; read as that many juniors.)
+const staffOf = x => { x = x || {}; if (isNum(x.cost) || isNum(x.sen) || isNum(x.jun)) return { cost: num(x.cost), sen: num(x.sen), jun: num(x.jun) }; return { cost: num(x.heads) * num(x.salary), sen: 0, jun: num(x.heads) }; };
+const avgPay = x => x.sen + x.jun ? x.cost / (x.sen + x.jun) : 0;
+function prodCostsBase(u) { const b = baseOf(u), o = {}; for (const [t, x] of Object.entries(b.prod)) o[t] = staffOf(x); for (const s of b.small) o[smallKey(s.id)] = staffOf(s); for (const k of Object.keys(o)) { o[k].heads = o[k].sen + o[k].jun; o[k].salary = avgPay(o[k]); } return o; }
+function staffBase(u) { const b = baseOf(u), o = prodCostsBase(u); o.ss = { cost: b.ss, sen: b.ssSen, jun: b.ssJun }; return o; }
+const staffChangeText = a => [a.sen > 0 ? `recruit ${a.sen} senior` : '', a.jun > 0 ? `recruit ${a.jun} junior` : '', a.sen < 0 ? `remove ${-a.sen} senior` : '', a.jun < 0 ? `remove ${-a.jun} junior` : ''].filter(Boolean).join(', ').replace(/^./, c => c.toUpperCase());
+const staffName = g => g === 'ss' ? 'Sales & service staff' : secById(g).name;
+// Base supplied values: what each main branch's outlets sold of its goods in the base month.
+function baseSupC(X) { return Engine.m('bsc:' + X.id, () => { const o = {}; unitsIn(X.regionId).filter(w => !w.planned).forEach(w => w.cats.forEach(c => { const s = srcOf(w, c); if (s.how === 'main' && s.from === X.id) o[c] = (o[c] || 0) + num(baseOf(w).sales[c]); })); return o; }); }
 
-// Base figures as shares of sales: what "today" looks like. Raw material % is always the true raw material % (an outlet's transfer cost less its margin).
+// Base figures as shares: raw material % of everything made in a category (own sales + the outlets' selling value of supplied goods);
+// gas & packing % of all it makes; other lines % of own sales.
 function basePct(u) {
   return Engine.m('bp:' + u.id, () => {
-    const b = baseOf(u), S = baseSales(u), o = {};
+    const b = baseOf(u), S = baseSales(u), sup = u.type === 'main' ? baseSupC(u) : {}, SV = sum(Object.values(sup)), o = {};
     BASE_LINES.forEach(k => { o[k] = S ? b[k] / S : 0; });
+    o.gaspack = usesPackPct(u) ? (S ? packGasRs(u, b.sales, b) / S : 0) : (S + SV ? b.gaspack / (S + SV) : 0);
     o.rm = {};
     if (isRest(u)) { const r = S && isNum(b.rm._all) ? num(b.rm._all) / S * 100 : defaultRmPct(u); u.cats.forEach(c => { o.rm[c] = r; }); o.rm._all = r; }
-    else u.cats.forEach(c => { const s = num(b.sales[c]); o.rm[c] = s && isNum(b.rm[c]) ? num(b.rm[c]) / s * 100 - (isTransferCat(u, c) ? transferMargin(u) : 0) : defaultRmPct(u, c); });
+    else costCats(u).forEach(c => { const v = num(b.sales[c]) + num(sup[c]); o.rm[c] = v && isNum(b.rm[c]) ? num(b.rm[c]) / v * 100 : defaultRmPct(u, c); });
     return o;
   });
 }
@@ -647,27 +707,38 @@ function baseRegionPct(rid) {
 function baseRegionPL(rid) {
   return Engine.m('bpl:' + rid, () => {
     const out = {}, us = unitsIn(rid).filter(u => !u.planned);
+    for (const u of us) { const b = baseOf(u), L = blankL(); u.cats.forEach(c => { L.salesC[c] = num(b.sales[c]); }); out[u.id] = L; }
+    setSupply(us, out, false);
     for (const u of us) {
-      const b = baseOf(u), L = blankL(), S0 = sum(u.cats.map(c => num(b.sales[c])));
-      u.cats.forEach(c => { L.salesC[c] = num(b.sales[c]); if (isRest(u)) L.rmC[c] = S0 ? num(b.rm._all) * L.salesC[c] / S0 : 0; else putCost(L, u, c, 0, num(b.rm[c])); });
+      const b = baseOf(u), L = out[u.id], S0 = sum(u.cats.map(c => num(b.sales[c])));
+      if (isRest(u)) u.cats.forEach(c => { L.rmC[c] = S0 ? num(b.rm._all) * L.salesC[c] / S0 : 0; });
+      else costCats(u).forEach(c => { if (!isSupplied(u, c)) L.rmC[c] = num(b.rm[c]); });
       ['wastage', 'gaspack', 'branchExp', 'ss', 'oh', 'bm', 'chef'].forEach(k => { L[k] = b[k]; }); if (isRest(u)) L.wastage = 0;
+      if (usesPackPct(u)) L.gaspack = packGasRs(u, L.salesC, b);
       if (isRest(u)) REG_LINES.forEach(k => { L[k] = b[k]; });
-      for (const [k, x] of Object.entries(prodCostsBase(u))) L.prodS[k] = x.heads * x.salary;
-      out[u.id] = L;
+      for (const [k, x] of Object.entries(prodCostsBase(u))) L.prodS[k] = x.cost;
     }
-    setSecSales(us, out); setTransferIncome(us, out);
+    setSecSales(us, out);
     if (!isRestRegion(rid)) distributeRegional(us, out, baseRegion(rid));
     us.forEach(u => finalize(out[u.id], u));
     return out;
   });
 }
-// Regional costs: % to main branch / large branches / others, equal within each group. Franchises carry none.
+// Regional costs: each large branch carries the large %, each small branch / outlet the small %, and the main branch(es) share the rest equally.
+// Once the main branches would carry less than a large branch, they count as large branches and everyone shares by weight
+// (main = large %, large = large %, small = small %), scaled to 100%. Franchises carry none.
 function regionalWeights(us) {
-  const sp = CFG().split, groups = { main: [], large: [], others: [] };
-  us.forEach(u => { const g = splitCat(u); if (g) groups[g].push(u); });
-  const present = Object.keys(groups).filter(g => groups[g].length);
-  const tw = sum(present.map(g => num(sp[g])));
-  const w = {}; present.forEach(g => groups[g].forEach(u => { w[u.id] = tw ? num(sp[g]) / tw / groups[g].length : 1 / present.length / groups[g].length; }));
+  const sp = CFG().split || {}, L = num(sp.large), Sm = num(sp.small);
+  const mains = us.filter(u => u.type === 'main'), larges = us.filter(u => u.type === 'large'), smalls = us.filter(u => u.type === 'outlet');
+  const w = {};
+  if (!mains.length && !larges.length && !smalls.length) return w;
+  const rest = 100 - L * larges.length - Sm * smalls.length;
+  if (mains.length && rest / mains.length >= L) {
+    mains.forEach(u => { w[u.id] = rest / mains.length / 100; }); larges.forEach(u => { w[u.id] = L / 100; }); smalls.forEach(u => { w[u.id] = Sm / 100; });
+  } else {
+    const wt = u => u.type === 'outlet' ? Sm : L, tot = sum([...mains, ...larges, ...smalls].map(wt));
+    [...mains, ...larges, ...smalls].forEach(u => { w[u.id] = tot ? wt(u) / tot : 1 / (mains.length + larges.length + smalls.length); });
+  }
   return w;
 }
 function distributeRegional(us, out, totals) {
@@ -693,17 +764,16 @@ function planInputs(u, ym) {
     const act = (!u.opens || u.opens < ym) ? actualUnit(u, prevYm) : null;
     if (act && act.hasSales) { prevS = act.v.sales || {}; prevR = {};
       if (isRest(u)) { const S = sum(u.cats.map(c => num(prevS[c]))), r = S && isNum((act.v.rm || {})._all) ? num(act.v.rm._all) / S * 100 : null; u.cats.forEach(c => { prevR[c] = r; }); }
-      else u.cats.forEach(c => { const s = num(prevS[c]), tc = isTransferCat(u, c), x = tc ? (act.v.tr || {})[c] : (act.v.rm || {})[c]; prevR[c] = s && isNum(x) ? num(x) / s * 100 - (tc ? transferMargin(u) : 0) : null; });
+      else { const AL = regionActual(u.regionId, prevYm).out[u.id]; costCats(u).forEach(c => { const v = AL ? (AL.salesC[c] || 0) + ((AL.supC || {})[c] || 0) : 0, x = (act.v.rm || {})[c]; prevR[c] = v && isNum(x) && !isSupplied(u, c) ? num(x) / v * 100 : null; }); }
       prevFrom = 'actual'; }
     let prevPI = null;
     if (i > 0 && (!u.opens || u.opens < ym)) prevPI = planInputs(u, prevYm);
     if (!prevS) { if (prevPI) { prevS = prevPI.salesC; prevR = prevPI.rmPct; prevFrom = 'plan'; } else { prevS = b.sales; prevR = bp.rm; } }
-    const o = { salesC: {}, rmPct: {}, adj: {}, heads: {}, salary: {}, capex: num(p.capex), maint: num(p.maint), ovr: {}, prevFrom, prevS, prevR };
-    for (const c of u.cats) {
-      const pc = isRest(u) ? factorOf(pf.price, c) : factorOf(pf.price, c), ic = isRest(u) ? factorOf(pf.infl) : factorOf(pf.infl, c);
-      o.salesC[c] = (isNum((p.sales || {})[c]) ? +p.sales[c] : num(prevS[c])) * pc;
-      if (isNum((p.sales || {})[c])) o.ovr['sales.' + c] = true;
-      const pr = isNum(prevR[c]) ? +prevR[c] : (prevPI ? prevPI.rmPct[c] : bp.rm[c]);
+    const o = { salesC: {}, rmPct: {}, adj: {}, heads: {}, salary: {}, staff: {}, capex: num(p.capex), maint: num(p.maint), ovr: {}, prevFrom, prevS, prevR };
+    for (const c of costCats(u)) {
+      const pc = factorOf(pf.price, c), ic = isRest(u) ? factorOf(pf.infl) : factorOf(pf.infl, c);
+      if (u.cats.includes(c)) { o.salesC[c] = (isNum((p.sales || {})[c]) ? +p.sales[c] : num(prevS[c])) * pc; if (isNum((p.sales || {})[c])) o.ovr['sales.' + c] = true; }
+      const pr = isNum(prevR[c]) ? +prevR[c] : (prevPI && isNum(prevPI.rmPct[c]) ? prevPI.rmPct[c] : bp.rm[c]);
       const rk = isRest(u) ? '_all' : c;
       const moved = (isNum(pr) ? +pr : bp.rm[c]) * (isRest(u) ? factorOf(pf.infl) / factorOf(pf.price) : ic / pc);
       o.rmPct[c] = isNum((p.rmPct || {})[rk]) ? +p.rmPct[rk] * (isRest(u) ? factorOf(pf.infl) / factorOf(pf.price) : ic / pc) : moved;
@@ -715,9 +785,24 @@ function planInputs(u, ym) {
     o.fix = {}; for (const k of FIX_LINES) { o.fix[k] = isNum((p.fix || {})[k]) ? +p.fix[k] : prevPI ? prevPI.fix[k] : num(b[k]); if (isNum((p.fix || {})[k])) o.ovr['fix.' + k] = true; }
     // Branch manager pay (and a restaurant's regional manager pay) in rupees a month, carried forward.
     for (const k of ['bm', 'rmSal']) { o[k + 'Rs'] = isNum((p.pay || {})[k]) ? +p.pay[k] : prevPI ? prevPI[k + 'Rs'] : num(b[k]); if (isNum((p.pay || {})[k])) o.ovr['pay.' + k] = true; }
-    for (const [s, x] of Object.entries(prodCostsBase(u))) {
-      o.heads[s] = isNum((p.heads || {})[s]) ? +p.heads[s] : prevPI && prevPI.heads[s] != null ? prevPI.heads[s] : x.heads;
-      o.salary[s] = isNum((p.salary || {})[s]) ? +p.salary[s] : prevPI && prevPI.salary[s] != null ? prevPI.salary[s] : x.salary;
+    // Staff: start from last month (its actual month-end headcount and cost if entered, else the plan, else base), then this month's
+    // recruits (at the pay entered, default the average), removals (at the average pay) and any increment %.
+    const am = (!u.opens || u.opens < ym) ? Store.get(`act:${u.id}:m:${prevYm}`) : null, av = am && am.v ? am.v : {};
+    for (const [g, x] of Object.entries(staffBase(u))) {
+      const st = prevPI && prevPI.staff[g] ? { sen: prevPI.staff[g].sen, jun: prevPI.staff[g].jun, cost: prevPI.staff[g].cost } : { sen: x.sen, jun: x.jun, cost: x.cost };
+      const ah = (av.hcs || {})[g], aj = (av.hcj || {})[g], ac = g === 'ss' ? av.ss : (av.prod || {})[g];
+      if (isNum(ah) || isNum(aj)) { st.sen = num(ah); st.jun = num(aj); } if (isNum(ac)) st.cost = num(ac);
+      const h = (p.staff || {})[g] || {}, avg0 = avgPay(st), add = { sen: num(h.sen), jun: num(h.jun) };
+      for (const gr of ['sen', 'jun']) {
+        const dd = add[gr];
+        if (dd < 0) { const r = Math.min(-dd, st[gr]); st.cost -= r * avg0; st[gr] -= r; }
+        if (dd > 0) { st.cost += dd * (isNum(h['pay' + gr]) ? +h['pay' + gr] : avg0); st[gr] += dd; }
+      }
+      if (isNum(h.inc) && +h.inc) st.cost *= 1 + h.inc / 100;
+      st.cost = Math.max(0, st.cost);
+      o.staff[g] = { ...st, add, inc: num(h.inc), pay: { sen: h.paysen, jun: h.payjun }, avg0, avg: avgPay(st), fromActual: isNum(ah) || isNum(aj) || isNum(ac) };
+      if (h.sen || h.jun || h.inc || isNum(h.paysen) || isNum(h.payjun)) o.ovr['staff.' + g] = true;
+      if (g !== 'ss') { o.heads[g] = st.sen + st.jun; o.salary[g] = o.staff[g].avg; }
     }
     return o;
   });
@@ -737,19 +822,21 @@ function regionPlanInputs(rid, ym) {
 function regionPlan(rid, ym) {
   return Engine.m(`rp:${rid}:${ym}`, () => {
     const out = {}, us = unitsIn(rid).filter(u => openIn(u, ym));
+    for (const u of us) { const pi = planInputs(u, ym), L = blankL(); u.cats.forEach(c => { L.salesC[c] = Math.max(0, pi.salesC[c]); }); out[u.id] = L; }
+    setSupply(us, out, false);
     for (const u of us) {
-      const pi = planInputs(u, ym), bp = basePct(u), L = blankL();
-      u.cats.forEach(c => { L.salesC[c] = Math.max(0, pi.salesC[c]); putCost(L, u, c, pi.rmPct[c]); });
-      const S = sum(Object.values(L.salesC)), f = k => Math.max(0, S * (bp[k] + pi.adj[k] / 100));
-      ['wastage', 'gaspack'].forEach(k => { L[k] = f(k); });
-      L.ss = pi.fix.ss; L.oh = pi.fix.oh; L.chef = isRest(u) ? pi.fix.chef : 0; L.branchExp = pi.fix.branchExp;
+      const pi = planInputs(u, ym), bp = basePct(u), L = out[u.id];
+      costCats(u).forEach(c => { if (!isSupplied(u, c)) L.rmC[c] = ((L.salesC[c] || 0) + ((L.supC || {})[c] || 0)) * num(pi.rmPct[c]) / 100; });
+      const S = sum(Object.values(L.salesC)), SV = sum(Object.values(L.supC || {}));
+      L.wastage = Math.max(0, S * (bp.wastage + pi.adj.wastage / 100));
+      L.gaspack = Math.max(0, (usesPackPct(u) ? packGasRs(u, L.salesC) : (S + SV) * bp.gaspack) + (S + SV) * pi.adj.gaspack / 100);
+      L.ss = pi.staff.ss.cost; L.oh = pi.fix.oh; L.chef = isRest(u) ? pi.fix.chef : 0; L.branchExp = pi.fix.branchExp;
       L.bm = pi.bmRs; if (isRest(u)) L.wastage = 0;
       L.capex = pi.capex; L.maint = pi.maint; L.oh += pi.maint;
       if (isRest(u)) { FIX_REG.forEach(k => { L[k] = pi.fix[k]; }); L.rmSal = pi.rmSalRs; }
-      for (const s of Object.keys(pi.heads)) L.prodS[s] = num(pi.heads[s]) * num(pi.salary[s]);
-      out[u.id] = L;
+      for (const g of Object.keys(pi.staff)) if (g !== 'ss') L.prodS[g] = pi.staff[g].cost;
     }
-    setSecSales(us, out); setTransferIncome(us, out);
+    setSecSales(us, out);
     if (!isRestRegion(rid)) {
       const ri = regionPlanInputs(rid, ym);
       distributeRegional(us, out, Object.fromEntries(REG_LINES.map(k => [k, k === 'rmSal' ? ri.rmSalRs : Math.max(0, ri.fix[k])])));
@@ -789,9 +876,11 @@ function regionActual(rid, ym) {
       const a = actualUnit(u, ym); if (!a) { meta[u.id] = { src: 'none' }; continue; }
       const v = a.v, L = blankL(), missing = [];
       if (isRest(u)) { const S = sum(u.cats.map(c => num((v.sales || {})[c]))), R = num((v.rm || {})._all); u.cats.forEach(c => { L.salesC[c] = num((v.sales || {})[c]); L.rmC[c] = S ? R * L.salesC[c] / S : 0; }); if (S && !isNum((v.rm || {})._all)) missing.push('Cost of sales'); }
-      else u.cats.forEach(c => {
-        L.salesC[c] = num((v.sales || {})[c]); const tc = isTransferCat(u, c), x = tc ? (v.tr || {})[c] : (v.rm || {})[c];
-        putCost(L, u, c, 0, num(x)); if (L.salesC[c] && !isNum(x)) missing.push((tc ? 'Transfer cost · ' : 'RM · ') + catById(c).name);
+      else costCats(u).forEach(c => {
+        if (u.cats.includes(c)) L.salesC[c] = num((v.sales || {})[c]);
+        const sp = isSupplied(u, c), x = sp ? (v.tr || {})[c] : (v.rm || {})[c];
+        if (sp) L.trC[c] = num(x); else L.rmC[c] = num(x);
+        if (L.salesC[c] && !isNum(x)) missing.push((sp ? 'Purchases from ' + ((unitById(srcOf(u, c).from) || {}).name || 'main branch') + ' · ' : 'RM · ') + catById(c).name);
       });
       const lines = [...(isRest(u) ? [] : ['wastage']), 'gaspack', 'ss', 'oh', 'bm'].concat(isRest(u) ? ['chef', ...REG_LINES] : []);
       lines.forEach(k => { L[k] = num(v[k]); if (!isNum(v[k]) && k !== 'bm' && k !== 'rmSal') missing.push(lineLabel(k)); });
@@ -800,7 +889,7 @@ function regionActual(rid, ym) {
       out[u.id] = L; meta[u.id] = { src: a.src, covered: a.covered, days: a.days, submitted: a.submitted, missing };
     }
     const inUs = us.filter(u => out[u.id]);
-    setSecSales(inUs, out); setTransferIncome(inUs, out);
+    setSupply(inUs, out, true); setSecSales(inUs, out);
     let reg = null;
     if (!isRestRegion(rid)) { reg = actualRegion(rid, ym); if (reg) distributeRegional(us, out, reg.v); }
     Object.keys(out).forEach(id => finalize(out[id], unitById(id)));
@@ -813,26 +902,22 @@ function regionBench(rid, ym, src = 'actual') {
     const B = CFG().bench, out = {};
     const srcOut = src === 'actual' ? regionActual(rid, ym).out : Object.fromEntries(unitsIn(rid).map(u => [u.id, unitL(u, ym, src)]).filter(x => x[1]));
     const us = Object.keys(srcOut).map(unitById);
-    for (const [id, AL] of Object.entries(srcOut)) {
-      const u = unitById(id), L = blankL(), S = sum(Object.values(AL.salesC));
-      Object.assign(L.salesC, AL.salesC);
+    for (const [id, AL] of Object.entries(srcOut)) { const L = blankL(); Object.assign(L.salesC, AL.salesC); L.capex = AL.capex || 0; L.bm = AL.bm; out[id] = L; }
+    setSupply(us, out, false);
+    for (const u of us) {
+      const L = out[u.id], AL = srcOut[u.id], S = sum(Object.values(L.salesC)), SV = sum(Object.values(L.supC || {}));
       if (isRest(u)) {
         const R = B.restaurant; u.cats.forEach(c => { L.rmC[c] = L.salesC[c] * num(R.rm) / 100; });
         L.gaspack = S * num(R.gaspack) / 100; L.branchExp = S * num(R.branchExp) / 100; L.ss = S * num(R.ss) / 100; L.oh = S * num(R.oh) / 100;
-        L.wastage = 0; L.bm = AL.bm; REG_LINES.forEach(k => { L[k] = AL[k]; });
+        L.wastage = 0; REG_LINES.forEach(k => { L[k] = AL[k]; });
       } else {
-        const K = B.bakery, O = B.outlet, outlet = u.type === 'outlet' || u.type === 'franchise', m = transferMargin(u);
-        u.cats.forEach(c => {
-          if (isTransferCat(u, c)) { const t = isNum(O.rm[c]) ? +O.rm[c] : (isNum(K.rm[c]) ? +K.rm[c] : 50) + m; L.trC[c] = L.salesC[c] * t / 100; L.trmC[c] = L.salesC[c] * m / 100; L.trFrom = supplierOf(u); }
-          else { const r = outlet && isNum(O.rm[c]) ? +O.rm[c] : isNum(K.rm[c]) ? +K.rm[c] : 50; L.rmC[c] = L.salesC[c] * r / 100; }
-        });
+        const K = B.bakery, O = B.outlet, outlet = isOutletType(u);
+        costCats(u).forEach(c => { if (isSupplied(u, c)) return; const r = outlet && isNum(O.rm[c]) ? +O.rm[c] : isNum(K.rm[c]) ? +K.rm[c] : 50; L.rmC[c] = ((L.salesC[c] || 0) + ((L.supC || {})[c] || 0)) * r / 100; });
         if (outlet) { L.wastage = S * num(O.wastage) / 100; L.gaspack = S * num(O.gaspack) / 100; L.branchExp = S * num(O.delivery) / 100; L.ss = S * num(O.staff) / 100; L.oh = S * num(O.oh) / 100; L.bm = S * num(O.mgr) / 100; }
-        else { L.wastage = S * num(K.wastage) / 100; L.gaspack = S * num(K.gaspack) / 100; L.branchExp = S * num(K.branchExp) / 100; L.ss = S * num(K.ss) / 100; L.oh = S * num(K.oh) / 100; L.bm = S * num(K.bm) / 100; }
+        else { L.wastage = S * num(K.wastage) / 100; L.gaspack = (S + SV) * num(K.gaspack) / 100; L.branchExp = S * num(K.branchExp) / 100; L.ss = S * num(K.ss) / 100; L.oh = S * num(K.oh) / 100; L.bm = S * num(K.bm) / 100; }
       }
-      L.capex = AL.capex || 0;
-      out[id] = L;
     }
-    setSecSales(us, out); setTransferIncome(us, out);
+    setSecSales(us, out);
     // Production staff at the benchmark % of the sales each unit makes (small centres use the benchmark of their type).
     for (const u of us) {
       const L = out[u.id];
@@ -864,7 +949,7 @@ function snapshotBudget(name, ms = months()) {
   for (const u of c.units) for (const ym of ms) {
     if (!openIn(u, ym)) continue;
     const pi = planInputs(u, ym), prev = monthDiff(c.plan.start, ym) > 0 && openIn(u, ymAdd(ym, -1)) ? planInputs(u, ymAdd(ym, -1)) : null, b0 = prodCostsBase(u);
-    for (const s of Object.keys(pi.heads)) { const before = prev ? prev.heads[s] : (b0[s] || {}).heads; const d = num(pi.heads[s]) - num(before); if (d) extras.staff.push({ unit: u.id, ym, sec: s, secName: secById(s).name, change: d }); }
+    for (const [g, x] of Object.entries(pi.staff)) { const d = x.add.sen + x.add.jun; if (x.add.sen || x.add.jun) extras.staff.push({ unit: u.id, ym, sec: g, secName: staffName(g), change: d, sen: x.add.sen, jun: x.add.jun }); }
     if (pi.capex || pi.maint) extras.capex.push({ unit: u.id, ym, capex: pi.capex, maint: pi.maint });
     if (u.opens === ym) extras.openings.push({ unit: u.id, ym });
   }
@@ -910,15 +995,15 @@ const whatIfActive = w => !!w && (num(w.salesPct) || num(w.prodPct) || num(w.was
 function applyWhatIf(L, u, w) {
   if (!L) return L;
   const X = clone(L), f = 1 + num(w.salesPct) / 100;
-  for (const c of Object.keys(X.salesC)) {
-    const add = (num((w.rmPts || {})[c]) + num((w.rmPts || {})._all)) / 100, s1 = L.salesC[c] * f;
-    if ((L.trC || {})[c]) { const tp = L.salesC[c] ? L.trC[c] / L.salesC[c] : 0, mp = L.salesC[c] ? (L.trmC[c] || 0) / L.salesC[c] : 0; X.trC[c] = s1 * Math.max(0, tp + add); X.trmC[c] = s1 * mp; }
-    else { const rp = L.salesC[c] ? L.rmC[c] / L.salesC[c] : 0; X.rmC[c] = s1 * Math.max(0, rp + add); }
-    X.salesC[c] = s1;
+  for (const c of new Set([...Object.keys(L.salesC), ...Object.keys(L.rmC || {})])) {
+    const add = (num((w.rmPts || {})[c]) + num((w.rmPts || {})._all)) / 100, made = (L.salesC[c] || 0) + ((L.supC || {})[c] || 0);
+    if ((L.rmC || {})[c] != null && made) X.rmC[c] = made * f * Math.max(0, L.rmC[c] / made + add);
+    if (L.salesC[c] != null) X.salesC[c] = L.salesC[c] * f;
   }
+  for (const m of ['trC', 'osalesC', 'supC']) for (const c of Object.keys(L[m] || {})) X[m][c] = L[m][c] * f;
   const S0 = L.sales, S1 = S0 * f;
   X.wastage = S0 ? Math.max(0, (L.wastage / S0 + num(w.wastagePts) / 100) * S1) : L.wastage;
-  X.gaspack = L.gaspack * f; X.tin = (L.tin || 0) * f;
+  X.gaspack = L.gaspack * f;
   for (const s of Object.keys(X.secSales || {})) X.secSales[s] = L.secSales[s] * f;
   for (const s of Object.keys(X.prodS)) X.prodS[s] = L.prodS[s] * (1 + num(w.prodPct) / 100);
   X.chef = L.chef * (1 + num(w.prodPct) / 100);
@@ -1008,7 +1093,7 @@ const XLSX = (() => {
   }
   function download(filename, sheets) {
     const blob = build(sheets), url = URL.createObjectURL(blob), a = document.createElement('a');
-    a.href = url; a.download = filename.replace(/[\\/:*?"<>|]/g, '-') + '.xlsx'; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 3000);
+    a.href = url; a.download = filename.replace(/[–—]/g, '-').replace(/[·]/g, '-').replace(/[^\x20-\x7E]/g, '').replace(/[\\/:*?"<>|]/g, '-').replace(/\s+/g, ' ').trim() + '.xlsx'; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 3000);
   }
   return { build, download };
 })();
@@ -1039,7 +1124,7 @@ function perPicker(key, label) {
 }
 const TABS = [['overview', 'Overview'], ['planner', 'Monthly planner'], ['decisions', 'Decisions & actions'], ['budgets', 'Budgets'], ['actuals', 'Actuals'], ['variance', 'Variance analysis'],
   ['incentives', 'Incentives & bonuses', 'Phase 2'], ['incscen', 'Scenarios for incentives', 'Phase 2'], ['taskeff', 'Task efficiency', 'Phase 2'], ['vat', 'VAT readiness', 'later']];
-const SETUP = [['structure', 'Group structure'], ['models', 'New outlet models'], ['split', 'Regional cost distribution'], ['tax', 'Tax'], ['bench', 'Benchmark ratios & categories'], ['base', 'Base figures (today)'], ['settings', 'Settings, backup & PIN']];
+const SETUP = [['structure', 'Group structure'], ['split', 'Regional cost distribution'], ['disc', 'Transfer discounts'], ['tax', 'Tax'], ['bench', 'Benchmark ratios & categories'], ['base', 'Base figures (today)'], ['settings', 'Settings, backup & PIN']];
 
 // Two passwords: the director PIN (everything) and the operations head's password (approve budgets, tasks, unlock months).
 const isUnlocked = () => Date.now() < ui.unlockUntil && ui.role === 'director';
@@ -1064,12 +1149,37 @@ function askPin(reason, level = 'director') {
     inp.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); tryIt(); } if (e.key === 'Escape') done(false); };
   });
 }
+// The app's own "are you sure?" and "type a name" boxes. Browser pop-ups (confirm / prompt) are blocked in some
+// windows (previews, or after "prevent this page from creating additional dialogs"), which made buttons silently do nothing.
+function askBox(msg, withText, def) {
+  return new Promise(resolve => {
+    const back = document.createElement('div'); back.className = 'modal-back';
+    back.innerHTML = `<div class="modal" role="dialog" aria-modal="true"><p style="margin:0 0 10px;white-space:pre-line">${esc(msg)}</p>${withText ? `<input class="txt" id="ask-in" style="width:100%" value="${esc(def || '')}">` : ''}
+      <div class="btns" style="margin-top:12px"><button class="btn primary" id="ask-ok">OK</button><button class="btn" id="ask-cancel">Cancel</button></div></div>`;
+    document.body.appendChild(back);
+    const inp = back.querySelector('#ask-in'), done = v => { back.remove(); resolve(v); };
+    back.querySelector('#ask-ok').onclick = () => done(withText ? inp.value : true);
+    back.querySelector('#ask-cancel').onclick = () => done(withText ? null : false);
+    back.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); back.querySelector('#ask-ok').click(); } if (e.key === 'Escape') back.querySelector('#ask-cancel').click(); });
+    (inp || back.querySelector('#ask-ok')).focus(); if (inp) inp.select();
+  });
+}
+const askConfirm = msg => askBox(msg, false);
+const askText = (msg, def) => askBox(msg, true, def);
 async function needUnlock(reason) { return isUnlocked() || askPin(reason, 'director'); }
 async function needOps(reason) { return isOps() || askPin(reason, 'ops'); }
 // Branch manager and regional manager pay: shown separately only to a director.
 // Folded for everyone; a director can choose to show them separately.
 const foldPay = () => !(isUnlocked() && ui.showPay);
 const LEVER_LABEL = { oh: 'Branch overheads (without branch manager)', bo: 'Back office staff (without regional manager)' };
+// One staff group in the planner: recruit (+) or remove (−) seniors and juniors this month, the pay of new recruits, and an increment %.
+function staffLever(u, pi, g) {
+  const x = pi.staff[g], st = (gr, l) => `<span class="note" style="display:inline-block;width:46px">${l}</span>${stepper(`hc-${gr}-${g}`, x.add[gr], 1, `data-act="step" data-kind="hc" data-g="${g}" data-gr="${gr}"`)}`;
+  const payIn = gr => x.add[gr] > 0 ? `<label class="note" style="display:block;margin-top:3px">Pay of each new ${gr === 'sen' ? 'senior' : 'junior'} <input class="num" style="width:110px" id="hcpay-${gr}-${g}" data-ch="hcpay" data-g="${g}" data-gr="${gr}" value="${Math.round(isNum(x.pay[gr]) ? x.pay[gr] : x.avg0)}"></label>` : '';
+  return `<div class="lv" style="display:block"><div class="nm">${esc(staffName(g))}<small>${x.sen} senior · ${x.jun} junior · ${money(x.cost)} a month · average ${full(x.avg)}${x.fromActual ? ' · from last month\'s actuals' : ''}${x.cost && !(x.sen + x.jun - x.add.sen - x.add.jun) ? '<br><b class="neg">No senior/junior count in Base figures yet, so the average pay is unknown: enter it there first.</b>' : ''}</small></div>
+    <div style="margin-top:4px"><div>${st('sen', 'Senior')}</div><div style="margin-top:3px">${st('jun', 'Junior')}</div>${payIn('sen')}${payIn('jun')}
+    <label class="note" style="display:block;margin-top:3px">Increment % <input class="num" style="width:70px" id="hcinc-${g}" data-ch="hcinc" data-g="${g}" value="${x.inc || ''}" placeholder="0"></label></div></div>`;
+}
 const payRow = (label, id, rs, attrs, note) => `<div class="lv"><div class="nm">${esc(label)}<small>${money(rs)} a month${note ? ' · ' + note : ''}</small></div><div class="pay">${stepper(id, Math.round(rs), 5000, attrs)}</div></div>`;
 
 // ---------- Rendering ----------
@@ -1164,12 +1274,12 @@ function plTable(cols, opts = {}) {
   const Ls = cols.map(c => c.L).filter(Boolean); if (!Ls.length) return '<p class="note">No figures yet.</p>';
   const U = sumL(Ls), rows = plRows({ staff: opts.staff ?? foldPay(), cats: opts.cats, rest: opts.rest, L: U });
   const vi = opts.variance;
-  return `<div class="tw"><table class="${cols.length + (vi ? 2 : 0) >= 3 ? 'zebra' : ''}"><thead><tr><th>Line</th>${cols.map(c => `<th class="${/^[A-Z][a-z]{2,3} \d{2}/.test(c.label) ? 'dt' : ''}">${esc(c.label)}</th>`).join('')}${vi ? `<th>${opts.noStatus ? 'Difference' : 'Variance'}</th><th>%</th>${opts.noStatus ? '' : '<th>Status</th>'}` : ''}${opts.pctOfSales ? '<th>% of sales</th>' : ''}</tr></thead><tbody>
+  return `<div class="tw"><table class="${cols.length + (vi ? 2 : 0) >= 3 ? 'zebra' : ''}"><thead><tr><th>Line</th>${cols.map(c => `<th class="${/^[A-Z][a-z]{2,3} \d{2}/.test(c.label) ? 'dt' : ''}">${esc(c.label)}</th>`).join('')}${vi ? `<th>${opts.noStatus ? 'Difference' : 'Variance'}</th><th>%</th>${opts.noStatus ? '' : '<th>Status</th>'}` : ''}${opts.pctOfSales ? `<th title="Sales staff and wastage: of own sales. Raw material by category, production, gas & packing: of everything made. Other lines: of sales + outlet sales.">${U.osales ? '% of sales + outlet sales' : '% of sales'}</th>` : ''}</tr></thead><tbody>
     ${rows.map(r => {
       const vals = cols.map(c => c.L ? getV(c.L, r.k) : null);
       let tail = '';
       if (vi) { const v = varianceOf(r.k, vals[vi[0]], vals[vi[1]]); tail = v ? `<td class="${v.good < -0.5 ? 'neg' : ''}" data-v="${v.diff}">${money(v.diff)}</td><td data-v="${v.pct == null ? '' : v.pct}" data-pct="1">${v.pct == null ? '—' : spct(v.pct)}</td>${opts.noStatus ? '' : `<td>${r.t === 'sub' ? '' : statusPill(statusOf(v))}</td>`}` : `<td>—</td><td></td>${opts.noStatus ? '' : '<td></td>'}`; }
-      if (opts.pctOfSales) { const L0 = cols[0].L, pv = L0 && L0.sales ? getV(L0, r.k) / L0.sales : null; tail += `<td data-v="${pv == null ? '' : pv}" data-pct="1">${pct(pv)}</td>`; }
+      if (opts.pctOfSales) { const L0 = cols[0].L, bs = shareBase(L0, r.k), pv = L0 && bs ? getV(L0, r.k) / bs : null; tail += `<td data-v="${pv == null ? '' : pv}" data-pct="1">${pct(pv)}</td>`; }
       return `<tr class="${r.t}"><td>${rowPrefix(r)}${esc(lineLabel(r.k))}</td>${vals.map(v => `<td${v != null && v < 0 ? ' class="neg"' : ''} data-v="${v == null ? '' : v}">${v == null ? '—' : money(v)}</td>`).join('')}${tail}</tr>`;
     }).join('')}</tbody></table></div>`;
 }
@@ -1202,14 +1312,14 @@ function overviewData() {
   return ms.map(m => {
     const B = scopeL(sc, m, currentBudget() ? 'budget' : 'plan'), A = scopeL(sc, m, 'actual');
     const K = A ? scopeL(sc, m, 'bench') : scopeL(sc, m, 'benchB');
-    return { m, B, A, K, dB: B && B.sales ? distributable(B) / B.sales : null, dA: A && A.sales ? distributable(A) / A.sales : null, dK: K && K.sales ? distributable(K) / K.sales : null };
+    const dr = X => X && getV(X, 'rev') ? distributable(X) / getV(X, 'rev') : null; return { m, B, A, K, dB: dr(B), dA: dr(A), dK: dr(K) };
   });
 }
-const BENCH_ITEMS = [['Production salaries to sales', L => L.prod], ['Sales staff to sales', L => L.ss], ['Branch overheads to sales', L => L.oh + L.bm]];
+const BENCH_ITEMS = [['Production salaries to sales', L => L.prod, 'prod'], ['Sales staff to sales', L => L.ss, 'ss'], ['Branch overheads to sales', L => L.oh + L.bm, 'oh']];
 function benchPctData() {
   const sc = ui.scope, ym = ui.ym, A = scopeL(sc, ym, 'actual'), B = A ? scopeL(sc, ym, 'bp', reportedSet(sc, ym)) : scopeL(sc, ym, 'bp');
   const K = A ? scopeL(sc, ym, 'bench') : scopeL(sc, ym, 'benchB');
-  return BENCH_ITEMS.map(([label, f]) => { const k = K && K.sales ? f(K) / K.sales : null, b = B && B.sales ? f(B) / B.sales : null, a = A && A.sales ? f(A) / A.sales : null;
+  return BENCH_ITEMS.map(([label, f, sk]) => { const rt = X => X && shareBase(X, sk) ? f(X) / shareBase(X, sk) : null, k = rt(K), b = rt(B), a = rt(A);
     return { label, k, b, a, bi: k && b != null ? b / k : null, ai: k && a != null ? a / k : null }; });
 }
 VIEWS.overview = {
@@ -1299,7 +1409,8 @@ VIEWS.planner = {
     if (today) return head + todayLeversHtml(u);
     if (!openIn(u, PYM())) return head + `<p class="callout warn">${esc(u.name)} opens in ${monthLabel(u.opens)}.</p>`;
     const pi = planInputs(u, PYM()), bp = basePct(u), S = sum(Object.values(pi.salesC));
-    const row = k => { const now = bp[k] + pi.adj[k] / 100; return `<div class="lv"><div class="nm">${esc(LEVER_LABEL[k] || lineLabel(k))}<small>today ${pct(bp[k])} → ${pct(now)} of sales · ${money(S * now)}</small></div>${stepper(`adj-${k}`, (+pi.adj[k]).toFixed(1), 0.5, `data-act="step" data-kind="adj" data-k="${k}"`)}</div>`; };
+    const P0 = regionPlan(u.regionId, PYM())[u.id] || {};
+    const row = k => { const now = bp[k] + pi.adj[k] / 100; return `<div class="lv"><div class="nm">${esc(LEVER_LABEL[k] || lineLabel(k))}<small>today ${pct(bp[k])} → ${pct(now)} of ${k === 'gaspack' && u.type === 'main' ? 'all it makes' : 'sales'} · ${money(P0[k])}</small></div>${stepper(`adj-${k}`, (+pi.adj[k]).toFixed(1), 0.5, `data-act="step" data-kind="adj" data-k="${k}"`)}</div>`; };
     const P = regionPlan(u.regionId, PYM())[u.id];
     const secs = Object.keys(pi.heads), b0 = baseOf(u);
     const fixRow = k => `<div class="lv"><div class="nm">${esc(LEVER_LABEL[k] || lineLabel(k).replace('of which ', ''))}<small>today ${money(b0[k])} → ${money(pi.fix[k])} a month</small></div><div class="pay">${stepper(`fix-${k}`, Math.round(pi.fix[k]), 5000, `data-act="step" data-kind="fix" data-k="${k}"`)}</div></div>`;
@@ -1307,9 +1418,8 @@ VIEWS.planner = {
       <div class="lv-h">Variable costs (% of sales)</div>${[...(isRest(u) ? [] : ['wastage']), 'gaspack'].map(row).join('')}
       <div class="lv-h">Fixed branch costs (Rs a month)</div>${fixRow('branchExp')}
       <div class="lv"><div class="nm"><b>Gross contribution</b><small>sales − RM − wastage − gas & packing − branch expenses</small></div><div class="val">${P ? pct(P.gc / (P.sales || 1)) : '—'}</div></div>
-      ${secs.length ? `<div class="lv-h">Production staff (people × monthly pay)</div>${secs.map(s => `<div class="lv"><div class="nm">${esc(secById(s).name)}<small>${num(pi.heads[s])} × ${full(pi.salary[s])} = ${money(num(pi.heads[s]) * num(pi.salary[s]))}${num(pi.heads[s]) !== num((baseOf(u).prod[s] || {}).heads) ? ' · <b>changed</b>' : ''}</small></div>
-        <div>${stepper(`hd-${s}`, num(pi.heads[s]), 1, `data-act="step" data-kind="heads" data-k="${s}"`)}<br><input class="num" style="width:118px;margin-top:3px" id="sal-${s}" data-ch="salary" data-k="${s}" value="${num(pi.salary[s])}" aria-label="Monthly pay per person"></div></div>`).join('')}` : ''}
-      <div class="lv-h">Staff and overheads (Rs a month)</div>${['ss', 'oh', ...(isRest(u) ? ['chef'] : [])].map(fixRow).join('')}
+      <div class="lv-h">Staff (senior / junior people · this month's change)</div>${Object.keys(pi.staff).filter(g => g !== 'ss').concat('ss').map(g => staffLever(u, pi, g)).join('')}
+      <div class="lv-h">Overheads (Rs a month)</div>${['oh', ...(isRest(u) ? ['chef'] : [])].map(fixRow).join('')}
       ${isRest(u) ? `<div class="lv-h">Back office (Rs a month)</div>${FIX_REG.map(fixRow).join('')}` : regionalLeversHtml(u.regionId, PYM())}
       ${isUnlocked() ? `<div class="lv-h">Manager salaries (director only · Rs a month)</div>${payRow('Branch manager', 'pay-bm', pi.bmRs, 'data-act="step" data-kind="payu" data-k="bm"', 'added to branch overheads')}${isRest(u) ? payRow('Regional manager', 'pay-rmSal', pi.rmSalRs, 'data-act="step" data-kind="payu" data-k="rmSal"', 'added to back office staff') : payRow('Regional manager (whole region)', 'pay-rr', regionPlanInputs(u.regionId, PYM()).rmSalRs, `data-act="step" data-kind="payr" data-rid="${u.regionId}"`, 'shared like other regional costs, inside back office staff')}`
         : '<p class="note" style="margin-top:8px">🔒 Branch manager and regional manager salaries are adjusted separately with the director PIN. <button class="btn sm" data-act="unlock" data-level="director">Unlock</button></p>'}`;
@@ -1329,7 +1439,7 @@ VIEWS.planner = {
     if (!ms.includes(ui.ym)) return `<div class="card"><header><h2>${esc(scopeName(sc))}</h2></header>${tabs}<p class="callout warn">${monthLabel(ui.ym)} is outside the plan period (${monthLabel(ms[0])} – ${monthLabel(ms[ms.length - 1])}). Pick a month above or change the plan period in the levers.</p></div>`;
     const ym = PYM(), us = scopeUnits(sc).filter(u => openIn(u, ym));
     const L = scopeL(sc, ym, 'plan');
-    const extras = sc.kind === 'group' ? '' : `<div class="grid2">${capexCard(us, ym)}${openingCard(sc, ym)}</div>`;
+    const extras = sc.kind === 'group' ? '' : ui.no ? `${openingCard(sc, ym)}${capexCard(us, ym)}` : `<div class="grid2">${capexCard(us, ym)}${openingCard(sc, ym)}</div>`;
     return `<div class="card"><header><h2>${esc(scopeName(sc))} · ${monthLabel(ym)}</h2><span class="btns">${daySeg()}<span class="note">Plan${ui.daily ? ` · per day (÷ ${dim(ym)} days)` : ''}</span></span></header>${tabs}</div>${extras}
       ${sc.kind === 'group' ? '' : salesTableCard(us, ym)}
       <div class="card"><header><h2>Planned P&L · ${monthLabel(ym)}</h2><label class="tick"><input type="checkbox" data-ch="showcats" ${ui.showCats ? 'checked' : ''}> sales by category</label></header>${plTable([{ label: monthLabel(ym) + (ui.daily ? ' · per day' : ''), L: perDay(L, dim(ym)) }], { cats: ui.showCats, rest: scopeAllRest(sc), pctOfSales: true })}</div>`;
@@ -1341,10 +1451,10 @@ function todayLeversHtml(u) {
   if (!L) return '<p class="note">No base figures yet.</p>';
   return `<div style="margin:8px 0">${daySeg()}</div>
     <p class="note">Today's figures (base). Change them under Set-up › Base figures, with the PIN.</p>
-    <div class="lv-h">Product categories</div>${isRest(u) ? `<p class="note">One cost of sales for the restaurant: ${pct(L.sales ? L.rm / L.sales : null)} of sales.</p>` : ''}${u.cats.map(c => `<div class="lv"><div class="nm">${esc(catById(c).name)}<small>${m(num(b.sales[c]))}${isRest(u) ? '' : ` · RM ${pct(num(b.sales[c]) ? num(b.rm[c]) / num(b.sales[c]) : null)}`}</small></div><button class="btn sm danger" data-act="cat-remove" data-k="${c}" title="Remove this category from ${esc(u.name)}">✕</button></div>`).join('')}
+    <div class="lv-h">Product categories</div>${isRest(u) ? `<p class="note">One cost of sales for the restaurant: ${pct(L.sales ? L.rm / L.sales : null)} of sales.</p>` : ''}${u.cats.map(c => `<div class="lv"><div class="nm">${esc(catById(c).name)}<small>${m(num(b.sales[c]))}${isRest(u) ? '' : isSupplied(u, c) ? ` · from ${esc(unitById(srcOf(u, c).from).name)}, discount ${discOf(u, c) == null ? '<b class="neg">not set</b>' : discOf(u, c) + '%'}` : ` · RM ${pct(basePct(u).rm[c] / 100)}`}</small></div><button class="btn sm danger" data-act="cat-remove" data-k="${c}" title="Remove this category from ${esc(u.name)}">✕</button></div>`).join('')}
     <div class="lv-h">Costs</div>${['wastage', 'gaspack', 'branchExp'].map(k => `<div class="lv"><div class="nm">${esc(lineLabel(k))}</div><div class="val">${m(L[k])}</div></div>`).join('')}
     <div class="lv"><div class="nm"><b>Gross contribution</b></div><div class="val">${m(L.gc)}</div></div>
-    ${Object.entries(L.prodS).map(([s, v]) => `<div class="lv"><div class="nm">Production · ${esc(secById(s).name)}<small>${b.prod[s] ? `${num(b.prod[s].heads)} people × ${full(b.prod[s].salary)}` : 'share from the main branch'}</small></div><div class="val">${m(v)}</div></div>`).join('')}
+    ${Object.entries(L.prodS).map(([s, v]) => `<div class="lv"><div class="nm">Production · ${esc(secById(s).name)}<small>${(() => { const x = prodCostsBase(u)[s]; return x ? `${x.sen} senior · ${x.jun} junior · average ${full(x.salary)}` : ''; })()}</small></div><div class="val">${m(v)}</div></div>`).join('')}
     ${['ss', ...(isUnlocked() ? ['bm'] : []), ...(isRest(u) ? ['chef'] : []), 'oh'].map(k => `<div class="lv"><div class="nm">${esc(lineLabel(k))}</div><div class="val">${m(L[k])}</div></div>`).join('')}
     <div class="lv-h">${isRest(u) ? 'Back office' : 'Regional costs (this branch\'s share)'}</div>${REG_LINES.filter(k => k !== 'rmSal' || isUnlocked()).map(k => `<div class="lv"><div class="nm">${esc(lineLabel(k))}</div><div class="val">${m(L[k])}</div></div>`).join('')}`;
 }
@@ -1370,39 +1480,68 @@ function regionalLeversHtml(rid, ym) {
 }
 function capexCard(us, ym) {
   const staff = [];
-  us.forEach(u => { const pi = planInputs(u, ym), i = months().indexOf(ym), prev = i > 0 && openIn(u, ymAdd(ym, -1)) ? planInputs(u, ymAdd(ym, -1)) : null; Object.keys(pi.heads).forEach(s => { const before = prev ? prev.heads[s] : num((baseOf(u).prod[s] || {}).heads), d = num(pi.heads[s]) - num(before); if (d) staff.push({ u, s, d, to: pi.heads[s] }); }); });
+  us.forEach(u => { const pi = planInputs(u, ym), i = months().indexOf(ym), prev = i > 0 && openIn(u, ymAdd(ym, -1)) ? planInputs(u, ymAdd(ym, -1)) : null; Object.entries(pi.staff).forEach(([s, x]) => { if (x.add.sen || x.add.jun) staff.push({ u, s, x }); }); });
   return `<div class="card"><h2>Capex, maintenance & staff · ${monthLabel(ym)}</h2>
     <div class="tw"><table><thead><tr><th>Branch</th><th>Capex (Rs)</th><th>Maintenance (Rs)</th></tr></thead><tbody>${us.map(u => { const p = planRec(u)[ym] || {}; return `<tr><td>${esc(u.name)}</td><td><input class="num" id="cx-${u.id}" data-ch="capex" data-uid="${u.id}" data-k="capex" value="${isNum(p.capex) ? p.capex : ''}" placeholder="0"></td><td><input class="num" id="mt-${u.id}" data-ch="capex" data-uid="${u.id}" data-k="maint" value="${isNum(p.maint) ? p.maint : ''}" placeholder="0"></td></tr>`; }).join('')}</tbody></table></div>
     <p class="note">Small items, charged in full to this month under branch expenses. Each entry adds a task on Decisions & actions.</p>
-    <div class="lv-h">Staff recruited or removed this month (from the levers)</div>${staff.length ? staff.map(x => { const key = `task:staff:${x.u.id}:${ym}:${x.s}`, has = !!Store.get(key); return `<div style="margin:3px 0">${x.d > 0 ? 'Recruit' : 'Remove'} ${Math.abs(x.d)} · ${esc(secById(x.s).name)} at ${esc(x.u.name)} (now ${x.to}) ${has ? '<span class="pill good">event on Decisions & actions</span>' : `<span class="pill">no event</span> <button class="btn sm" data-act="staff-task" data-uid="${x.u.id}" data-key="${key}">Add event</button>`}</div>`; }).join('') : '<p class="note">No staff changes this month.</p>'}</div>`;
+    <div class="lv-h">Staff recruited or removed this month (from the levers)</div>${staff.length ? staff.map(x => { const key = `task:staff:${x.u.id}:${ym}:${x.s}`, has = !!Store.get(key); return `<div style="margin:3px 0">${esc(staffChangeText(x.x.add))} · ${esc(staffName(x.s))} at ${esc(x.u.name)} (now ${x.x.sen} senior, ${x.x.jun} junior) ${has ? '<span class="pill good">event on Decisions & actions</span>' : `<span class="pill">no event</span> <button class="btn sm" data-act="staff-task" data-uid="${x.u.id}" data-key="${key}">Add event</button>`}</div>`; }).join('') : '<p class="note">No staff changes this month.</p>'}</div>`;
 }
+// New outlet or branch: type, categories, small kitchens, where each category comes from (and at what discount or cost), then its costs.
 function openingCard(sc, ym) {
-  const c = CFG(), regs = sc.kind === 'unit' ? [regionById(unitById(sc.id).regionId)] : sc.kind === 'region' ? [regionById(sc.id)] : c.regions;
-  const bak = regs.filter(r => r && r.kind !== 'restaurants'); const opening = c.units.filter(u => u.opens === ym && u.planned && (sc.kind === 'group' || regs.some(r => r && r.id === u.regionId)));
-  return `<div class="card"><h2>New outlet opening in ${monthLabel(ym)}</h2>
-    ${opening.length ? `<div class="list">${opening.map(u => `<div class="item"><span class="t">${esc(u.name)}</span> <span class="note">${esc(UNIT_TYPES[u.type])} · ${esc(regionById(u.regionId).name)}</span> <button class="btn sm danger" data-act="opening-remove" data-uid="${u.id}">Remove</button></div>`).join('')}</div>` : ''}
-    ${bak.length ? `<div class="form" style="margin-top:8px">${bak.length > 1 ? `<label class="fld"><span>Region</span><select id="op-region">${bak.map(r => `<option value="${r.id}">${esc(r.name)}</option>`).join('')}</select></label>` : `<input type="hidden" id="op-region" value="${bak[0].id}">`}
-      <label class="fld"><span>Outlet type</span><select id="op-model">${c.models.map(m => `<option value="${m.id}">${esc(m.name)}</option>`).join('')}</select></label>
-      <label class="fld"><span>Name</span><input class="txt" id="op-name" placeholder="e.g. Hali-Ela outlet"></label><label class="fld"><span>Transfer margin (% points)</span><input class="num" id="op-margin" placeholder="0 = no transfer price"><span class="hint">Added to the raw material % on goods from the branch</span></label></div><div class="btns" style="margin-top:8px"><button class="btn primary" data-act="opening-add">Add the new outlet</button></div>
-      <p class="note">It starts with its type's figures (Set-up › New outlet models); change its sales below.</p>` : '<p class="note">New outlets go into bakery regions.</p>'}</div>`;
+  const c = CFG(), regs = (sc.kind === 'unit' ? [regionById(unitById(sc.id).regionId)] : sc.kind === 'region' ? [regionById(sc.id)] : c.regions).filter(r => r && r.kind !== 'restaurants');
+  const opening = c.units.filter(u => u.opens === ym && u.planned && (sc.kind === 'group' || regs.some(r => r.id === u.regionId)));
+  const list = opening.length ? `<div class="list">${opening.map(u => `<div class="item"><span class="t">${esc(u.name)}</span> <span class="note">${esc(UNIT_TYPES[u.type])} · ${esc(regionById(u.regionId).name)} · change its figures under Set-up › Base figures</span> <button class="btn sm danger" data-act="opening-remove" data-uid="${u.id}">Remove</button></div>`).join('')}</div>` : '';
+  if (!regs.length) return `<div class="card"><h2>New outlet opening in ${monthLabel(ym)}</h2>${list}<p class="note">New outlets go into bakery regions.</p></div>`;
+  if (!ui.no) return `<div class="card"><h2>New outlet opening in ${monthLabel(ym)}</h2>${list}<div class="btns" style="margin-top:8px"><button class="btn primary" data-act="no-start">+ Plan a new outlet or branch</button></div></div>`;
+  const n = ui.no; if (!regs.some(r => r.id === n.rid)) n.rid = regs[0].id;
+  const fIn = (path, v, attrs = '') => `<input class="num" id="no-${path.replace(/\./g, '-')}" data-ch="no" data-f="${path}" value="${isNum(v) ? v : ''}" ${attrs}>`;
+  const mains = mainsIn(n.rid), kit = n.kitchens || [];
+  const opts = [...kit.map(k => ['sm:' + k.id, 'Kitchen · ' + (k.name || 'unnamed')]), ...mains.map(m => ['u:' + m.id, 'From ' + m.name]), ['out', 'Bought outside']];
+  const srcV = cat => n.src[cat] || (mains[0] ? 'u:' + mains[0].id : 'out');
+  const regD = cat => ((c.disc || {})[n.rid] || {})[cat];
+  const rows = n.cats.map(k => { const v = srcV(k), fromMain = v.startsWith('u:');
+    return `<tr><td>${esc(catById(k).name)}</td><td>${fIn('sales.' + k, n.sales[k])}</td><td class="l"><select id="no-src-${k}" data-ch="no" data-f="src.${k}" data-type="txt">${opts.map(([o, l]) => `<option value="${o}"${o === v ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></td>
+      <td>${fromMain ? fIn('disc.' + k, n.disc[k], `placeholder="${isNum(regD(k)) ? regD(k) : 'not set'}" style="max-width:90px" title="Discount % off the selling price (empty = the region's %)"`) + ' <span class="note">% discount</span>' : fIn('rm.' + k, n.rm[k], 'style="max-width:90px"') + ` <span class="note">% ${v === 'out' ? 'cost' : 'raw material'}</span>`}</td></tr>`; }).join('');
+  const kits = kit.map((k, i) => `<div class="item" style="margin-bottom:6px"><div class="form"><label class="fld"><span>Kitchen name</span><input class="txt" id="no-k${i}-name" data-ch="no" data-f="kitchens.${i}.name" data-type="txt" value="${esc(k.name || '')}"></label>
+    <label class="fld"><span>Type (benchmark)</span><select id="no-k${i}-type" data-ch="no" data-f="kitchens.${i}.type" data-type="txt">${c.sections.map(t => `<option value="${t.id}"${k.type === t.id ? ' selected' : ''}>${esc(t.name)}</option>`).join('')}</select></label>
+    <label class="fld"><span>Senior staff</span>${fIn(`kitchens.${i}.sen`, k.sen)}</label><label class="fld"><span>Junior staff</span>${fIn(`kitchens.${i}.jun`, k.jun)}</label><label class="fld"><span>Total staff cost (Rs a month)</span>${fIn(`kitchens.${i}.cost`, k.cost)}</label><label class="fld"><span>Gas % (of what it makes)</span>${fIn(`kitchens.${i}.gas`, k.gas)}</label></div>
+    <button class="btn sm danger" data-act="no-kdel" data-i="${i}">Remove kitchen</button></div>`).join('');
+  return `<div class="card"><header><h2>New outlet opening in ${monthLabel(ym)}</h2><button class="btn sm" data-act="no-cancel">Cancel</button></header>${list}
+    <div class="lv-h">1 · The outlet</div><div class="form">${regs.length > 1 ? `<label class="fld"><span>Region</span><select id="no-rid" data-ch="no" data-f="rid" data-type="txt">${regs.map(r => `<option value="${r.id}"${r.id === n.rid ? ' selected' : ''}>${esc(r.name)}</option>`).join('')}</select></label>` : ''}
+      <label class="fld"><span>Type</span><select id="no-type" data-ch="no" data-f="type" data-type="txt">${[['outlet', 'Small branch / outlet'], ['large', 'Large branch'], ['franchise', 'Franchise']].map(([v, l]) => `<option value="${v}"${n.type === v ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
+      <label class="fld"><span>Name</span><input class="txt" id="no-name" data-ch="no" data-f="name" data-type="txt" value="${esc(n.name || '')}" placeholder="e.g. Hali-Ela outlet"></label></div>
+    <div class="lv-h">2 · Product categories it will sell</div><div>${catsOfKind('bakery').map(k => `<label class="tick" style="display:inline-flex;color:var(--ink);font-size:13px;margin:2px 12px 2px 0"><input type="checkbox" data-ch="no-cat" data-k="${k.id}" ${n.cats.includes(k.id) ? 'checked' : ''}> ${esc(k.name)}</label>`).join('')}</div>
+    <div class="lv-h">3 · Small kitchens (items made in-house)</div>${kits}<button class="btn sm" data-act="no-kadd">+ Add a small kitchen</button>
+    ${n.cats.length ? `<div class="lv-h">4 · Where each category comes from, and its sales in the first month</div><div class="tw"><table><thead><tr><th>Category</th><th>Sales (Rs a month)</th><th class="l">Comes from</th><th>Discount / cost</th></tr></thead><tbody>${rows}
+      <tr class="total"><td>Total</td><td>${money(sum(n.cats.map(k => num(n.sales[k]))))}</td><td></td><td></td></tr></tbody></table></div>
+      <p class="note">From a main branch: bought at the selling price less the discount (30% on Rs 100,000 = Rs 70,000). Kitchen items: enter the raw material %. Bought outside: enter the cost %.</p>` : ''}
+    <div class="lv-h">5 · Costs</div><div class="form"><label class="fld"><span>Packing % (on all it doesn't make in a kitchen)</span>${fIn('pack', n.pack)}</label><label class="fld"><span>Wastage % (of its sales)</span>${fIn('wastage', n.wastage)}</label>
+      ${[['branchExp', 'Branch expenses'], ['oh', 'Branch overheads'], ['bm', 'Supervisor / manager'], ['ss', 'Sales & service staff']].map(([k, l]) => `<label class="fld"><span>${l} (Rs a month)</span>${fIn(k, n[k])}</label>`).join('')}<label class="fld"><span>Sales staff: senior</span>${fIn('ssSen', n.ssSen)}</label><label class="fld"><span>Sales staff: junior</span>${fIn('ssJun', n.ssJun)}</label></div>
+    <div class="btns" style="margin-top:10px"><button class="btn primary" data-act="opening-add">Add ${esc(n.name || 'the new outlet')}, opening ${monthLabel(ym)}</button></div></div>`;
 }
 function salesTableCard(us, ym) {
   if (!us.length) return '';
-  const cats = [...new Set(us.flatMap(u => u.cats))];
+  const cats = [...new Set(us.flatMap(u => costCats(u)))], PU = u => regionPlan(u.regionId, ym)[u.id] || {};
   const pis = us.map(u => planInputs(u, ym)), decs = Object.fromEntries(Store.keys('dec:chg:').map(k => [k, Store.get(k)]));
   const cell = (u, pi, c) => {
-    if (!u.cats.includes(c)) return '<td class="note">—</td><td></td>';
+    if (!costCats(u).includes(c)) return '<td class="note">—</td><td></td>';
     const os = pi.ovr['sales.' + c], or = pi.ovr['rm.' + c];
+    const gpIn = () => `<td><div class="cellpair"><input class="num${or ? ' ovr' : ''}" style="min-width:58px;width:64px" id="pm-${u.id}-${c}" data-ch="pmargin" data-uid="${u.id}" data-k="${c}" value="${(100 - pi.rmPct[c]).toFixed(1)}" aria-label="${esc(u.name)} ${esc(catById(c).name)} gross profit %" title="Gross profit % on everything made in this category">${or ? `<button class="reset" data-act="preset" data-uid="${u.id}" data-f="rmPct" data-k="${c}" title="Back to the default">↺</button>` : ''}</div></td>`;
+    if (!u.cats.includes(c)) return `<td class="note" title="Not sold here; made for its outlets">supplies outlets</td>${gpIn()}`;
+    if (isSupplied(u, c)) { const d = discOf(u, c); var gpCell = `<td class="${d == null ? 'neg' : 'note'}" title="Bought from ${esc(unitById(srcOf(u, c).from).name)} at the selling price less this discount">${d == null ? 'discount not set' : 'disc. ' + d + '%'}</td>`; }
     const tick = f => { const d = decs[`dec:chg:${u.id}:${ym}:${f}`]; return d ? `<label class="tick" title="Make this change a task"><input type="checkbox" data-ch="dectick" data-key="dec:chg:${u.id}:${ym}:${f}" ${d.status === 'tasked' ? 'checked' : ''}>task</label>` : ''; };
     return `<td><div class="cellpair"><input class="num${os ? ' ovr' : ''}" id="ps-${u.id}-${c}" data-ch="psales" data-uid="${u.id}" data-k="${c}" value="${Math.round(pi.salesC[c] / (ui.daily ? dim(ym) : 1))}" aria-label="${esc(u.name)} ${esc(catById(c).name)} sales">${os ? `<button class="reset" data-act="preset" data-uid="${u.id}" data-f="sales" data-k="${c}" title="Back to the default">↺</button>` : ''}${tick('sales.' + c)}</div></td>
-      ${isRest(u) ? '<td class="note">one margin ↓</td>' : `<td><div class="cellpair"><input class="num${or ? ' ovr' : ''}" style="min-width:58px;width:64px" id="pm-${u.id}-${c}" data-ch="pmargin" data-uid="${u.id}" data-k="${c}" value="${(100 - pi.rmPct[c]).toFixed(1)}" aria-label="${esc(u.name)} ${esc(catById(c).name)} gross profit %">${or ? `<button class="reset" data-act="preset" data-uid="${u.id}" data-f="rmPct" data-k="${c}" title="Back to the default">↺</button>` : ''}${tick('rm.' + c)}</div></td>`}`;
+      ${isRest(u) ? '<td class="note">one margin ↓</td>' : gpCell || gpIn().replace('</div></td>', tick('rm.' + c) + '</div></td>')}`;
   };
   return `<div class="card"><header><h2>Sales by outlet · ${monthLabel(ym)}${ui.daily ? ' · per day' : ''}</h2><span class="note">Default: last month's actual if entered, otherwise last month's plan. Changed figures turn amber; tick "task" to follow one up.</span></header>
     <div class="tw"><table><thead><tr><th rowspan="2">Category</th>${us.map(u => `<th colspan="2" class="l">${esc(u.name)}</th>`).join('')}</tr><tr>${us.map(() => `<th>Sales (Rs${ui.daily ? ' a day' : ''})</th><th>GP %</th>`).join('')}</tr></thead><tbody>
     ${cats.map(c => `<tr><td>${esc(catById(c).name)}</td>${us.map((u, i) => cell(u, pis[i], c)).join('')}</tr>`).join('')}
     <tr class="total"><td>Total</td>${us.map((u, i) => { const S = sum(u.cats.map(c => pis[i].salesC[c])), R = sum(u.cats.map(c => pis[i].salesC[c] * pis[i].rmPct[c] / 100)), pi = pis[i];
       if (isRest(u)) { const or = pi.ovr['rm._all'], d = decs[`dec:chg:${u.id}:${ym}:rm._all`]; return `<td data-v="${S}">${money(S / (ui.daily ? dim(ym) : 1))}</td><td><div class="cellpair"><input class="num${or ? ' ovr' : ''}" style="min-width:58px;width:64px" id="pm-${u.id}-_all" data-ch="pmargin" data-uid="${u.id}" data-k="_all" value="${(100 - pi.rmPct._all).toFixed(1)}" aria-label="${esc(u.name)} gross profit %">${or ? `<button class="reset" data-act="preset" data-uid="${u.id}" data-f="rmPct" data-k="_all" title="Back to the default">↺</button>` : ''}${d ? `<label class="tick"><input type="checkbox" data-ch="dectick" data-key="dec:chg:${u.id}:${ym}:rm._all" ${d.status === 'tasked' ? 'checked' : ''}>task</label>` : ''}</div></td>`; }
-      return `<td data-v="${S}">${money(S / (ui.daily ? dim(ym) : 1))}</td><td>${S ? pct(1 - R / S) : '—'}</td>`; }).join('')}</tr></tbody></table></div></div>`;
+      const Lu = PU(u), rv = Lu ? getV(Lu, 'rev') : 0; return `<td data-v="${S}">${money(S / (ui.daily ? dim(ym) : 1))}</td><td title="Gross profit on sales${Lu && Lu.osales ? ' incl. outlet sales' : ''}">${rv ? pct(Lu.gp / rv) : '—'}</td>`; }).join('')}</tr></tbody></table></div>
+    ${us.some(u => u.type === 'main' && suppliedCats(u).length) ? '<p class="note">Main branch: a category\'s GP % is 100 − its raw material % of everything made in that category (own sales + the outlets\' selling value of what it sends them). The total is gross profit ÷ (sales + outlet sales).</p>' : ''}
+    ${us.some(u => (PU(u) || {}).osales) ? `<p class="note">Outlet sales (goods sold to outlets after their discount): ${us.filter(u => (PU(u) || {}).osales).map(u => `${esc(u.name)} ${money(PU(u).osales)}`).join(' · ')}.</p>` : ''}
+    ${us.some(u => (PU(u) || {}).discMiss && PU(u).discMiss.length) ? `<p class="callout warn">Discount not set for: ${us.filter(u => (PU(u) || {}).discMiss.length).map(u => `${esc(u.name)} (${PU(u).discMiss.map(c => esc(catById(c).name)).join(', ')})`).join('; ')}. Their purchases count as zero until you set it in Set-up › Transfer discounts.</p>` : ''}</div>`;
 }
 
 // ---------- Decisions & actions: events, each with several tasks (owner, due date, done) ----------
@@ -1652,13 +1791,17 @@ function entryCard(t) {
       rows += row('Cost of sales (all categories)', 'rm', '_all', bud ? bud.rm : null);
     } else {
       rows += `<tr class="head"><td colspan="${isMonth ? 5 : 4}">Sales and raw material cost by category</td></tr>`;
-      const supName = (unitById(supplierOf(u)) || { name: 'branch' }).name;
-      u.cats.forEach(c => { rows += row(catById(c).name + ' · sales', 'sales', c, bud ? bud.salesC[c] || 0 : null) + (isTransferCat(u, c) ? row(catById(c).name + ` · transfer cost (from ${supName})`, 'tr', c, bud ? (bud.trC || {})[c] || 0 : null) : row(catById(c).name + ' · raw material cost', 'rm', c, bud ? bud.rmC[c] || 0 : null)); });
+      costCats(u).forEach(c => {
+        if (u.cats.includes(c)) rows += row(catById(c).name + ' · sales', 'sales', c, bud ? bud.salesC[c] || 0 : null);
+        rows += isSupplied(u, c) ? row(catById(c).name + ` · purchases from ${unitById(srcOf(u, c).from).name} (invoices)`, 'tr', c, bud ? (bud.trC || {})[c] || 0 : null)
+          : row(catById(c).name + ' · raw material cost' + (u.cats.includes(c) ? (suppliedCats(u).includes(c) ? ' (incl. goods for outlets)' : '') : ' (goods for outlets)'), 'rm', c, bud ? bud.rmC[c] || 0 : null);
+      });
     }
     rows += `<tr class="head"><td colspan="${isMonth ? 5 : 4}">Costs</td></tr>`;
     ACT_LINES(u).forEach(k => { rows += row(actLabel(k), k, null, bud ? (k === 'oh' ? bud.oh - (bud.maint || 0) + (isUnlocked() ? 0 : bud.bm) : k === 'bo' && !isUnlocked() ? bud.bo + bud.rmSal : bud[k]) : null); });
     const secs = Object.keys(prodCostsBase(u));
     if (secs.length) { rows += `<tr class="head"><td colspan="${isMonth ? 5 : 4}">Production staff cost (each production unit and small centre at this branch)</td></tr>`; secs.forEach(s => { rows += row(secById(s).name, 'prod', s, bud ? (bud.prodS || {})[s] || 0 : null); }); }
+    if (isMonth) { rows += `<tr class="head"><td colspan="5">Staff at the end of the month (people: senior / junior)</td></tr>`; [...secs, 'ss'].forEach(g => { rows += row(staffName(g) + ' · senior', 'hcs', g, null) + row(staffName(g) + ' · junior', 'hcj', g, null); }); }
   } else {
     REG_LINES.filter(k => k !== 'rmSal' || isUnlocked()).forEach(k => { rows += row(actLabel(k), k, null, budR ? (k === 'bo' && !isUnlocked() ? budR.bo + budR.rmSal : budR[k]) : null); });
   }
@@ -1760,27 +1903,57 @@ function catPicker(u) {
     ${catsOfKind(kind).map(k => `<label class="tick" style="display:flex;color:var(--ink);font-size:13px"><input type="checkbox" data-ch="unit-cat" data-uid="${u.id}" data-k="${k.id}" ${cur.has(k.id) ? 'checked' : ''} ${dis()}> ${esc(k.name)}</label>`).join('')}
     <div class="btns" style="margin-top:6px"><button class="btn sm primary" data-act="cats-confirm" data-uid="${u.id}" ${dis()}>Save categories</button><button class="btn sm" data-act="cats-cancel" data-uid="${u.id}">Cancel</button></div></div>`;
 }
-// Base figures: the production a branch runs (main units with people and pay), what an outlet gets from its branch,
-// small in-house centres, and a check that no category is made by two of them.
+// Base figures, bakeries: where each category comes from, with its sales and cost; the production units a branch runs; its small kitchens.
+function srcOptions(u, b) {
+  const o = [];
+  Object.keys(b.prod || {}).length && o.push(['own', 'Own production']);
+  (b.small || []).forEach(k => o.push([smallKey(k.id), 'Kitchen · ' + (k.name || 'unnamed')]));
+  if (canBuy(u)) mainsIn(u.regionId).filter(m => m.id !== u.id).forEach(m => o.push(['u:' + m.id, 'From ' + m.name]));
+  o.push(['out', 'Bought outside']);
+  return o;
+}
+const srcValue = (u, c, b) => { const s = srcOf(u, c, b); return s.how === 'main' ? 'u:' + s.from : s.how === 'small' ? s.key : s.how; };
+function sourcesHtml(u, b) {
+  const key = 'base:' + u.id, opts = srcOptions(u, b), sup = u.type === 'main' ? baseSupC(u) : {}, cats = costCats(u);
+  const rows = cats.map(c => {
+    const sells = u.cats.includes(c), s = srcOf(u, c, b), sv = srcValue(u, c, b), S = num(b.sales[c]), V = S + num(sup[c]);
+    const sel = sells ? `<select style="min-width:170px" id="src-${c}" data-ch="base-src" data-uid="${u.id}" data-k="${c}" ${dis()} aria-label="Source of ${esc(catById(c).name)}">${opts.map(([v, l]) => `<option value="${v}"${v === sv ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select>` : '<span class="note">Made for outlets only</span>';
+    if (s.how === 'main') { const rd = ((CFG().disc || {})[u.regionId] || {})[c], d = discOf(u, c);
+      return `<tr><td>${esc(catById(c).name)}</td><td class="l">${sel}</td><td>${baseIn(key, 'sales.' + c, b.sales[c])}</td><td><input class="num" style="max-width:90px" id="bs-disc-${c}" data-ch="base" data-key="${key}" data-path="disc.${c}" value="${isNum(b.disc[c]) ? b.disc[c] : ''}" placeholder="${isNum(rd) ? rd : 'not set'}" ${dis()} title="Empty = the region's discount"> <span class="note">% discount</span></td><td class="${d == null ? 'neg' : ''}">${d == null ? 'set a discount' : 'cost ' + pct((100 - d) / 100)}</td></tr>`; }
+    return `<tr><td>${esc(catById(c).name)}</td><td class="l">${sel}</td><td>${sells ? baseIn(key, 'sales.' + c, b.sales[c]) : `<span class="note" title="Outlets' sales of its goods">outlets ${money(sup[c])}</span>`}</td><td title="${s.how === 'out' ? 'Cost of what it buys' : 'Raw material cost'} (Rs a month)">${baseIn(key, 'rm.' + c, b.rm[c])}</td><td style="white-space:nowrap">${V ? pct(num(b.rm[c]) / V) + (num(sup[c]) ? ` <span class="note" title="Of its own sales plus the outlets' sales of its goods (${money(sup[c])})">of all made</span>` : '') : '—'}</td></tr>`;
+  }).join('');
+  const T = sum(u.cats.map(c => num(b.sales[c])));
+  return `<div class="tw"><table><thead><tr><th>Category</th><th class="l">Comes from</th><th>Sales (Rs a month)</th><th>Raw material or cost (Rs a month) · or discount %</th><th>%</th></tr></thead><tbody>${rows}
+    <tr class="total"><td>Total sales</td><td></td><td>${money(T)}</td><td></td><td></td></tr></tbody></table></div>
+    <p class="note">${canBuy(u) ? 'From a main branch: bought at the selling price less the discount (empty = the region\'s %, Set-up › Transfer discounts), so no raw material % is needed. ' : ''}${u.type === 'main' && Object.keys(sup).length ? 'A main branch\'s raw material is for everything it makes, including the goods it sends to outlets; the % is worked out on its own sales plus the outlets\' sales of those goods. ' : ''}Bought outside: enter the cost of what it buys.</p>`;
+}
+// Staff inputs: senior and junior headcount and total monthly cost; the average is worked out.
+const staffCells = (key, path, x) => { const s = staffOf(x); return `<td>${baseIn(key, path + '.sen', s.sen)}</td><td>${baseIn(key, path + '.jun', s.jun)}</td><td>${baseIn(key, path + '.cost', s.cost)}</td><td>${full(avgPay(s))}</td>`; };
+const staffFlds = (key, path, x) => { const s = staffOf(x); return `<label class="fld"><span>Senior staff</span>${baseIn(key, path + '.sen', s.sen)}</label><label class="fld"><span>Junior staff</span>${baseIn(key, path + '.jun', s.jun)}</label><label class="fld"><span>Total cost (Rs a month)</span>${baseIn(key, path + '.cost', s.cost)}<span class="hint">average ${full(avgPay(s))} a person</span></label>`; };
 function productionHtml(u, b) {
-  const c = CFG(), key = 'base:' + u.id, prod = b.prod || {}, small = b.small || [], sup = unitById(supplierOf(u));
-  const cov = coverageOf(u, baseOf(u)), sIn = (path, v) => baseIn(key, path, v);
+  const c = CFG(), key = 'base:' + u.id, prod = b.prod || {}, small = b.small || [], sIn = (path, v) => baseIn(key, path, v);
   const main = isProducer(u)
-    ? `<div class="lv-h">Main production units this branch runs</div><div class="tw"><table><thead><tr><th>Type</th><th>Runs</th><th>People</th><th>Pay per person (Rs)</th><th>Cost a month</th><th class="l">Makes</th></tr></thead><tbody>
+    ? `<div class="lv-h">Main production units this branch runs</div><div class="tw"><table><thead><tr><th>Type</th><th>Runs</th><th>Senior</th><th>Junior</th><th>Total cost (Rs a month)</th><th>Average per person</th><th class="l">Makes</th></tr></thead><tbody>
       ${c.sections.map(t => { const x = prod[t.id]; return `<tr><td>${esc(t.name)}</td><td><input type="checkbox" data-ch="run-type" data-uid="${u.id}" data-k="${t.id}" ${x ? 'checked' : ''} ${dis()} aria-label="Runs ${esc(t.name)}"></td>
-        <td>${x ? sIn(`prod.${t.id}.heads`, x.heads) : ''}</td><td>${x ? sIn(`prod.${t.id}.salary`, x.salary) : ''}</td><td>${x ? money(num(x.heads) * num(x.salary)) : ''}</td><td class="l note" style="white-space:normal">${esc(catsOfSection(t.id).map(k => k.name).join(', '))}</td></tr>`; }).join('')}</tbody></table></div>`
-    : `<div class="lv-h">Goods it gets from ${esc(sup ? sup.name : 'its branch')}</div>${sup && sup.id !== u.id ? `<div>${Object.keys(baseOf(sup).prod).map(t => `<label class="tick" style="display:inline-flex;color:var(--ink);font-size:13px;margin:2px 12px 2px 0"><input type="checkbox" data-ch="get-type" data-uid="${u.id}" data-k="${t}" ${getsOf(u).includes(t) ? 'checked' : ''} ${dis()}> ${esc(secById(t).name)}</label>`).join('') || '<span class="note">That branch runs no production units yet.</span>'}</div>` : '<p class="note">Set "Goods supplied by" under Group structure.</p>'}`;
-  const sm = `<div class="lv-h">Small in-house production centres${isProducer(u) ? '' : ' (made here, not by the branch)'}</div>
+        ${x ? staffCells(key, `prod.${t.id}`, x) : '<td></td><td></td><td></td><td></td>'}<td class="l note" style="white-space:normal">${esc(catsOfSection(t.id).map(k => k.name).join(', '))}</td></tr>`; }).join('')}</tbody></table></div>` : '';
+  const sm = `<div class="lv-h">Small kitchens (made here)</div>
     ${small.map((x, i) => `<div class="item" style="margin-bottom:8px"><div class="form"><label class="fld"><span>Name</span><input class="txt" id="sm-${i}-name" data-ch="small-f" data-uid="${u.id}" data-i="${i}" data-f="name" value="${esc(x.name || '')}" ${dis()}></label>
       <label class="fld"><span>Type (for its benchmark)</span><select id="sm-${i}-type" data-ch="small-f" data-uid="${u.id}" data-i="${i}" data-f="type" ${dis()}>${c.sections.map(t => `<option value="${t.id}"${x.type === t.id ? ' selected' : ''}>${esc(t.name)}</option>`).join('')}</select></label>
-      <label class="fld"><span>People</span>${sIn(`small.${i}.heads`, x.heads)}</label><label class="fld"><span>Pay per person (Rs)</span>${sIn(`small.${i}.salary`, x.salary)}</label></div>
-      <div class="lv-h">Makes</div><div>${u.cats.map(k => `<label class="tick" style="display:inline-flex;color:var(--ink);font-size:13px;margin:2px 12px 2px 0"><input type="checkbox" data-ch="small-cat" data-uid="${u.id}" data-i="${i}" data-k="${k}" ${(x.cats || []).includes(k) ? 'checked' : ''} ${dis()}> ${esc(catById(k).name)}</label>`).join('')}</div>
-      <div class="btns" style="margin-top:6px"><button class="btn sm danger" data-act="small-del" data-uid="${u.id}" data-i="${i}" ${dis()}>Remove this centre</button></div></div>`).join('')}
-    <button class="btn sm" data-act="small-add" data-uid="${u.id}" ${dis()}>+ Add a small in-house centre</button>`;
-  const rows = u.cats.map(k => { const x = cov.map[k], cl = cov.clash.filter(z => z.c === k); return `<tr><td>${esc(catById(k).name)}</td><td class="l${cl.length ? ' neg' : ''}">${cl.length ? 'Made twice: fix this' : !x ? 'Bought in (no production cost)' : x.how === 'supplied' ? `${esc(secById(x.key).name)} at ${esc((unitById(x.pid) || {}).name || '')}` : esc(secById(x.key).name) + ' (here)'}</td></tr>`; }).join('');
-  return `<div class="card" style="margin-top:14px"><h2>Production</h2><div class="grid2"><div>${main}${sm}</div>
-    <div><div class="lv-h">Who makes each category it sells</div><table class="zebra"><thead><tr><th>Category</th><th class="l">Made by</th></tr></thead><tbody>${rows}</tbody></table>
-    <p class="note">A category can be made by only one unit serving this branch. The planner stops you if a tick would make it twice.</p></div></div></div>`;
+      ${staffFlds(key, `small.${i}`, x)}
+      ${isOutletType(u) ? `<label class="fld"><span>Gas % (of what it makes)</span>${sIn(`small.${i}.gas`, x.gas)}</label>` : ''}</div>
+      <p class="note">Makes: ${esc(u.cats.filter(k => srcValue(u, k, b) === smallKey(x.id)).map(k => catById(k).name).join(', ') || 'nothing yet: choose this kitchen under "Comes from"')}</p>
+      <div class="btns" style="margin-top:6px"><button class="btn sm danger" data-act="small-del" data-uid="${u.id}" data-i="${i}" ${dis()}>Remove this kitchen</button></div></div>`).join('')}
+    <button class="btn sm" data-act="small-add" data-uid="${u.id}" ${dis()}>+ Add a small kitchen</button>`;
+  return `<div class="card" style="margin-top:14px"><h2>Production</h2>${main}${sm}</div>`;
+}
+// Before/after check of the one-time conversion: gross profit and share of regional costs per branch, on the base figures.
+function conversionReport() {
+  const r = Store.get('migr:v9'); if (!r) return '';
+  const now = {}; CFG().regions.forEach(g => { const P = baseRegionPL(g.id), w = g.kind === 'restaurants' ? {} : regionalWeights(unitsIn(g.id).filter(u => !u.planned)); Object.entries(P).forEach(([id, L]) => { now[id] = { gp: L.gp, sales: L.sales, osales: L.osales, share: w[id] }; }); });
+  return `<div class="card"><h2>Conversion check (${fmtDate(r.at.slice(0, 10))})</h2><p class="note">Your data was converted to the new rules once. Base figures (today), before and after: gross profit changes where outlets now buy from a main branch at a discount (and main branches show outlet sales), and the regional cost shares follow the new large / small %. Discounts not set yet count as zero: set them under Transfer discounts. Staff were converted as juniors: enter the senior / junior split under Base figures. A full copy of the old data is kept in the database (record "bak:v8").</p>
+    <div class="tw"><table class="zebra"><thead><tr><th>Branch</th><th class="l">Region</th><th>Sales</th><th>Gross profit before</th><th>Gross profit now</th><th>Outlet sales now</th><th>Regional share before</th><th>Regional share now</th></tr></thead><tbody>
+    ${r.rows.map(x => { const n = now[x.id] || {}; return `<tr><td>${esc(x.name)}</td><td class="l">${esc(x.region)}</td><td data-v="${x.sales}">${money(x.sales)}</td><td data-v="${x.gpBefore}">${money(x.gpBefore)}</td><td data-v="${n.gp ?? ''}">${money(n.gp)}</td><td data-v="${n.osales || 0}">${n.osales ? money(n.osales) : '—'}</td><td>${x.shareBefore == null ? '—' : pct(x.shareBefore)}</td><td>${x.shareBefore == null ? '—' : pct(n.share || 0)}</td></tr>`; }).join('')}</tbody></table></div>
+    <div class="btns" style="margin-top:8px"><button class="btn" data-act="dl-old">Download the old data (backup file)</button></div></div>`;
 }
 const SETUP_VIEWS = {
   structure() {
@@ -1789,36 +1962,30 @@ const SETUP_VIEWS = {
       ${c.regions.map(r => { const us = unitsIn(r.id), mains = us.filter(u => isProducer(u) && !isRest(u));
         return `<div class="card"><header><div class="btns"><input class="txt" style="font-weight:600;font-size:15px" id="rg-${r.id}" data-ch="region-name" data-rid="${r.id}" value="${esc(r.name)}" ${dis()} aria-label="Region name"><span class="pill">${r.kind === 'restaurants' ? 'Restaurants cluster' : 'Bakery region'}</span></div>
           <button class="btn sm danger" data-act="region-del" data-rid="${r.id}" ${dis()}>Delete region</button></header>
-          <div class="tw"><table><thead><tr><th>Name</th><th class="l">Type</th><th class="l">Goods supplied by</th>${r.kind === 'restaurants' ? '' : '<th>Transfer margin (pts)</th>'}<th class="l">Opens (if new)</th><th class="l">Product categories sold</th><th></th></tr></thead><tbody>
+          <div class="tw"><table><thead><tr><th>Name</th><th class="l">Type</th><th class="l">Opens (if new)</th><th class="l">Product categories sold</th><th></th></tr></thead><tbody>
           ${us.map(u => `<tr><td><input class="txt" id="un-${u.id}" data-ch="unit-f" data-uid="${u.id}" data-f="name" value="${esc(u.name)}" ${dis()}></td>
             <td><select id="ut-${u.id}" data-ch="unit-f" data-uid="${u.id}" data-f="type" ${dis()}>${Object.entries(UNIT_TYPES).filter(([k]) => r.kind === 'restaurants' ? k === 'restaurant' : k !== 'restaurant').map(([k, l]) => `<option value="${k}"${u.type === k ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></td>
-            <td>${isProducer(u) ? '<span class="note">Own production</span>' : `<select id="us-${u.id}" data-ch="unit-f" data-uid="${u.id}" data-f="supplier" ${dis()}>${mains.map(m => `<option value="${m.id}"${supplierOf(u) === m.id ? ' selected' : ''}>${esc(m.name)}</option>`).join('')}</select>`}</td>
-            ${r.kind === 'restaurants' ? '' : `<td>${isProducer(u) ? '' : `<input class="num" style="max-width:90px" id="um-${u.id}" data-ch="unit-f" data-uid="${u.id}" data-f="margin" value="${isNum(u.margin) ? u.margin : ''}" placeholder="0" ${dis()} title="Points added to the raw material % on goods from its branch">`}</td>`}
             <td><input type="month" class="txt" id="uo-${u.id}" data-ch="unit-f" data-uid="${u.id}" data-f="opens" value="${esc(u.opens || '')}" ${dis()}></td>
             <td class="l" style="white-space:normal">${catPicker(u)}</td>
             <td><button class="btn sm danger" data-act="unit-del" data-uid="${u.id}" ${dis()}>Delete</button></td></tr>`).join('')}</tbody></table></div>
-          ${r.kind === 'restaurants' ? '' : '<p class="note">Transfer margin: an outlet buys its branch\'s goods at raw material % plus this many points (e.g. 45% + 20 = 65%). The outlet shows it as transfer cost, the branch as transfer margin from outlets; region and group totals cancel it out. Leave empty for no transfer price.</p>'}
+          ${r.kind === 'restaurants' ? '' : '<p class="note">Which main branch supplies each category, and at what discount, is set per branch under Base figures.</p>'}
           <div class="btns" style="margin-top:8px"><button class="btn" data-act="unit-add" data-rid="${r.id}" ${dis()}>+ Add ${r.kind === 'restaurants' ? 'a restaurant' : 'a branch or outlet'}</button></div></div>`; }).join('')}
       <div class="card"><h2>Add a region</h2><div class="form"><label class="fld"><span>Name</span><input class="txt" id="nr-name" ${dis()}></label><label class="fld"><span>Kind</span><select id="nr-kind" ${dis()}><option value="bakery">Bakery region</option><option value="restaurants">Restaurants cluster</option></select></label></div>
         <div class="btns" style="margin-top:8px"><button class="btn primary" data-act="region-add" ${dis()}>Add region</button></div></div>`;
   },
-  models() {
-    const c = CFG(), cats = c.cats;
-    return `<div class="card"><h2>New outlet models</h2>${lockBar()}<p class="note">Starting figures for a new outlet of each type. When you add a new outlet in the Monthly planner it copies these; you then change its sales there.</p></div>
-      ${c.models.map((m, i) => `<div class="card"><header><div class="btns">${cfgTxt(`models.${i}.name`, m.name, 'style="font-weight:600"')}<select data-ch="cfg" data-path="models.${i}.type" data-type="txt" id="mt-${i}" ${dis()}>${Object.entries(MODEL_TYPES).map(([k, t]) => `<option value="${k}"${m.type === k ? ' selected' : ''}>${esc(t.name)}</option>`).join('')}</select></div><button class="btn sm danger" data-act="model-del" data-i="${i}" ${dis()}>Delete</button></header>
-        <div class="grid2"><div class="tw"><table><thead><tr><th>Category</th><th>Sales a month (Rs)</th><th>RM cost %</th></tr></thead><tbody>${cats.map(k => `<tr><td>${esc(k.name)}</td><td>${cfgNum(`models.${i}.sales.${k.id}`, (m.sales || {})[k.id])}</td><td>${cfgNum(`models.${i}.rm.${k.id}`, (m.rm || {})[k.id])}</td></tr>`).join('')}</tbody></table></div>
-        <div class="form" style="align-content:start">${[['wastage', 'Wastage'], ['gaspack', 'Gas & packing'], ['branchExp', 'Branch expenses'], ['ss', 'Sales & service staff'], ['oh', 'Branch overheads'], ['bm', 'Branch / outlet manager']].map(([k, l]) => `<label class="fld"><span>${l} (% of sales)</span>${cfgNum(`models.${i}.${k}`, m[k])}</label>`).join('')}</div></div></div>`).join('')}
-      <div class="card"><div class="btns"><button class="btn primary" data-act="model-add" ${dis()}>+ Add an outlet model</button></div></div>`;
-  },
   split() {
-    const s = CFG().split, tot = num(s.main) + num(s.large) + num(s.others);
-    return `<div class="card"><h2>Regional cost distribution</h2>${lockBar()}<p class="note">Regional costs (back office staff, compliance, HO fees, regional manager) are shared out to each region's branches: this % to the main branch, to large branches and to the others, split equally within each group. Franchises carry none. Restaurants carry their own.</p>
-      <div class="form" style="max-width:700px"><label class="fld"><span>Main branch (%)</span>${cfgNum('split.main', s.main)}</label><label class="fld"><span>Large branches (%)</span>${cfgNum('split.large', s.large)}</label><label class="fld"><span>Other branches and outlets (%)</span>${cfgNum('split.others', s.others)}</label></div>
-      <p class="${Math.abs(tot - 100) > 0.01 ? 'neg' : 'note'}">Total ${tot}%${Math.abs(tot - 100) > 0.01 ? ': should add up to 100.' : ''}</p>
-      <p class="note">If a region has no branch in one group, that group is left out and the others share 100% in their own ratio. Example: 50 / 30 / 20 with no large branch = main branch 50 ÷ 70 = 71.4%, others 20 ÷ 70 = 28.6%. All of the regional cost is always charged.</p></div>
-      <div class="card"><h2>How each region's costs are shared today</h2>${CFG().regions.filter(r => r.kind !== 'restaurants').map(r => { const us = unitsIn(r.id).filter(u => openIn(u, thisYm()) || !u.opens), w = regionalWeights(us);
-        return `<h3 style="margin:10px 0 4px">${esc(r.name)}</h3><table class="zebra"><thead><tr><th>Branch</th><th class="l">Group</th><th>Share of regional costs</th></tr></thead><tbody>${us.map(u => `<tr><td>${esc(u.name)}</td><td class="l">${splitCat(u) ? { main: 'Main branch', large: 'Large branch', others: 'Other branches & outlets' }[splitCat(u)] : 'Franchise (none)'}</td><td data-v="${w[u.id] || 0}" data-pct="1">${pct(w[u.id] || 0)}</td></tr>`).join('')}
+    const s = CFG().split || {};
+    return `<div class="card"><h2>Regional cost distribution</h2>${lockBar()}<p class="note">Regional costs (back office staff, compliance, HO fees, regional manager) start 100% with the main branch(es), shared equally. Each large branch takes the large %, each small branch / outlet the small %, taken equally from the main branches. When the main branches would carry less than a large branch, they count as large branches and everyone shares by weight (main and large = large %, small = small %), scaled to 100%. Franchises carry none. Restaurants carry their own.</p>
+      <div class="form" style="max-width:520px"><label class="fld"><span>Each large branch (%)</span>${cfgNum('split.large', s.large)}</label><label class="fld"><span>Each small branch / outlet (%)</span>${cfgNum('split.small', s.small)}</label></div></div>
+      <div class="card"><h2>How each region's costs are shared (${monthLabel(thisYm())})</h2>${CFG().regions.filter(r => r.kind !== 'restaurants').map(r => { const us = unitsIn(r.id).filter(u => openIn(u, thisYm())), w = regionalWeights(us);
+        return `<h3 style="margin:10px 0 4px">${esc(r.name)}</h3><table class="zebra"><thead><tr><th>Branch</th><th class="l">Type</th><th>Share of regional costs</th></tr></thead><tbody>${us.map(u => `<tr><td>${esc(u.name)}</td><td class="l">${esc(UNIT_TYPES[u.type])}${u.type === 'franchise' ? ' (none)' : ''}</td><td data-v="${w[u.id] || 0}" data-pct="1">${pct(w[u.id] || 0)}</td></tr>`).join('')}
           <tr class="total"><td>Total</td><td></td><td>${pct(sum(Object.values(w)))}</td></tr></tbody></table>`; }).join('') || '<p class="note">No bakery regions yet.</p>'}</div>`;
+  },
+  disc() {
+    const c = CFG(), regs = c.regions.filter(r => r.kind !== 'restaurants'), cats = catsOfKind('bakery');
+    return `<div class="card"><h2>Transfer discounts</h2>${lockBar()}<p class="note">When an outlet or branch buys a category from a main branch, it pays the selling price less this discount. Example: 30% on sales of Rs 100,000 = purchases of Rs 70,000, which the main branch shows as outlet sales. Set per region and category here; a branch can have its own % under Base figures. Empty = not set: purchases count as zero and the planner shows a warning.</p>
+      <div class="tw"><table class="zebra"><thead><tr><th>Category</th>${regs.map(r => `<th>${esc(r.name)} (%)</th>`).join('')}</tr></thead><tbody>
+      ${cats.map(k => `<tr><td>${esc(k.name)}</td>${regs.map(r => `<td>${cfgNum(`disc.${r.id}.${k.id}`, ((c.disc || {})[r.id] || {})[k.id], 'style="max-width:90px"')}</td>`).join('')}</tr>`).join('')}</tbody></table></div></div>`;
   },
   tax() {
     const t = CFG().tax;
@@ -1870,16 +2037,14 @@ const SETUP_VIEWS = {
       const u = unitById(sel.slice(2)); if (u) {
         const b = Store.get('base:' + u.id) || {}, S = sum(u.cats.map(k => num((b.sales || {})[k]))), prod = b.prod || {};
         body = `<p class="note">${esc(u.name)}: a normal month today, in rupees. Future months in the planner start from these.</p>
-          <div class="grid2"><div class="tw">${isRest(u) ? `<table><thead><tr><th>Category</th><th>Sales (Rs a month)</th></tr></thead><tbody>
+          <div class="${isRest(u) ? 'grid2' : ''}"><div class="tw">${isRest(u) ? `<table><thead><tr><th>Category</th><th>Sales (Rs a month)</th></tr></thead><tbody>
             ${u.cats.map(k => `<tr><td>${esc(catById(k).name)}</td><td>${bIn('base:' + u.id, 'sales.' + k, (b.sales || {})[k])}</td></tr>`).join('')}
             <tr class="total"><td>Total sales</td><td>${money(S)}</td></tr><tr><td>Cost of sales (all categories, Rs)</td><td>${bIn('base:' + u.id, 'rm._all', (b.rm || {})._all)}</td></tr>
             <tr><td>Cost of sales %</td><td>${S && isNum((b.rm || {})._all) ? pct(num(b.rm._all) / S) : '—'}</td></tr></tbody></table>`
-            : `<table><thead><tr><th>Category</th><th>Sales (Rs a month)</th><th>${transferMargin(u) ? 'Raw material / transfer cost (Rs)' : 'Raw material cost (Rs)'}</th><th>%</th></tr></thead><tbody>
-            ${u.cats.map(k => { const s = num((b.sales || {})[k]), r = num((b.rm || {})[k]); return `<tr><td>${esc(catById(k).name)}${isTransferCat(u, k) ? ' <span class="pill">transfer</span>' : ''}</td><td>${bIn('base:' + u.id, 'sales.' + k, (b.sales || {})[k])}</td><td>${bIn('base:' + u.id, 'rm.' + k, (b.rm || {})[k])}</td><td>${s ? pct(r / s) : '—'}</td></tr>`; }).join('')}
-            <tr class="total"><td>Total</td><td>${money(S)}</td><td>${money(sum(u.cats.map(k => num((b.rm || {})[k]))))}</td><td></td></tr></tbody></table>`}
-            <p class="note">Categories sold are set under Group structure.</p></div>
-          <div><div class="form">${[...(isRest(u) ? [] : ['wastage']), 'gaspack', 'branchExp', 'ss', 'oh', 'bm', ...(isRest(u) ? ['chef', ...REG_LINES] : [])].map(k => `<label class="fld"><span>${esc(lineLabel(k).replace('of which ', ''))} (Rs a month)</span>${bIn('base:' + u.id, k, b[k])}<span class="hint">${S && isNum(b[k]) ? pct(num(b[k]) / S) + ' of sales' : ''}</span></label>`).join('')}</div>
-          ${isRest(u) ? `<div class="lv-h">Production staff · one kitchen (the chef goes above)</div><div class="form"><label class="fld"><span>People</span>${bIn('base:' + u.id, 'prod.kitchen.heads', (prod.kitchen || {}).heads)}</label><label class="fld"><span>Pay per person (Rs a month)</span>${bIn('base:' + u.id, 'prod.kitchen.salary', (prod.kitchen || {}).salary)}</label></div>`
+            : sourcesHtml(u, { ...baseOf(u), ...b, sales: b.sales || {}, rm: b.rm || {}, disc: b.disc || {}, small: b.small || [], prod: b.prod || {} })}
+            <p class="note">Categories sold are set under Group structure.</p></div>${isRest(u) ? '' : '<div class="lv-h" style="margin-top:14px">Costs</div>'}
+          <div><div class="form">${isOutletType(u) ? `<label class="fld"><span>Packing % (on all it doesn't make in a kitchen)</span>${bIn('base:' + u.id, 'pack', b.pack)}<span class="hint">${isNum(b.pack) ? 'Gas & packing today: ' + money(packGasRs(u, b.sales || {})) : 'Empty: uses the gas & packing rupees below'}</span></label>` : ''}${[...(isRest(u) ? [] : ['wastage']), ...(usesPackPct(u) ? [] : ['gaspack']), 'branchExp', 'ss', 'oh', 'bm', ...(isRest(u) ? ['chef', ...REG_LINES] : [])].map(k => `<label class="fld"><span>${esc(lineLabel(k).replace('of which ', ''))} (Rs a month)</span>${bIn('base:' + u.id, k, b[k])}<span class="hint">${S && isNum(b[k]) ? pct(num(b[k]) / S) + ' of sales' : ''}</span></label>`).join('')}</div>
+          ${`<div class="lv-h">Sales & service staff (the cost is above)</div><div class="form"><label class="fld"><span>Senior staff</span>${bIn('base:' + u.id, 'ssSen', b.ssSen)}</label><label class="fld"><span>Junior staff</span>${bIn('base:' + u.id, 'ssJun', b.ssJun)}</label><span class="hint">${num(b.ssSen) + num(b.ssJun) ? 'average ' + full(num(b.ss) / (num(b.ssSen) + num(b.ssJun))) + ' a person' : ''}</span></div>`}${isRest(u) ? `<div class="lv-h">Production staff · one kitchen (the chef goes above)</div><div class="form">${staffFlds('base:' + u.id, 'prod.kitchen', prod.kitchen)}</div>`
           : ''}</div></div>${isRest(u) ? '' : productionHtml(u, b)}`;
       }
     }
@@ -1896,6 +2061,7 @@ const SETUP_VIEWS = {
         <div class="btns" style="margin-top:8px"><button class="btn primary" data-act="ops-change" ${dis()}>Change operations head password</button></div></div>
       <div class="card"><h2>Backup</h2><p class="note">Download everything (set-up, base figures, plans, budgets, actuals, tasks) as one file. Keep a copy in Google Drive each month${Store.mode === 'remote' ? ': the free database plan has no automatic backups' : ''}.</p>
         <div class="btns"><button class="btn primary" data-act="backup">Download backup</button><label class="btn">Restore from a backup (PIN)<input type="file" accept=".json,application/json" id="restore-file" data-ch="restore" hidden></label></div></div>
+      ${conversionReport()}
       <div class="card"><h2>Sample data</h2><p class="note">Load the figures from the old planner (11 branches and restaurants) to try the screens, or clear everything to start with your real structure.</p>
         <div class="btns"><button class="btn" data-act="sample">Load sample data (PIN)</button><button class="btn danger" data-act="clear-all">Clear all data (PIN)</button></div></div>
       <div class="card"><h2>Connection</h2><p>${Store.mode === 'remote' ? `Shared database · signed in as ${esc(Store.session ? Store.session.user : '')}` : 'Demo mode: data is kept in this browser only. Follow the hosting guide to share it with the team.'}</p></div>`;
@@ -2023,9 +2189,8 @@ async function syncStaffTasks(u, ym) {
   for (let j = Math.max(0, i); j < ms.length; j++) {
     const m = ms[j]; if (!openIn(u, m)) continue;
     const pi = planInputs(u, m), prev = j > 0 && openIn(u, ms[j - 1]) ? planInputs(u, ms[j - 1]) : null;
-    for (const s of Object.keys(pi.heads)) {
-      const before = prev ? prev.heads[s] : num((baseOf(u).prod[s] || {}).heads), d = num(pi.heads[s]) - num(before);
-      await upsertAutoTask(`task:staff:${u.id}:${m}:${s}`, d ? `${d > 0 ? 'Recruit' : 'Remove'} ${Math.abs(d)} · ${secById(s).name} at ${u.name} from ${monthLabel(m)}` : '', u, m);
+    for (const [s, x] of Object.entries(pi.staff)) {
+      await upsertAutoTask(`task:staff:${u.id}:${m}:${s}`, x.add.sen || x.add.jun ? `${staffChangeText(x.add)} · ${staffName(s)} at ${u.name} from ${monthLabel(m)}` : '', u, m);
     }
   }
 }
@@ -2062,25 +2227,28 @@ document.addEventListener('click', async e => {
     case 'preset': { const u = unitById(d.uid); await updPlan(u, PYM(), p => { if (p[d.f]) delete p[d.f][d.k]; }); const key = `dec:chg:${u.id}:${PYM()}:${d.f === 'sales' ? 'sales' : 'rm'}.${d.k}`; const dc = Store.get(key); if (dc && dc.status !== 'tasked') await Store.del(key); return go(); }
     case 'cat-remove': {
       if (!await needUnlock('Removing a category from a branch changes its base figures.')) return;
-      const u = unitById(ui.scope.id); if (!confirm(`Remove ${catById(d.k).name} from ${u.name}?`)) return;
+      const u = unitById(ui.scope.id); if (!await askConfirm(`Remove ${catById(d.k).name} from ${u.name}?`)) return;
       await saveCfg(c => { const x = c.units.find(y => y.id === u.id); x.cats = x.cats.filter(k => k !== d.k); }); return go();
     }
+    case 'no-start': ui.no = { rid: '', type: 'outlet', name: '', cats: [], src: {}, disc: {}, rm: {}, sales: {}, kitchens: [] }; return go();
+    case 'no-cancel': ui.no = null; return go();
+    case 'no-kadd': ui.no.kitchens.push({ id: newId(), name: '', type: CFG().sections[0] ? CFG().sections[0].id : '', sen: 0, jun: 1, cost: 50000, gas: 3 }); return go();
+    case 'no-kdel': { const k = ui.no.kitchens.splice(+d.i, 1)[0]; if (k) Object.keys(ui.no.src).forEach(c => { if (ui.no.src[c] === 'sm:' + k.id) delete ui.no.src[c]; }); return go(); }
     case 'opening-add': {
-      const rid = ($('#op-region') || {}).value, m = CFG().models.find(x => x.id === ($('#op-model') || {}).value), name = (($('#op-name') || {}).value || '').trim() || `New ${m.name.toLowerCase()}`;
-      if (!rid || !m) return;
-      const id = newId(), ym = PYM(), mt = MODEL_TYPES[m.type] || MODEL_TYPES.small_branch;
-      const cats = Object.keys(m.sales || {}).filter(k => num(m.sales[k]) > 0 && CFG().cats.some(c => c.id === k));
-      const margin = num(($('#op-margin') || {}).value);
-      await saveCfg(c => { c.units.push({ id, name, regionId: rid, type: mt.unitType, cats, opens: ym, planned: true, modelId: m.id, ...(margin > 0 && mt.unitType !== 'large' ? { margin } : {}) }); });
-      const S = sum(cats.map(k => num(m.sales[k]))), b = { sales: {}, rm: {}, prod: {} };
-      cats.forEach(k => { b.sales[k] = num(m.sales[k]); b.rm[k] = Math.round(num(m.sales[k]) * (num((m.rm || {})[k] ?? defaultRmPct({ type: mt.unitType }, k)) + (isTransferCat(unitById(id), k) ? transferMargin(unitById(id)) : 0)) / 100); });
-      ['wastage', 'gaspack', 'branchExp', 'ss', 'oh', 'bm'].forEach(k => { b[k] = Math.round(S * num(m[k]) / 100); });
+      const n = ui.no; if (!n) return; const ym = PYM(), id = newId(), name = (n.name || '').trim() || 'New outlet';
+      if (!n.cats.length) return toast('Tick the categories it will sell first.');
+      const mains = mainsIn(n.rid), srcV = c => n.src[c] || (mains[0] ? 'u:' + mains[0].id : 'out');
+      const b = { sales: {}, rm: {}, src: {}, disc: {}, prod: {}, small: n.kitchens.map(k => ({ id: k.id, name: k.name || 'Kitchen', type: k.type, sen: num(k.sen), jun: num(k.jun), cost: num(k.cost), gas: num(k.gas), cats: n.cats.filter(c => srcV(c) === 'sm:' + k.id) })), pack: num(n.pack) };
+      n.cats.forEach(c => { const v = srcV(c); b.sales[c] = num(n.sales[c]); b.src[c] = v; if (v.startsWith('u:')) { if (isNum(n.disc[c])) b.disc[c] = num(n.disc[c]); } else b.rm[c] = Math.round(num(n.sales[c]) * num(n.rm[c]) / 100); });
+      const S = sum(n.cats.map(c => num(n.sales[c])));
+      b.wastage = Math.round(S * num(n.wastage) / 100); ['branchExp', 'oh', 'ss', 'bm', 'ssSen', 'ssJun'].forEach(k => { b[k] = num(n[k]); });
+      await saveCfg(c => { c.units.push({ id, name, regionId: n.rid, type: n.type, cats: n.cats.slice(), opens: ym, planned: true }); });
       await Store.set('base:' + id, b);
-      await upsertAutoTask('task:open:' + id, `Open ${name} (${m.name}) in ${monthLabel(ym)}`, { id, name }, ym);
-      toast(`${name} added, opening ${monthLabel(ym)}.`); return go();
+      await upsertAutoTask('task:open:' + id, `Open ${name} (${UNIT_TYPES[n.type]}) in ${monthLabel(ym)}`, { id, name }, ym);
+      ui.no = null; toast(`${name} added, opening ${monthLabel(ym)}.`); return go();
     }
     case 'opening-remove': {
-      const u = unitById(d.uid); if (!confirm(`Remove the planned outlet ${u.name}?`)) return;
+      const u = unitById(d.uid); if (!await askConfirm(`Remove the planned outlet ${u.name}?`)) return;
       await saveCfg(c => { c.units = c.units.filter(x => x.id !== u.id); });
       for (const k of [...Store.keys('base:' + u.id), ...Store.keys('plan:' + u.id), ...Store.keys(`task:open:${u.id}`), ...Store.keys(`task:staff:${u.id}:`), ...Store.keys(`task:capex:${u.id}:`), ...Store.keys(`dec:chg:${u.id}:`)]) await Store.del(k);
       return go();
@@ -2088,7 +2256,7 @@ document.addEventListener('click', async e => {
     // Tasks and decisions
     case 'task-open': ui.openTask = ui.openTask === d.key ? null : d.key; return go();
     case 'ev-reopen': if (!await needOps('Reopening an event needs the operations head password or the director PIN.')) return; await saveEvent(d.key, r => { r.items.forEach(i => { i.done = false; i.doneAt = ''; }); }); ui.decTab = 'pending'; ui.openTask = d.key; return go();
-    case 'task-del': if (!await needOps('Deleting needs the operations head password or the director PIN.')) return; if (!confirm('Delete this event and all its tasks?')) return; await Store.del(d.key); if (/^task:(staff|capex|open):/.test(d.key)) await Store.set('taskdel:' + d.key, true); ui.openTask = null; return go();
+    case 'task-del': if (!await needOps('Deleting needs the operations head password or the director PIN.')) return; if (!await askConfirm('Delete this event and all its tasks?')) return; await Store.del(d.key); if (/^task:(staff|capex|open):/.test(d.key)) await Store.set('taskdel:' + d.key, true); ui.openTask = null; return go();
     case 'it-add': await saveEvent(d.key, r => { const last = r.items[r.items.length - 1]; r.items.push({ id: newId(), text: '', owner: '', due: (last && last.due) || addDays(todayStr(), 14), done: false }); }); return go();
     case 'it-del': if (!await needOps('Deleting a task needs the operations head password or the director PIN.')) return; await saveEvent(d.key, r => { r.items.splice(+d.n, 1); }); return go();
     case 'task-add': {
@@ -2108,7 +2276,7 @@ document.addEventListener('click', async e => {
       const b = currentBudget();
       if (!await needOps(b ? 'Replacing the approved budget needs the operations head password or the director PIN.' : 'Approving the budget needs the operations head password or the director PIN.')) return;
       const ms = perMonths('bud'), fy = ms.length === 1 ? monthLabel(ms[0]) : `${monthLabel(ms[0])} – ${monthLabel(ms[ms.length - 1])}`;
-      const name = prompt(b ? 'Name for the new budget' : 'Name for the budget', `Budget ${fy}${b ? ' (revised)' : ''}`); if (name == null) return;
+      const name = await askText(b ? 'Name for the new budget' : 'Name for the budget', `Budget ${fy}${b ? ' (revised)' : ''}`); if (name == null) return;
       const id = newId(); await Store.set('budget:' + id, snapshotBudget(name.trim() || `Budget ${fy}`, ms)); await saveCfg(c => { c.budgetId = id; }); ui.per.bud = null;
       toast('Budget approved and locked.'); return go();
     }
@@ -2116,23 +2284,23 @@ document.addEventListener('click', async e => {
     case 'print-var': return printVariance();
     // Actuals
     case 'act-submit': {
-      if (!confirm('Submit and lock this month? Only a director can unlock it.')) return;
+      if (!await askConfirm('Submit and lock this month? Only a director can unlock it.')) return;
       await updRec(d.key, r => { r.v = r.v || {}; r.submitted = true; r.submittedAt = todayStr(); }, { v: {} }); toast('Month submitted and locked.'); return go();
     }
     case 'act-unlock': if (!await needOps('Unlocking a submitted month needs the operations head password or the director PIN.')) return; await updRec(d.key, r => { r.submitted = false; }); toast('Month unlocked.'); return go();
     // Set-up
     case 'region-add': { const name = ($('#nr-name').value || '').trim(); if (!name) return toast('Give the region a name.'); await saveCfg(c => { c.regions.push({ id: newId(), name, kind: $('#nr-kind').value }); }); return go(); }
-    case 'region-del': { if (unitsIn(d.rid).length) return toast('Delete or move its branches first.'); if (!confirm('Delete this region?')) return; await saveCfg(c => { c.regions = c.regions.filter(r => r.id !== d.rid); }); return go(); }
+    case 'region-del': { if (unitsIn(d.rid).length) return toast('Delete or move its branches first.'); if (!await askConfirm('Delete this region?')) return; await saveCfg(c => { c.regions = c.regions.filter(r => r.id !== d.rid); }); return go(); }
     case 'unit-add': { const r = regionById(d.rid), rest = r.kind === 'restaurants'; await saveCfg(c => { c.units.push({ id: newId(), name: rest ? 'New restaurant' : 'New branch', regionId: r.id, type: rest ? 'restaurant' : unitsIn(r.id).some(u => u.type === 'main') ? 'outlet' : 'main', cats: rest ? ['r_rice', 'r_mains', 'r_bev'] : ['bakery', 'bread', 'cakes', 'short', 'tea'] }); }); return go(); }
-    case 'unit-del': { const u = unitById(d.uid); if (!confirm(`Delete ${u.name}? Its base figures, plan and actuals are deleted too.`)) return; await saveCfg(c => { c.units = c.units.filter(x => x.id !== u.id); }); for (const k of [...Store.keys('base:' + u.id), ...Store.keys('plan:' + u.id), ...Store.keys('act:' + u.id + ':')]) await Store.del(k); return go(); }
-    case 'model-add': await saveCfg(c => { c.models.push({ id: newId(), type: 'small_branch', name: 'New outlet model', sales: {}, rm: {}, wastage: 3, gaspack: 2, branchExp: 3, ss: 7, oh: 6, bm: 3 }); }); return go();
-    case 'model-del': if (!confirm('Delete this model?')) return; await saveCfg(c => { c.models.splice(+d.i, 1); }); return go();
+    case 'unit-del': { const u = unitById(d.uid); if (!await askConfirm(`Delete ${u.name}? Its base figures, plan and actuals are deleted too.`)) return; await saveCfg(c => { c.units = c.units.filter(x => x.id !== u.id); }); for (const k of [...Store.keys('base:' + u.id), ...Store.keys('plan:' + u.id), ...Store.keys('act:' + u.id + ':')]) await Store.del(k); return go(); }
+    case 'model-add-old': await saveCfg(c => { c.models.push({ id: newId(), type: 'small_branch', name: 'New outlet model', sales: {}, rm: {}, wastage: 3, gaspack: 2, branchExp: 3, ss: 7, oh: 6, bm: 3 }); }); return go();
+    case 'model-del': if (!await askConfirm('Delete this model?')) return; await saveCfg(c => { c.models.splice(+d.i, 1); }); return go();
     case 'cat-add': { const kind = d.kind || 'bakery', name = (($(kind === 'restaurant' ? '#ncr-name' : '#nc-name') || {}).value || '').trim(); if (!name) return toast('Type the category name first.'); await saveCfg(c => { c.cats.push({ id: (kind === 'restaurant' ? 'r' : 'c') + newId().slice(-6), name, section: '', kind, vatExempt: false, inputVat: 40 }); }); return go(); }
     case 'cat-del': { const k = CFG().cats[+d.i]; if (CFG().units.some(u => u.cats.includes(k.id))) return toast('Remove it from every branch first (Group structure).'); await saveCfg(c => { c.cats.splice(+d.i, 1); }); return go(); }
     case 'sec-add': { const name = ($('#ns-name').value || '').trim(); if (!name) return toast('Type the name first.'); await saveCfg(c => { c.sections.push({ id: 's' + newId().slice(-6), name, cats: [] }); }); return go(); }
-    case 'sec-del': { const s = CFG().sections[+d.i], users = CFG().units.filter(u => ((Store.get('base:' + u.id) || {}).prod || {})[s.id]); if (users.length) return toast(`${users.map(u => u.name).join(', ')} still run${users.length === 1 ? 's' : ''} this type: remove it under Base figures first.`); if (!confirm(`Delete the production unit type ${s.name}?`)) return; await saveCfg(c => { c.sections.splice(+d.i, 1); }); return go(); }
-    case 'small-add': { if (!isUnlocked()) return toast('Unlock with the director PIN first.'); await updRec('base:' + d.uid, b => { b.small = b.small || []; b.small.push({ id: newId().slice(-8), name: 'Small centre', type: (CFG().sections[0] || {}).id || '', cats: [], heads: 1, salary: 40000 }); }); return go(); }
-    case 'small-del': { if (!isUnlocked()) return toast('Unlock with the director PIN first.'); if (!confirm('Remove this small centre?')) return; await updRec('base:' + d.uid, b => { (b.small || []).splice(+d.i, 1); }); return go(); }
+    case 'sec-del': { const s = CFG().sections[+d.i], users = CFG().units.filter(u => ((Store.get('base:' + u.id) || {}).prod || {})[s.id]); if (users.length) return toast(`${users.map(u => u.name).join(', ')} still run${users.length === 1 ? 's' : ''} this type: remove it under Base figures first.`); if (!await askConfirm(`Delete the production unit type ${s.name}?`)) return; await saveCfg(c => { c.sections.splice(+d.i, 1); }); return go(); }
+    case 'small-add': { if (!isUnlocked()) return toast('Unlock with the director PIN first.'); await updRec('base:' + d.uid, b => { b.small = b.small || []; b.small.push({ id: newId().slice(-8), name: 'Small centre', type: (CFG().sections[0] || {}).id || '', cats: [], sen: 0, jun: 1, cost: 50000 }); }); return go(); }
+    case 'small-del': { if (!isUnlocked()) return toast('Unlock with the director PIN first.'); if (!await askConfirm('Remove this small centre?')) return; await updRec('base:' + d.uid, b => { (b.small || []).splice(+d.i, 1); }); return go(); }
     case 'cats-confirm': { const sel = (ui.catEdit || {})[d.uid]; if (!sel) return; if (!isUnlocked()) return toast('Unlock with the director PIN first.'); await saveCfg(c => { const u = c.units.find(x => x.id === d.uid); u.cats = c.cats.filter(k => sel.has(k.id)).map(k => k.id); }); delete ui.catEdit[d.uid]; ui.catOpen = null; toast('Categories saved.'); return go(); }
     case 'cats-cancel': if (ui.catEdit) delete ui.catEdit[d.uid]; ui.catOpen = null; return go();
     case 'cats-open': ui.catOpen = ui.catOpen === d.uid ? null : d.uid; return go();
@@ -2144,7 +2312,7 @@ document.addEventListener('click', async e => {
       const h = await sha256(PIN_SALT + n1); await saveCfg(c => { c.opsHash = h; }); toast('Operations head password changed.'); return go();
     }
     case 'base-sec-add': { if (!isUnlocked()) return toast('Unlock with the director PIN first.'); const s = ($('#bsec-' + d.uid) || {}).value; if (!s) return; await updRec('base:' + d.uid, b => { b.prod = b.prod || {}; b.prod[s] = { heads: 1, salary: 50000 }; }); return go(); }
-    case 'base-sec-del': if (!isUnlocked()) return toast('Unlock with the director PIN first.'); if (!confirm(`Remove ${secById(d.k).name} from ${unitById(d.uid).name}?`)) return; await updRec('base:' + d.uid, b => { delete (b.prod || {})[d.k]; }); return go();
+    case 'base-sec-del': if (!isUnlocked()) return toast('Unlock with the director PIN first.'); if (!await askConfirm(`Remove ${secById(d.k).name} from ${unitById(d.uid).name}?`)) return; await updRec('base:' + d.uid, b => { delete (b.prod || {})[d.k]; }); return go();
     case 'psec-add': { if (!isUnlocked()) return toast('Unlock with the director PIN first.'); const uid = ($('#psec-' + d.sec) || {}).value; if (!uid) return; await updRec('base:' + uid, b => { b.prod = b.prod || {}; b.prod[d.sec] = { heads: 1, salary: 50000 }; }); toast(`${secById(d.sec).name} added at ${unitById(uid).name}: enter its people and pay.`); return go(); }
     case 'pin-change': {
       const o = $('#pin-old').value, n1 = $('#pin-new').value, n2 = $('#pin-new2').value;
@@ -2152,9 +2320,10 @@ document.addEventListener('click', async e => {
       if (n1.length < 4 || n1 !== n2) return toast('The new PIN must be at least 4 characters and match.');
       const h = await sha256(PIN_SALT + n1); await saveCfg(c => { c.pinHash = h; }); toast('PIN changed.'); return go();
     }
-    case 'backup': { const blob = new Blob([JSON.stringify({ app: 'salgado-planner', at: new Date().toISOString(), data: Store.data }, null, 1)], { type: 'application/json' }); const url = URL.createObjectURL(blob); const el = document.createElement('a'); el.href = url; el.download = `salgado-planner-backup-${todayStr()}.json`; document.body.appendChild(el); el.click(); el.remove(); setTimeout(() => URL.revokeObjectURL(url), 2000); return; }
-    case 'sample': if (!await needUnlock('Loading sample data replaces the current set-up.')) return; if (!confirm('Replace everything with the sample data?')) return; { const sd = await sampleData(CFG().pinHash); sd.config.opsHash = CFG().opsHash; await Store.replaceAll(sd); } toast('Sample data loaded.'); ui.scope = { kind: 'group' }; return go();
-    case 'clear-all': if (!await needUnlock('Clearing all data needs the director PIN.')) return; if (!confirm('Delete ALL data: structure, base figures, plans, budgets, actuals and tasks? Download a backup first.')) return; { const nc = defaultConfig(CFG().pinHash); nc.opsHash = CFG().opsHash; await Store.replaceAll({ config: nc }); } ui.scope = { kind: 'group' }; toast('All data cleared.'); return go();
+    case 'backup': { const blob = new Blob([JSON.stringify({ app: 'salgado-planner', at: new Date().toISOString(), data: Object.fromEntries(Object.entries(Store.data).filter(([k]) => !k.startsWith('bak:'))) }, null, 1)], { type: 'application/json' }); const url = URL.createObjectURL(blob); const el = document.createElement('a'); el.href = url; el.download = `salgado-planner-backup-${todayStr()}.json`; document.body.appendChild(el); el.click(); el.remove(); setTimeout(() => URL.revokeObjectURL(url), 2000); return; }
+    case 'dl-old': { const b = Store.get('bak:v8'); if (!b) return toast('No old copy kept.'); const blob = new Blob([JSON.stringify({ app: 'salgado-planner', at: b.at, data: b.data })], { type: 'application/json' }); const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'salgado-planner-before-v9.json'; a.click(); return; }
+    case 'sample': if (!await needUnlock('Loading sample data replaces the current set-up.')) return; if (!await askConfirm('Replace everything with the sample data?')) return; { const sd = await sampleData(CFG().pinHash); sd.config.opsHash = CFG().opsHash; await Store.replaceAll(sd); await Store.del('migr:v9'); await migrateV9(); await Store.del('bak:v8'); await saveCfg(c => { c.disc = Object.fromEntries(c.regions.filter(r => r.kind !== 'restaurants').map(r => [r.id, Object.fromEntries(catsOfKind('bakery').map(k => [k.id, 30]))])); }); } toast('Sample data loaded.'); ui.scope = { kind: 'group' }; return go();
+    case 'clear-all': if (!await needUnlock('Clearing all data needs the director PIN.')) return; if (!await askConfirm('Delete ALL data: structure, base figures, plans, budgets, actuals and tasks? Download a backup first.')) return; { const nc = defaultConfig(CFG().pinHash); nc.opsHash = CFG().opsHash; await Store.replaceAll({ config: nc }); } ui.scope = { kind: 'group' }; toast('All data cleared.'); return go();
   }
 });
 async function decToTask(key) {
@@ -2192,7 +2361,7 @@ async function stepAction(d, delta) {
   const u = unitById(ui.scope.id); if (!u) return;
   const pi = planInputs(u, ym);
   if (d.kind === 'adj') return setAdj(u, ym, d.k, pi.adj[d.k] + delta);
-  if (d.kind === 'heads') return setHeads(u, ym, d.k, Math.max(0, num(pi.heads[d.k]) + delta));
+  if (d.kind === 'hc') return setStaff(u, ym, d.g, d.gr, pi.staff[d.g].add[d.gr] + delta);
   if (d.kind === 'payu') return setPay(u, ym, d.k, pi[d.k + 'Rs'] + delta);
   if (d.kind === 'fix') return setFix(u, ym, d.k, pi.fix[d.k] + delta);
 }
@@ -2226,7 +2395,15 @@ async function setAdj(u, ym, k, v) {
   await logChange(u, ym, 'adj.' + k, lineLabel(k) + ' (% of sales)', pct(bp[k] + before / 100), pct(bp[k] + v / 100)); render();
 }
 async function setRegAdj(rid, ym, k, v) { v = Math.round(v * 10) / 10; await updRec('planR:' + rid, r => { r.m = r.m || {}; r.m[ym] = r.m[ym] || {}; r.m[ym].adj = r.m[ym].adj || {}; r.m[ym].adj[k] = v; }, { m: {} }); render(); }
-async function setHeads(u, ym, s, v) { await updPlan(u, ym, p => { p.heads = p.heads || {}; p.heads[s] = v; }); await syncStaffTasks(u, ym); render(); }
+// Staff: this month's change in senior / junior people (+ recruit, − remove), the pay of new recruits, an increment %.
+async function setStaff(u, ym, g, f, v) {
+  const x = planInputs(u, ym).staff[g]; if (!x) return;
+  if (f === 'sen' || f === 'jun') { v = Math.round(v); const start = f === 'sen' ? x.sen - x.add.sen : x.jun - x.add.jun; if (start + v < 0) { toast(`There are only ${start} ${f === 'sen' ? 'senior' : 'junior'} people to remove.`); return render(); } }
+  await updPlan(u, ym, p => { p.staff = p.staff || {}; const h = p.staff[g] = p.staff[g] || {}; if (v === undefined || v === 0 && f !== 'inc') delete h[f]; else h[f] = v; if (!Object.keys(h).length) delete p.staff[g]; });
+  if (f === 'sen' || f === 'jun') await syncStaffTasks(u, ym);
+  if (f === 'inc') await logChange(u, ym, 'staff.' + g + '.inc', staffName(g) + ' increment', (x.inc || 0) + '%', (v || 0) + '%');
+  render();
+}
 
 // ---------- Changes (inputs) ----------
 document.addEventListener('change', async e => {
@@ -2254,10 +2431,11 @@ document.addEventListener('change', async e => {
       if (d.kind === 'fix') return setFix(unitById(ui.scope.id), PYM(), d.k, v);
       if (d.kind === 'price' || d.kind === 'infl') return setPriceInfl(d.rid, PYM(), d.kind, d.k, v);
       if (d.kind === 'payu') return setPay(unitById(ui.scope.id), PYM(), d.k, v);
-      const u = unitById(ui.scope.id); if (d.kind === 'adj') return setAdj(u, PYM(), d.k, v); if (d.kind === 'heads') return setHeads(u, PYM(), d.k, Math.max(0, Math.round(v)));
+      const u = unitById(ui.scope.id); if (d.kind === 'adj') return setAdj(u, PYM(), d.k, v); if (d.kind === 'hc') return setStaff(u, PYM(), d.g, d.gr, Math.round(v));
       return;
     }
-    case 'salary': { const u = unitById(ui.scope.id); await updPlan(u, PYM(), p => { p.salary = p.salary || {}; p.salary[d.k] = num(val); }); return render(); }
+    case 'hcpay': return setStaff(unitById(ui.scope.id), PYM(), d.g, 'pay' + d.gr, val.trim() === '' ? undefined : num(val));
+    case 'hcinc': return setStaff(unitById(ui.scope.id), PYM(), d.g, 'inc', val.trim() === '' ? undefined : num(val));
     case 'capex': {
       const u = unitById(d.uid), ym = PYM(); await updPlan(u, ym, p => { if (val === '') delete p[d.k]; else p[d.k] = num(val); });
       const p = planRec(u)[ym] || {}, cx = num(p.capex), mt = num(p.maint);
@@ -2272,10 +2450,10 @@ document.addEventListener('change', async e => {
     case 'dectick': if (el.checked) return decToTask(d.key); return undoDecTask(d.key);
     case 'ev-field': return updRec(d.key, r => { r[d.f] = val; }).then(render);
     case 'ownersel': ui.ownerSel = val; return render();
-    case 'owner-new-only': if (val === '__new') { const n = await addOwner(prompt('Name of the new owner')); if (n && ![...el.options].some(o => o.value === n)) el.add(new Option(n, n), el.options[el.options.length - 1]); el.value = n || ''; } return;
+    case 'owner-new-only': if (val === '__new') { const n = await addOwner(await askText('Name of the new owner')); if (n && ![...el.options].some(o => o.value === n)) el.add(new Option(n, n), el.options[el.options.length - 1]); el.value = n || ''; } return;
     case 'it-field': {
       let v = val;
-      if (d.f === 'owner' && v === '__new') { v = await addOwner(prompt('Name of the new owner')); if (!v) return render(); }
+      if (d.f === 'owner' && v === '__new') { v = await addOwner(await askText('Name of the new owner')); if (!v) return render(); }
       await saveEvent(d.key, r => { const it = r.items[+d.n]; if (it) it[d.f] = v; }); return render();
     }
     case 'it-done': {
@@ -2299,20 +2477,25 @@ document.addEventListener('change', async e => {
       await saveCfg(c => setPath(c, d.path, v)); return render();
     }
     case 'region-name': if (!isUnlocked()) return render(); await saveCfg(c => { c.regions.find(r => r.id === d.rid).name = val.trim() || 'Region'; }); return render();
-    case 'unit-f': if (!isUnlocked()) return render(); await saveCfg(c => { const u = c.units.find(x => x.id === d.uid); if (d.f === 'opens' && !val) delete u.opens; else if (d.f === 'margin') { if (val.trim() === '') delete u.margin; else u.margin = Math.max(0, num(val)); } else u[d.f] = d.f === 'name' ? (val.trim() || 'Branch') : val; }); return render();
+    case 'unit-f': if (!isUnlocked()) return render(); await saveCfg(c => { const u = c.units.find(x => x.id === d.uid); if (d.f === 'opens' && !val) delete u.opens; else u[d.f] = d.f === 'name' ? (val.trim() || 'Branch') : val; }); return render();
     case 'unit-cat': { if (!isUnlocked()) return render(); ui.catEdit = ui.catEdit || {}; const set = ui.catEdit[d.uid] || (ui.catEdit[d.uid] = new Set(unitById(d.uid).cats)); if (el.checked) set.add(d.k); else set.delete(d.k); const n = document.getElementById('catn-' + d.uid); if (n) n.textContent = `${set.size} ticked · not saved yet`; return; }
     case 'type-cat': { if (!isUnlocked()) return render(); await saveCfg(c => { const t = c.sections.find(x => x.id === d.sec); t.cats = t.cats || []; t.cats = el.checked ? [...new Set([...t.cats, d.k])] : t.cats.filter(k => k !== d.k); }); return render(); }
-    case 'run-type': case 'get-type': case 'small-cat': {
+    case 'run-type': {
       if (!isUnlocked()) return render();
       const u = unitById(d.uid), b = clone(Store.get('base:' + u.id) || {});
-      if (ch === 'run-type') { b.prod = b.prod || {}; if (el.checked) b.prod[d.k] = b.prod[d.k] || { heads: 1, salary: 50000 }; else { if (!confirm(`Stop running ${secById(d.k).name} at ${u.name}? Its people and pay are removed.`)) return render(); delete b.prod[d.k]; } }
-      if (ch === 'get-type') { const g = getsOf(u, baseOf(u)).slice(); b.gets = el.checked ? [...new Set([...g, d.k])] : g.filter(t => t !== d.k); }
-      if (ch === 'small-cat') { const x = b.small[+d.i]; x.cats = x.cats || []; x.cats = el.checked ? [...new Set([...x.cats, d.k])] : x.cats.filter(k => k !== d.k); }
-      const bb = { ...baseOf(u), ...b, prod: b.prod || {}, small: b.small || [], gets: b.gets };
-      const cl = coverageOf(u, bb).clash;
-      if (cl.length) { const z = cl[0]; toast(`${catById(z.c).name} would be made twice (${secById(z.a.key).name} and ${secById(z.b.key).name}). Untick it in one place first.`); return render(); }
+      b.prod = b.prod || {}; if (el.checked) b.prod[d.k] = b.prod[d.k] || { cost: 50000, sen: 0, jun: 1 }; else { if (!await askConfirm(`Stop running ${secById(d.k).name} at ${u.name}? Its people and pay are removed.`)) return render(); delete b.prod[d.k]; }
       await Store.set('base:' + u.id, b); return render();
     }
+    case 'base-src': {
+      if (!isUnlocked()) return render();
+      await updRec('base:' + d.uid, b => { b.src = b.src || {}; b.src[d.k] = val; (b.small || []).forEach(x => { x.cats = (x.cats || []).filter(c => c !== d.k); if (val === 'sm:' + x.id) x.cats.push(d.k); }); });
+      return render();
+    }
+    case 'no': {
+      const n = ui.no; if (!n) return; const v = d.type === 'txt' ? val : (val.trim() === '' ? undefined : num(val));
+      setPath(n, d.f, v); if (d.f === 'rid') n.src = {}; return render();
+    }
+    case 'no-cat': { const n = ui.no; n.cats = el.checked ? [...new Set([...n.cats, d.k])] : n.cats.filter(k => k !== d.k); return render(); }
     case 'small-f': { if (!isUnlocked()) return render(); await updRec('base:' + d.uid, b => { const x = (b.small || [])[+d.i]; if (x) x[d.f] = val; }); return render(); }
     case 'sec-cat': { if (!isUnlocked()) return render(); ui.secEdit = ui.secEdit || Object.fromEntries(catsOfKind('bakery').map(k => [k.id, k.section || ''])); if (el.checked) ui.secEdit[d.k] = d.sec; else if (ui.secEdit[d.k] === d.sec) ui.secEdit[d.k] = ''; return render(); }
     case 'base': {
@@ -2322,7 +2505,7 @@ document.addEventListener('change', async e => {
     case 'restore': {
       const f = el.files && el.files[0]; el.value = ''; if (!f) return;
       if (!await needUnlock('Restoring a backup replaces all data.')) return;
-      try { const j = JSON.parse(await f.text()); if (!j.data || !j.data.config) throw new Error('not a planner backup'); if (!confirm(`Replace all data with the backup from ${fmtDate((j.at || '').slice(0, 10))}?`)) return; await Store.replaceAll(j.data); toast('Backup restored.'); render(); }
+      try { const j = JSON.parse(await f.text()); if (!j.data || !j.data.config) throw new Error('not a planner backup'); if (!await askConfirm(`Replace all data with the backup from ${fmtDate((j.at || '').slice(0, 10))}?`)) return; await Store.replaceAll(j.data); await ensureConfig(); toast('Backup restored.'); render(); }
       catch (err) { toast('That file is not a planner backup.'); }
       return;
     }
@@ -2350,10 +2533,81 @@ document.addEventListener('keydown', e => {
 // ---------- Start-up ----------
 const DEFAULT_PIN = '1295';
 const DEFAULT_OPS = 'RW92';
+// ---------- One-time conversion to version 9 (transfer discounts, sources per category, senior/junior staff, new regional split) ----------
+// Keeps a full copy first (record bak:v8), converts, and keeps a before/after report (record migr:v9, shown under Settings).
+async function migrateV9() {
+  const c0 = CFG(); if (!c0 || num(c0.ver) >= 9) return false;
+  Undo.off = true;
+  try {
+    const all = {}; for (const k of Store.keys('')) if (!k.startsWith('bak:')) all[k] = Store.get(k);
+    if (!Store.get('bak:v8')) await Store.set('bak:v8', { at: new Date().toISOString(), data: all });
+    const c = clone(c0), units = c.units, rawB = id => clone(Store.get('base:' + id) || {});
+    const B = Object.fromEntries(units.map(u => [u.id, rawB(u.id)]));
+    // Old rules, for the "before" figures and to work out where goods came from.
+    const isProd = u => ['main', 'large', 'restaurant'].includes(u.type);
+    const oldSup = u => { if (isProd(u)) return u.id; if (u.supplier && units.find(x => x.id === u.supplier)) return u.supplier; const m = units.find(x => x.regionId === u.regionId && x.type === 'main') || units.find(x => x.regionId === u.regionId && x.type === 'large'); return m ? m.id : u.id; };
+    const tCats = t => (c.sections.find(x => x.id === t) || {}).cats || [];
+    const oldGets = u => { const b = B[u.id]; if (Array.isArray(b.gets)) return b.gets; const sp = oldSup(u); return sp !== u.id ? Object.keys((B[sp] || {}).prod || {}) : []; };
+    const smallOf = (u, k) => (B[u.id].small || []).find(x => (x.cats || []).includes(k));
+    const isTrOld = (u, k) => !isProd(u) && num(u.margin) > 0 && !smallOf(u, k) && oldGets(u).some(t => tCats(t).includes(k));
+    const tinOld = {}; units.forEach(u => u.cats.forEach(k => { if (isTrOld(u, k)) { const sp = oldSup(u); tinOld[sp] = (tinOld[sp] || 0) + num((B[u.id].sales || {})[k]) * num(u.margin) / 100; } }));
+    const sp0 = c0.split || {}, oldW = us => { const g = u => u.type === 'main' ? 'main' : u.type === 'large' ? 'large' : u.type === 'franchise' ? null : 'others'; const G = { main: [], large: [], others: [] }; us.forEach(u => { if (g(u)) G[g(u)].push(u); }); const pr = Object.keys(G).filter(k => G[k].length), tw = sum(pr.map(k => num(sp0[k]))), w = {}; pr.forEach(k => G[k].forEach(u => { w[u.id] = tw ? num(sp0[k]) / tw / G[k].length : 1 / pr.length / G[k].length; })); return w; };
+    const rows = [];
+    for (const r of c.regions) { const us = units.filter(u => u.regionId === r.id && !u.planned), w = r.kind === 'restaurants' ? {} : oldW(us);
+      us.forEach(u => { const b = B[u.id], S = sum(u.cats.map(k => num((b.sales || {})[k]))), R = isRest(u) ? num((b.rm || {})._all) : sum(u.cats.map(k => num((b.rm || {})[k])));
+        rows.push({ id: u.id, name: u.name, region: r.name, type: u.type, sales: S, gpBefore: S + num(tinOld[u.id]) - R, shareBefore: r.kind === 'restaurants' ? null : w[u.id] || 0 }); }); }
+    // Convert base records.
+    for (const u of units) {
+      const b = B[u.id]; if (b._v9) continue;
+      const conv = x => { if (!x || isNum(x.cost) || isNum(x.sen) || isNum(x.jun)) return x; const { heads, salary, ...rest } = x; return { ...rest, cost: num(heads) * num(salary), sen: 0, jun: num(heads) }; };
+      for (const t of Object.keys(b.prod || {})) b.prod[t] = conv(b.prod[t]);
+      b.small = (b.small || []).map(conv);
+      if (!isRest(u)) {
+        b.src = b.src || {};
+        if (!isProd(u)) for (const k of u.cats) { const sm = smallOf(u, k), sp = units.find(x => x.id === oldSup(u));
+          b.src[k] = sm ? 'sm:' + sm.id : (sp && sp.type === 'main' && oldGets(u).some(t => tCats(t).includes(k))) ? 'u:' + sp.id : 'out'; }
+        delete b.gets;
+      }
+      b._v9 = true; B[u.id] = b;
+    }
+    // A main branch's raw material now covers the goods it sends to outlets: add the outlets' sales of them at the branch's own raw material %.
+    for (const X of units.filter(u => u.type === 'main')) {
+      const bx = B[X.id]; if (bx._v9rm) continue; bx.rm = bx.rm || {};
+      const add = {}; units.filter(w => w.regionId === X.regionId).forEach(w => w.cats.forEach(k => { if ((B[w.id].src || {})[k] === 'u:' + X.id) add[k] = (add[k] || 0) + num((B[w.id].sales || {})[k]); }));
+      for (const [k, v] of Object.entries(add)) { const s = num((bx.sales || {})[k]), r = s && isNum(bx.rm[k]) ? num(bx.rm[k]) / s : (isNum((c.bench.bakery.rm || {})[k]) ? +c.bench.bakery.rm[k] / 100 : 0.5); bx.rm[k] = Math.round(num(bx.rm[k]) + v * r); }
+      bx._v9rm = true;
+    }
+    for (const u of units) await Store.set('base:' + u.id, B[u.id]);
+    // Plans: people × pay per month become senior/junior changes, pay of recruits and increments; the sales-staff rupee lever becomes an increment.
+    for (const u of units) {
+      const rec = Store.get('plan:' + u.id); if (!rec || !rec.m || rec._v9) continue;
+      const P = clone(rec), b = B[u.id], heads = {}, sal = {}; let ss = num(b.ss);
+      for (const [t, x] of Object.entries(b.prod || {})) { heads[t] = num(x.jun) + num(x.sen); sal[t] = heads[t] ? num(x.cost) / heads[t] : 0; }
+      (b.small || []).forEach(x => { const k = 'sm:' + x.id; heads[k] = num(x.jun) + num(x.sen); sal[k] = heads[k] ? num(x.cost) / heads[k] : 0; });
+      for (const ym of Object.keys(P.m).sort()) {
+        const p = P.m[ym], st = {};
+        for (const g of new Set([...Object.keys(p.heads || {}), ...Object.keys(p.salary || {})])) {
+          const h1 = isNum((p.heads || {})[g]) ? +p.heads[g] : num(heads[g]), s1 = isNum((p.salary || {})[g]) ? +p.salary[g] : num(sal[g]), d = h1 - num(heads[g]), x = {};
+          if (d) { x.jun = d; if (d > 0) x.payjun = s1; }
+          if (s1 && sal[g] && Math.abs(s1 / sal[g] - 1) > 1e-6) x.inc = Math.round((s1 / sal[g] - 1) * 1e6) / 1e4;
+          if (Object.keys(x).length) st[g] = x; heads[g] = h1; sal[g] = s1;
+        }
+        if (isNum((p.fix || {}).ss)) { if (ss) st.ss = { inc: Math.round((p.fix.ss / ss - 1) * 1e6) / 1e4 }; ss = +p.fix.ss; delete p.fix.ss; }
+        delete p.heads; delete p.salary; if (Object.keys(st).length) p.staff = st;
+      }
+      P._v9 = true; await Store.set('plan:' + u.id, P);
+    }
+    delete c.models; c.split = { large: 20, small: 10 }; c.disc = c.disc || {}; c.units.forEach(u => { delete u.margin; }); c.ver = 9;
+    await Store.set('migr:v9', { at: new Date().toISOString(), oldSplit: sp0, rows });
+    await Store.set('config', c);
+    return true;
+  } finally { Undo.off = false; }
+}
 async function ensureConfig() {
   Undo.off = true;
   try {
-    if (!CFG()) await Store.set('config', defaultConfig(await sha256(PIN_SALT + DEFAULT_PIN)));
+    if (!CFG()) await Store.set('config', { ...defaultConfig(await sha256(PIN_SALT + DEFAULT_PIN)), ver: 9 });
+    if (await migrateV9()) toast('Your data was converted to the new version. A full copy of the old data is kept; see Set-up › Settings for the before/after check.');
     const c = clone(CFG()); let ch = upgradeConfig(c);
     if (!c.opsHash) { c.opsHash = await sha256(PIN_SALT + DEFAULT_OPS); ch = true; }
     if (ch) await Store.set('config', c);
