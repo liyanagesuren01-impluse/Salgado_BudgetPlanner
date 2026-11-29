@@ -274,6 +274,14 @@ const Store = {
     this.saveSession({ access_token: j.access_token, refresh_token: j.refresh_token, expires_at: Date.now() + (j.expires_in || 3600) * 1000, user: (j.user && j.user.email) || body.email || '' });
   },
   login(user, pass) { const email = user.includes('@') ? user.trim() : `${user.trim().toLowerCase()}@${LOGIN_DOMAIN}`; return this.auth({ email, password: pass }, 'password'); },
+  // The signed-in person's role (director / ops / accountant / hr), from the database's users table.
+  async fetchRole() {
+    if (!this.session) return null;
+    try { const r = await this.api(`/rest/v1/app_users?select=role,name&email=eq.${encodeURIComponent((this.session.user || '').toLowerCase())}`); const rows = await r.json();
+      this.session.role = rows[0] ? rows[0].role : null; this.session.legacy = false; }
+    catch (e) { if (/^404 |PGRST20|does not exist|schema cache/.test(e.message)) this.session.legacy = true; else this.session.role = this.session.role || null; } // no users table yet: old behaviour
+    this.session.roleChecked = true; this.saveSession(this.session); return this.session.role;
+  },
   async ensureFresh() { if (this.session && Date.now() > this.session.expires_at - 60000) await this.auth({ refresh_token: this.session.refresh_token }, 'refresh_token'); },
   async api(path, opts = {}, retry = true) {
     await this.ensureFresh();
@@ -303,8 +311,21 @@ const Store = {
         (Array.isArray(back) ? back : []).forEach(x => { if (x.key && x.updated_at && !(this.mine[x.key] > x.updated_at)) this.mine[x.key] = x.updated_at; });
       } finally { rows.forEach(r => { if (!--this.inflight[r.key]) delete this.inflight[r.key]; }); }
       return true;
-    } catch (e) { this.error = 'Not saved: ' + e.message; toast('Could not save to the shared database. Check the internet connection and try again.'); return false; }
+    } catch (e) {
+      if (/^40[13] |42501|Not allowed/.test(e.message)) { toast('Not allowed for your role: the change was not saved and has been undone.'); this.reload(rows.map(r => r.key)); return false; }
+      this.error = 'Not saved: ' + e.message; toast('Could not save to the shared database. Check the internet connection and try again.'); return false;
+    }
     finally { this.pending--; this.onChange && this.onChange('sync'); }
+  },
+  // Put records back to what the database holds (after a refused save).
+  async reload(keys) {
+    try {
+      const r = await this.api(`/rest/v1/kv?select=key,value&key=in.(${keys.map(k => '"' + encodeURIComponent(k) + '"').join(',')})`);
+      const rows = await r.json(), got = new Set(rows.map(x => x.key));
+      rows.forEach(x => { if (x.value === null) delete this.data[x.key]; else this.data[x.key] = x.value; });
+      keys.forEach(k => { if (!got.has(k)) delete this.data[k]; });
+      this.bump(); this.onChange && this.onChange('remote');
+    } catch (e) { /* the next refresh brings it back */ }
   },
   async poll() {
     if (this.mode !== 'remote' || !this.session) return;
@@ -465,15 +486,15 @@ const scopeAllRest = scope => { const us = scopeUnits(scope); return us.length >
 // discMiss[] (categories with no discount set), gp, wastage, gaspack, branchExp, gc,
 // prodS{unit}, secSales{unit} (sales its production unit makes, across the outlets it supplies), chef, prod, ss, oh (incl. maint), maint, bm, nc,
 // bo, comp, ho, rmSal, back, pbt, tax, np, capex, pac (profit after Capex)
-const COST_KEYS = ['rm', 'tr', 'wastage', 'gaspack', 'branchExp', 'capex', 'maint', 'prod', 'chef', 'ss', 'oh', 'bm', 'ohbm', 'borm', 'bo', 'comp', 'ho', 'rmSal', 'back', 'tax'];
+const COST_KEYS = ['fin', 'rm', 'tr', 'wastage', 'gaspack', 'branchExp', 'capex', 'maint', 'prod', 'chef', 'ss', 'oh', 'bm', 'ohbm', 'borm', 'bo', 'comp', 'ho', 'rmSal', 'back', 'tax'];
 const isCostKey = k => COST_KEYS.includes(k) || k.startsWith('rmC.') || k.startsWith('trC.') || k.startsWith('prodS.');
-function blankL() { return { sales: 0, salesC: {}, osales: 0, osalesC: {}, supC: {}, supV: 0, trFromC: {}, discMiss: [], rm: 0, rmC: {}, tr: 0, trC: {}, gp: 0, wastage: 0, gaspack: 0, branchExp: 0, capex: 0, maint: 0, gc: 0, prodS: {}, chef: 0, prod: 0, ss: 0, oh: 0, bm: 0, nc: 0, bo: 0, comp: 0, ho: 0, rmSal: 0, back: 0, pbt: 0, tax: 0, np: 0, pac: 0, secSales: {}, n: 0 }; }
+function blankL() { return { sales: 0, salesC: {}, osales: 0, osalesC: {}, supC: {}, supV: 0, trFromC: {}, discMiss: [], rm: 0, rmC: {}, tr: 0, trC: {}, gp: 0, wastage: 0, gaspack: 0, branchExp: 0, capex: 0, maint: 0, gc: 0, prodS: {}, chef: 0, prod: 0, ss: 0, oh: 0, bm: 0, nc: 0, bo: 0, comp: 0, ho: 0, rmSal: 0, back: 0, fin: 0, pbt: 0, tax: 0, np: 0, pac: 0, secSales: {}, n: 0 }; }
 function finalize(L, u) {
   L.sales = sum(Object.values(L.salesC)); L.rm = sum(Object.values(L.rmC)); L.tr = sum(Object.values(L.trC || {}));
   L.osales = sum(Object.values(L.osalesC || {})); L.supV = sum(Object.values(L.supC || {}));
   L.gp = L.sales + L.osales - L.rm - L.tr; L.gc = L.gp - L.wastage - L.gaspack - L.branchExp;
   L.prod = sum(Object.values(L.prodS)) + L.chef;
-  L.nc = L.gc - L.prod - L.ss - L.oh - L.bm; L.back = L.bo + L.comp + L.ho + L.rmSal; L.pbt = L.nc - L.back;
+  L.nc = L.gc - L.prod - L.ss - L.oh - L.bm; L.back = L.bo + L.comp + L.ho + L.rmSal; L.pbt = L.nc - L.back - (L.fin || 0);
   L.tax = u ? Math.max(0, L.pbt) * num(CFG().tax.corp) / 100 : L.tax; L.np = L.pbt - L.tax; L.pac = L.np - (L.capex || 0); L.n = 1;
   return L;
 }
@@ -515,7 +536,7 @@ function getV(L, k) {
 function lineLabel(k) {
   const M = { sales: 'Sales', osales: 'Outlet sales (to outlets, after discount)', rev: 'Sales incl. outlet sales', rm: 'Raw material cost', tr: 'Purchases from main branch', gp: 'Gross profit', wastage: 'Wastage', gaspack: 'Gas & packing', branchExp: 'Branch expenses', capex: 'Capex', maint: 'of which Maintenance',
     gc: 'Gross contribution', prod: 'Production staff', chef: 'of which Chef', ss: 'Sales & service staff', oh: 'Branch overheads', bm: 'Branch manager', ohbm: 'Branch overheads', borm: 'Back office staff', pac: 'Profit after Capex', nc: 'Net contribution',
-    bo: 'Back office staff', comp: 'Compliance cost', ho: 'HO fees', rmSal: 'Regional manager salary', back: 'Back office cost', pbt: 'Profit before tax', tax: 'Corporate tax', np: 'Net profit' };
+    bo: 'Back office staff', comp: 'Compliance cost', ho: 'HO fees', rmSal: 'Regional manager salary', back: 'Back office cost', fin: 'Finance cost', pbt: 'Profit before tax', tax: 'Corporate tax', np: 'Net profit' };
   if (k.startsWith('salesC.')) return catById(k.slice(7)).name;
   if (k.startsWith('rmC.')) return catById(k.slice(4)).name;
   if (k.startsWith('trC.')) return catById(k.slice(4)).name;
@@ -538,7 +559,7 @@ function plRows(opts = {}) {
   if (opts.staff) { add('ohbm'); if (L.maint) add('maint', 'sub'); } else { add('oh'); if (L.maint) add('maint', 'sub'); add('bm'); }
   if (!opts.rest) add('nc', 'total');
   if (opts.staff) { add('borm'); add('comp'); add('ho'); } else { add('bo'); add('comp'); add('ho'); add('rmSal'); }
-  add('pbt', 'total'); add('tax'); add('np', 'total'); add('capex'); add('pac', 'total');
+  if (Math.abs(L.fin || 0) >= 0.5) add('fin'); add('pbt', 'total'); add('tax'); add('np', 'total'); add('capex'); add('pac', 'total');
   return R;
 }
 // Ratios: line / sales (production units: / the sales of what they make; categories: cost / category sales)
@@ -566,7 +587,7 @@ function ratioRows(L, opts = {}) {
   r('ss', 'Sales & service staff (of own sales)', L.ss);
   if (opts.staff ?? foldPay()) r('ohbm', 'Branch overheads', L.oh + L.bm); else { r('oh', 'Branch overheads', L.oh); r('bm', 'Branch manager', L.bm); }
   if (!opts.rest) r('nc', 'Net contribution', L.nc);
-  r('back', 'Back office cost', L.back); r('pbt', 'Profit before tax', L.pbt); r('np', 'Net profit', L.np); r('pac', 'Profit after Capex', L.pac);
+  r('back', 'Back office cost', L.back); if (L.fin) r('fin', 'Finance cost', L.fin); r('pbt', 'Profit before tax', L.pbt); r('np', 'Net profit', L.np); r('pac', 'Profit after Capex', L.pac);
   return R;
 }
 
@@ -578,10 +599,10 @@ const Engine = {
   clear() { this.memo.clear(); },
   m(key, fn) { if (this.memo.has(key)) return this.memo.get(key); const v = fn(); this.memo.set(key, v); return v; },
 };
-const BASE_LINES = ['wastage', 'gaspack', 'branchExp', 'ss', 'oh', 'bm', 'chef', 'bo', 'comp', 'ho', 'rmSal'];
+const BASE_LINES = ['wastage', 'gaspack', 'branchExp', 'ss', 'oh', 'bm', 'chef', 'bo', 'comp', 'ho', 'rmSal', 'fin'];
 const REG_LINES = ['bo', 'comp', 'ho', 'rmSal'];
 // Fixed costs (rupees a month): branch lines, and for restaurants their own back office. Wastage and gas & packing stay a % of sales.
-const FIX_LINES = ['branchExp', 'oh', 'chef', 'bo', 'comp', 'ho']; // sales & service staff is now headcount-based (see staff)
+const FIX_LINES = ['branchExp', 'oh', 'chef', 'bo', 'comp', 'ho', 'fin']; // sales & service staff is now headcount-based (see staff)
 const FIX_REG = ['bo', 'comp', 'ho'];
 
 function baseOf(u) {
@@ -713,7 +734,7 @@ function baseRegionPL(rid) {
       const b = baseOf(u), L = out[u.id], S0 = sum(u.cats.map(c => num(b.sales[c])));
       if (isRest(u)) u.cats.forEach(c => { L.rmC[c] = S0 ? num(b.rm._all) * L.salesC[c] / S0 : 0; });
       else costCats(u).forEach(c => { if (!isSupplied(u, c)) L.rmC[c] = num(b.rm[c]); });
-      ['wastage', 'gaspack', 'branchExp', 'ss', 'oh', 'bm', 'chef'].forEach(k => { L[k] = b[k]; }); if (isRest(u)) L.wastage = 0;
+      ['wastage', 'gaspack', 'branchExp', 'ss', 'oh', 'bm', 'chef', 'fin'].forEach(k => { L[k] = b[k]; }); if (isRest(u)) L.wastage = 0;
       if (usesPackPct(u)) L.gaspack = packGasRs(u, L.salesC, b);
       if (isRest(u)) REG_LINES.forEach(k => { L[k] = b[k]; });
       for (const [k, x] of Object.entries(prodCostsBase(u))) L.prodS[k] = x.cost;
@@ -741,8 +762,10 @@ function regionalWeights(us) {
   }
   return w;
 }
-function distributeRegional(us, out, totals) {
-  const w = regionalWeights(us.filter(u => out[u.id]));
+// allOpen: shares worked out over every open branch (so a branch's share doesn't change because another hasn't reported), charged to those present.
+function distributeRegional(us, out, totals, allOpen) {
+  const w = regionalWeights(allOpen ? us : us.filter(u => out[u.id]));
+  for (const id of Object.keys(w)) if (!out[id]) delete w[id];
   for (const [id, x] of Object.entries(w)) REG_LINES.forEach(k => { out[id][k] = (out[id][k] || 0) + num(totals[k]) * x; });
 }
 
@@ -830,7 +853,7 @@ function regionPlan(rid, ym) {
       const S = sum(Object.values(L.salesC)), SV = sum(Object.values(L.supC || {}));
       L.wastage = Math.max(0, S * (bp.wastage + pi.adj.wastage / 100));
       L.gaspack = Math.max(0, (usesPackPct(u) ? packGasRs(u, L.salesC) : (S + SV) * bp.gaspack) + (S + SV) * pi.adj.gaspack / 100);
-      L.ss = pi.staff.ss.cost; L.oh = pi.fix.oh; L.chef = isRest(u) ? pi.fix.chef : 0; L.branchExp = pi.fix.branchExp;
+      L.ss = pi.staff.ss.cost; L.oh = pi.fix.oh; L.chef = isRest(u) ? pi.fix.chef : 0; L.branchExp = pi.fix.branchExp; L.fin = pi.fix.fin;
       L.bm = pi.bmRs; if (isRest(u)) L.wastage = 0;
       L.capex = pi.capex; L.maint = pi.maint; L.oh += pi.maint;
       if (isRest(u)) { FIX_REG.forEach(k => { L[k] = pi.fix[k]; }); L.rmSal = pi.rmSalRs; }
@@ -864,17 +887,24 @@ function resolveActual(prefix, ym) {
         else if (isNum(x)) v[k] = (v[k] || 0) + x * f;
       }
     }
-    return { v, src: 'weekly', covered, days: D, weeks: weeks.length, submitted: !!(m && m.submitted), hasSales: hasAny(v.sales) };
+    const td = {}; for (const w of weeks) for (const [c, x] of Object.entries((w.rec.v || {}).sales || {})) if (isNum(x)) td[c] = (td[c] || 0) + x * overlapDays(w.ws, ym) / 7;
+    return { v, src: 'weekly', covered, days: D, weeks: weeks.length, submitted: !!(m && m.submitted), hasSales: hasAny(v.sales), salesTD: sum(Object.values(td)) };
   });
 }
 const actualUnit = (u, ym) => resolveActual('act:' + u.id, ym);
 const actualRegion = (rid, ym) => resolveActual('actR:' + rid, ym);
+// Actual P&L per branch. A month entered as a month is used as entered. A month known only from weekly entries is an estimate:
+// sales, raw material / purchases, wastage and gas & packing are scaled up to the full month; fixed costs (staff, overheads,
+// branch expenses, finance cost, capex) are taken from the budget (or plan) for that month until the month is entered.
+// A branch with empty lines is "incomplete": shown on its own, but left out of totals, comparisons and rankings.
+const hasFin = u => num(baseOf(u).fin) > 0 || Object.values(planRec(u)).some(p => num((p.fix || {}).fin) > 0);
+const VAR_LINES = ['wastage', 'gaspack'];
 function regionActual(rid, ym) {
   return Engine.m(`ar:${rid}:${ym}`, () => {
     const out = {}, meta = {}, us = unitsIn(rid).filter(u => openIn(u, ym));
     for (const u of us) {
       const a = actualUnit(u, ym); if (!a) { meta[u.id] = { src: 'none' }; continue; }
-      const v = a.v, L = blankL(), missing = [];
+      const v = a.v, L = blankL(), missing = [], wk = a.src === 'weekly';
       if (isRest(u)) { const S = sum(u.cats.map(c => num((v.sales || {})[c]))), R = num((v.rm || {})._all); u.cats.forEach(c => { L.salesC[c] = num((v.sales || {})[c]); L.rmC[c] = S ? R * L.salesC[c] / S : 0; }); if (S && !isNum((v.rm || {})._all)) missing.push('Cost of sales'); }
       else costCats(u).forEach(c => {
         if (u.cats.includes(c)) L.salesC[c] = num((v.sales || {})[c]);
@@ -882,27 +912,44 @@ function regionActual(rid, ym) {
         if (sp) L.trC[c] = num(x); else L.rmC[c] = num(x);
         if (L.salesC[c] && !isNum(x)) missing.push((sp ? 'Purchases from ' + ((unitById(srcOf(u, c).from) || {}).name || 'main branch') + ' · ' : 'RM · ') + catById(c).name);
       });
-      const lines = [...(isRest(u) ? [] : ['wastage']), 'gaspack', 'ss', 'oh', 'bm'].concat(isRest(u) ? ['chef', ...REG_LINES] : []);
-      lines.forEach(k => { L[k] = num(v[k]); if (!isNum(v[k]) && k !== 'bm' && k !== 'rmSal') missing.push(lineLabel(k)); });
-      L.capex = num(v.capex); L.maint = num(v.maint); L.branchExp = num(v.branchExp); L.oh += L.maint; if (!isNum(v.branchExp)) missing.push('Branch expenses');
-      for (const k of Object.keys(prodCostsBase(u))) { L.prodS[k] = num((v.prod || {})[k]); if (!isNum((v.prod || {})[k])) missing.push('Production staff · ' + secById(k).name); }
-      out[u.id] = L; meta[u.id] = { src: a.src, covered: a.covered, days: a.days, submitted: a.submitted, missing };
+      VAR_LINES.forEach(k => { if (k === 'wastage' && isRest(u)) return; L[k] = num(v[k]); if (!isNum(v[k])) missing.push(lineLabel(k)); });
+      if (wk) {
+        const P = unitL(u, ym, 'bp') || blankL();
+        ['branchExp', 'ss', 'oh', 'bm', 'chef', 'capex', 'maint', 'fin', ...(isRest(u) ? REG_LINES : [])].forEach(k => { L[k] = P[k] || 0; });
+        L.prodS = { ...(P.prodS || {}) };
+      } else {
+        const lines = ['ss', 'oh', 'bm'].concat(isRest(u) ? ['chef', ...REG_LINES] : []).concat(hasFin(u) ? ['fin'] : []);
+        lines.forEach(k => { L[k] = num(v[k]); if (!isNum(v[k]) && k !== 'bm' && k !== 'rmSal') missing.push(lineLabel(k)); });
+        L.capex = num(v.capex); L.maint = num(v.maint); L.branchExp = num(v.branchExp); L.oh += L.maint; if (!isNum(v.branchExp)) missing.push('Branch expenses');
+        for (const k of Object.keys(prodCostsBase(u))) { L.prodS[k] = num((v.prod || {})[k]); if (!isNum((v.prod || {})[k])) missing.push('Production staff · ' + secById(k).name); }
+      }
+      out[u.id] = L; meta[u.id] = { src: a.src, covered: a.covered, days: a.days, submitted: a.submitted, missing, incomplete: missing.length > 0, salesTD: a.salesTD };
     }
     const inUs = us.filter(u => out[u.id]);
     setSupply(inUs, out, true); setSecSales(inUs, out);
-    let reg = null;
-    if (!isRestRegion(rid)) { reg = actualRegion(rid, ym); if (reg) distributeRegional(us, out, reg.v); }
+    let reg = null, regPlanned = false;
+    if (!isRestRegion(rid)) {
+      reg = actualRegion(rid, ym);
+      let totals = reg ? reg.v : null;
+      if (!totals && inUs.length) { // regional costs not entered yet: the budget's (or plan's) regional costs, until they are
+        regPlanned = true;
+        if (inBudget(ym)) { const b = currentBudget(); totals = Object.fromEntries(REG_LINES.map(k => [k, sum(unitsIn(rid).map(u => ((b.data[u.id] || {})[ym] || {})[k] || 0))])); }
+        else { const ri = regionPlanInputs(rid, ym); totals = { bo: ri.fix.bo, comp: ri.fix.comp, ho: ri.fix.ho, rmSal: ri.rmSalRs }; }
+      }
+      if (totals) distributeRegional(us, out, totals, true);
+    }
     Object.keys(out).forEach(id => finalize(out[id], unitById(id)));
-    return { out, meta, reg };
+    return { out, meta, reg, regPlanned };
   });
 }
 // Benchmark P&L: actual (or budget) sales with the benchmark ratios applied.
 function regionBench(rid, ym, src = 'actual') {
   return Engine.m(`bk:${rid}:${ym}:${src}`, () => {
     const B = CFG().bench, out = {};
-    const srcOut = src === 'actual' ? regionActual(rid, ym).out : Object.fromEntries(unitsIn(rid).map(u => [u.id, unitL(u, ym, src)]).filter(x => x[1]));
+    const RA = src === 'actual' ? regionActual(rid, ym) : null;
+    const srcOut = src === 'actual' ? Object.fromEntries(Object.entries(RA.out).filter(([id]) => !RA.meta[id].incomplete)) : Object.fromEntries(unitsIn(rid).map(u => [u.id, unitL(u, ym, src)]).filter(x => x[1]));
     const us = Object.keys(srcOut).map(unitById);
-    for (const [id, AL] of Object.entries(srcOut)) { const L = blankL(); Object.assign(L.salesC, AL.salesC); L.capex = AL.capex || 0; L.bm = AL.bm; out[id] = L; }
+    for (const [id, AL] of Object.entries(srcOut)) { const L = blankL(); Object.assign(L.salesC, AL.salesC); L.capex = AL.capex || 0; L.bm = AL.bm; L.fin = AL.fin || 0; out[id] = L; }
     setSupply(us, out, false);
     for (const u of us) {
       const L = out[u.id], AL = srcOut[u.id], S = sum(Object.values(L.salesC)), SV = sum(Object.values(L.supC || {}));
@@ -968,8 +1015,10 @@ function unitL(u, ym, kind) {
   if (kind === 'bp') return inBudget(ym) ? unitL(u, ym, 'budget') : unitL(u, ym, 'plan');
   return null;
 }
+const isIncomplete = (u, ym) => !!(regionActual(u.regionId, ym).meta[u.id] || {}).incomplete;
 function scopeL(scope, ym, kind, only) {
-  const pairs = scopeUnits(scope).filter(u => !only || only.has(u.id)).map(u => [u, unitL(u, ym, kind)]).filter(p => p[1]);
+  const skip = (kind === 'actual' || kind === 'bench') && scope.kind !== 'unit';
+  const pairs = scopeUnits(scope).filter(u => (!only || only.has(u.id)) && !(skip && isIncomplete(u, ym))).map(u => [u, unitL(u, ym, kind)]).filter(p => p[1]);
   return pairs.length ? sumScope(pairs) : null;
 }
 // Several months added together. onlyReported: compare like for like, month by month.
@@ -980,13 +1029,13 @@ function scopeLM(scope, ms, kind, onlyReported) {
 // Distributable cost = production staff + 50% of branch overheads (incl. branch manager) + regional / back office cost.
 const distributable = L => L ? L.prod + 0.5 * (L.oh + L.bm) + L.back : null;
 // Units in a scope that have actual figures for the month (so comparisons are like for like).
-function reportedSet(scope, ym) { return new Set(scopeUnits(scope).filter(u => openIn(u, ym) && (regionActual(u.regionId, ym).meta[u.id] || {}).src && regionActual(u.regionId, ym).meta[u.id].src !== 'none').map(u => u.id)); }
+function reportedSet(scope, ym) { return new Set(scopeUnits(scope).filter(u => { const m = openIn(u, ym) && regionActual(u.regionId, ym).meta[u.id]; return m && m.src && m.src !== 'none' && !m.incomplete; }).map(u => u.id)); }
 // Reporting status of actuals for a scope-month: which units are in, estimated from weeks, missing lines.
 function actualMeta(scope, ym) {
   const us = scopeUnits(scope).filter(u => openIn(u, ym)), rows = [];
   for (const u of us) { const m = regionActual(u.regionId, ym).meta[u.id] || { src: 'none' }; rows.push({ u, ...m }); }
   const regions = [...new Set(us.map(u => u.regionId))].filter(rid => !isRestRegion(rid)).map(rid => ({ rid, a: actualRegion(rid, ym) }));
-  return { rows, regions, none: rows.every(r => r.src === 'none'), weekly: rows.filter(r => r.src === 'weekly'), missingUnits: rows.filter(r => r.src === 'none'), missingLines: rows.filter(r => r.missing && r.missing.length), regMissing: regions.filter(x => !x.a) };
+  return { rows, regions, none: rows.every(r => r.src === 'none'), weekly: rows.filter(r => r.src === 'weekly'), missingUnits: rows.filter(r => r.src === 'none'), missingLines: rows.filter(r => r.missing && r.missing.length), incomplete: rows.filter(r => r.incomplete), regMissing: regions.filter(x => !x.a) };
 }
 
 // ---------- What-if (scenario) on a set of unit P&Ls ----------
@@ -1023,11 +1072,12 @@ function varianceOf(k, b, a) {
 }
 function statusOf(v, tol = 0.5) {
   if (!v) return 'none';
+  if (v.pct == null && Math.abs(v.diff) >= 0.5) return v.good < 0 ? 'unb' : 'good'; // against a zero budget: a cost is unbudgeted, income is fine
   const al = CFG().alerts, p = v.pct == null ? 0 : Math.abs(v.pct) * 100;
   if (v.good >= -tol || p < num(al.amber) - 1e-9) return 'good';
   return p < num(al.red) - 1e-9 ? 'amber' : 'red';
 }
-const statusPill = st => st === 'none' ? '<span class="pill">—</span>' : `<span class="pill ${st === 'good' ? 'good' : st === 'amber' ? 'warn' : 'bad'}">${st === 'good' ? 'On track' : st === 'amber' ? 'Watch' : 'Act'}</span>`;
+const statusPill = st => st === 'none' ? '<span class="pill">—</span>' : `<span class="pill ${st === 'good' ? 'good' : st === 'amber' ? 'warn' : 'bad'}">${st === 'good' ? 'On track' : st === 'amber' ? 'Watch' : st === 'unb' ? 'Unbudgeted' : 'Act'}</span>`;
 'use strict';
 /* =====================================================================
    Minimal Excel (.xlsx) writer: no library needed. sheets = [{ name, rows: [[cell, ...], ...], widths? }]
@@ -1122,13 +1172,26 @@ function perPicker(key, label) {
     ${p.n != null ? `<label class="note">for <select id="per-${key}-n" data-ch="per" data-key="${key}" data-f="n">${Array.from({ length: 24 }, (_, i) => i + 1).map(n => `<option value="${n}"${n === p.n ? ' selected' : ''}>${n} month${n > 1 ? 's' : ''}</option>`).join('')}</select></label>`
       : `<label class="note">to <select id="per-${key}-to" data-ch="per" data-key="${key}" data-f="to">${opts(p.to)}</select></label>`}</div>`;
 }
-const TABS = [['overview', 'Overview'], ['planner', 'Monthly planner'], ['decisions', 'Decisions & actions'], ['budgets', 'Budgets'], ['actuals', 'Actuals'], ['variance', 'Variance analysis'],
+const TABS = [['overview', 'Overview'], ['planner', 'Monthly planner'], ['decisions', 'Decisions & actions'], ['budgets', 'Budgets'], ['actuals', 'Actuals'], ['variance', 'Variance analysis'], ['ranking', 'Branch ranking'],
   ['incentives', 'Incentives & bonuses', 'Phase 2'], ['incscen', 'Scenarios for incentives', 'Phase 2'], ['taskeff', 'Task efficiency', 'Phase 2'], ['vat', 'VAT readiness', 'later']];
-const SETUP = [['structure', 'Group structure'], ['split', 'Regional cost distribution'], ['disc', 'Transfer discounts'], ['tax', 'Tax'], ['bench', 'Benchmark ratios & categories'], ['base', 'Base figures (today)'], ['settings', 'Settings, backup & PIN']];
+const SETUP = [['users', 'Users and roles'], ['structure', 'Group structure'], ['split', 'Regional cost distribution'], ['disc', 'Transfer discounts'], ['tax', 'Tax'], ['bench', 'Benchmark ratios & categories'], ['base', 'Base figures (today)'], ['settings', 'Settings, backup & PIN']];
 
-// Two passwords: the director PIN (everything) and the operations head's password (approve budgets, tasks, unlock months).
-const isUnlocked = () => Date.now() < ui.unlockUntil && ui.role === 'director';
-const isOps = () => Date.now() < ui.unlockUntil && (ui.role === 'director' || ui.role === 'ops');
+// Who may do what. Online (shared database): each person signs in with their own account, and their role comes from
+// the database, which also enforces it. Demo mode (this computer only): the director PIN and operations head password.
+const ROLE_NAME = { director: 'Director', ops: 'Operations head', accountant: 'Accountant', hr: 'HR executive' };
+// "online" = roles in force: connected to the shared database AND its users table exists. Until the roles script has been run,
+// the shared database keeps the old behaviour (director PIN / operations head password).
+const online = () => Store.mode === 'remote' && !(Store.session && Store.session.legacy);
+const myRole = () => online() ? ((Store.session && Store.session.role) || null) : (Date.now() < ui.unlockUntil ? ui.role : null);
+const isUnlocked = () => myRole() === 'director';                       // directors: everything, incl. Set-up and users
+const isOps = () => myRole() === 'director' || myRole() === 'ops';      // + base figures, planner, budgets, tasks, reopening months
+const can = {
+  plan: () => online() ? isOps() : true,
+  actuals: () => online() ? ['director', 'ops', 'accountant'].includes(myRole()) : true,
+  decide: () => online() ? isOps() : true,
+  incent: () => online() ? ['director', 'ops', 'hr'].includes(myRole()) : true,
+};
+const noRight = what => { toast(`Your role (${ROLE_NAME[myRole()] || 'none'}) can't ${what}.`); return false; };
 function askPin(reason, level = 'director') {
   return new Promise(resolve => {
     const back = document.createElement('div'); back.className = 'modal-back';
@@ -1166,11 +1229,15 @@ function askBox(msg, withText, def) {
 }
 const askConfirm = msg => askBox(msg, false);
 const askText = (msg, def) => askBox(msg, true, def);
-async function needUnlock(reason) { return isUnlocked() || askPin(reason, 'director'); }
-async function needOps(reason) { return isOps() || askPin(reason, 'ops'); }
+async function needUnlock(reason) { return isUnlocked() || (online() ? noRight('do this (directors only)') : askPin(reason, 'director')); }
+async function needOps(reason) { return isOps() || (online() ? noRight('do this (operations head or directors only)') : askPin(reason, 'ops')); }
 // Branch manager and regional manager pay: shown separately only to a director.
 // Folded for everyone; a director can choose to show them separately.
-const foldPay = () => !(isUnlocked() && ui.showPay);
+// Manager and regional manager pay: always inside overheads / back office on screens, prints and Excel, unless a director or the
+// operations head switches "Show manager pay" on for their own screen; it switches itself off after 30 minutes, and never prints.
+const canSeePay = () => isOps();
+const foldPay = () => ui.printing || !(canSeePay() && ui.showPay && Date.now() < (ui.showPayUntil || 0));
+const payOn = () => !foldPay();
 const LEVER_LABEL = { oh: 'Branch overheads (without branch manager)', bo: 'Back office staff (without regional manager)' };
 // One staff group in the planner: recruit (+) or remove (−) seniors and juniors this month, the pay of new recruits, and an increment %.
 function staffLever(u, pi, g) {
@@ -1186,6 +1253,7 @@ const payRow = (label, id, rs, attrs, note) => `<div class="lv"><div class="nm">
 function render() {
   const app = $('#app'); if (!app) return;
   if (Store.mode === 'remote' && !Store.session) { app.innerHTML = loginHtml(); return; }
+  if (Store.mode === 'remote' && Store.session.roleChecked && !Store.session.role && !Store.session.legacy) { app.innerHTML = noRoleHtml(); return; }
   if (!CFG()) { app.innerHTML = '<p style="padding:20px">Loading…</p>'; return; }
   const ms = months(), selM = selectableMonths(); if (!ui.ym || !selM.includes(ui.ym)) ui.ym = ms.includes(thisYm()) ? thisYm() : ms[0];
   if (ui.scope.kind !== 'group' && !(ui.scope.kind === 'unit' ? unitById(ui.scope.id) : regionById(ui.scope.id))) ui.scope = { kind: 'group' };
@@ -1200,7 +1268,7 @@ function render() {
   }
   app.innerHTML = headerHtml() + body + (ui.menu ? menuHtml() : '');
   const mainEl = $('#main'); if (mainEl && !ui.setup) mainEl.insertAdjacentHTML('afterbegin', exportBar());
-  formatNumberInputs(); stickyHeads();
+  formatNumberInputs(); lockInputs(); stickyHeads();
   const asideEl = $('aside.levers'); if (asideEl) asideEl.scrollTop = asideTop;
   document.querySelectorAll('#main .tw').forEach((e, i) => { if (twPos[i]) { e.scrollLeft = twPos[i][0]; e.scrollTop = twPos[i][1]; } });
   if (focusId) { const el = document.getElementById(focusId); if (el) { el.focus({ preventScroll: true }); if (sel && el.setSelectionRange) try { el.setSelectionRange(sel[0], sel[1]); } catch (e) { /* ignore */ } } }
@@ -1208,6 +1276,20 @@ function render() {
   afterRender.forEach(f => f()); afterRender.length = 0;
 }
 const afterRender = [];
+// View only: on screens a role can't change, inputs and action buttons are switched off (the database refuses such saves anyway).
+// Moving around, choosing periods and months, what-if, printing and Excel stay available.
+const KEEP_ACT = new Set(['tab', 'scope', 'menu', 'menu-region', 'daily', 'export', 'print-budget', 'print-var', 'acttype', 'setup', 'leave-setup', 'showpay', 'signout', 'wi-reset', 'cats-open', 'cats-cancel', 'planym', 'undo']);
+const KEEP_CH = new Set(['ym', 'planym', 'per', 'showcats', 'varrep', 'varsep', 'actperiod', 'basesel', 'rankby', 'ownersel']);
+function lockInputs() {
+  if (!online()) return;
+  const ro = (ui.tab === 'planner' && !ui.setup && !can.plan()) || (ui.tab === 'decisions' && !ui.setup && !can.decide()) || (ui.tab === 'actuals' && !ui.setup && !can.actuals());
+  if (!ro) return;
+  document.querySelectorAll('#main input, #main select, #main textarea, #main button, aside.levers input, aside.levers select, aside.levers button').forEach(el => {
+    const d = el.dataset; if (KEEP_ACT.has(d.act) || KEEP_CH.has(d.ch) || d.kind === 'wi' || d.kind === 'wirm' || d.w || el.closest('.monthtabs, .seg, .exportbar, [data-pifold] summary')) return;
+    el.disabled = true; el.title = 'View only for your role';
+  });
+  const m = $('#main'); if (m && !m.querySelector('.ro-note')) m.insertAdjacentHTML('afterbegin', `<div class="callout ro-note">View only: your role (${esc(ROLE_NAME[myRole()] || 'none')}) can't change ${ui.tab === 'actuals' ? 'actual figures' : ui.tab === 'decisions' ? 'Decisions & actions' : 'the plan'}.</div>`);
+}
 // Thousand separators in number boxes (10000000 shows as 10,000,000). Typing is unchanged; commas are ignored when saving.
 function formatNumberInputs() {
   document.querySelectorAll('#app input.num').forEach(i => { const v = i.value.replace(/,/g, ''); if (/^-?\d{4,}(\.\d+)?$/.test(v)) { const [a, b] = v.split('.'); i.value = (+a).toLocaleString('en-US') + (b ? '.' + b : ''); } });
@@ -1226,9 +1308,13 @@ function stickyHeads() {
 window.addEventListener('scroll', () => stickyHeads(), { passive: true });
 window.addEventListener('resize', () => stickyHeads());
 
+function noRoleHtml() {
+  return `<div class="login"><div class="card"><h1>Salgado Budget Planner</h1><p>You're signed in as <b>${esc(Store.session.user)}</b>, but this account has no role yet, so it can't see any figures.</p>
+    <p class="note">Ask a director to add you under Set-up › Users, then sign in again.</p><div class="btns"><button class="btn" data-act="signout">Sign out</button></div></div></div>`;
+}
 function loginHtml() {
-  return `<div class="login"><div class="card"><h1>Salgado Budget Planner</h1><p class="note">Sign in with the team login.</p>
-    <form id="login-form"><label>Login name<input class="txt" id="lg-user" autocomplete="username" value="FMbudgetplanner"></label>
+  return `<div class="login"><div class="card"><h1>Salgado Budget Planner</h1><p class="note">Sign in with your own email address and password.</p>
+    <form id="login-form"><label>Email<input class="txt" id="lg-user" autocomplete="username" inputmode="email"></label>
     <label>Password<input class="txt" type="password" id="lg-pass" autocomplete="current-password"></label>
     <p class="note" id="lg-err" style="color:var(--bad)"></p><button class="btn primary" type="submit">Sign in</button></form></div></div>`;
 }
@@ -1240,7 +1326,7 @@ function headerHtml() {
   return `<header class="top"><div class="bar"><h1>Salgado Budget Planner</h1>
     <button class="menu-btn" data-act="menu" aria-expanded="${ui.menu}">☰ ${esc(title)} ▾</button>
     ${ui.setup ? '<button class="btn" data-act="leave-setup">← Back to the planner</button>' : `<label class="note">Month <select id="hdr-ym" data-ch="ym">${ms.map(m => `<option value="${m}"${m === ui.ym ? ' selected' : ''}>${monthLabel(m)}</option>`).join('')}</select></label>`}
-    <span class="sync">${sync}<button class="btn sm" data-act="undo" ${Undo.size() ? '' : 'disabled'} title="${esc(Undo.label())}">↶ Undo</button>${isUnlocked() ? `<button class="btn sm" data-act="showpay" title="Branch manager and regional manager salaries in reports">${ui.showPay ? '👁 Manager pay shown' : '👁 Show manager pay'}</button>` : ''}<button class="lockbtn${isOps() ? ' open' : ''}" data-act="${isOps() ? 'lock' : 'unlock'}">${isOps() ? `🔓 ${ui.role === 'director' ? 'Director' : 'Operations head'} · lock now` : '🔒 Locked'}</button>${Store.mode === 'remote' ? '<button class="btn sm" data-act="signout">Sign out</button>' : ''}</span></div>
+    <span class="sync">${sync}<button class="btn sm" data-act="undo" ${Undo.size() ? '' : 'disabled'} title="${esc(Undo.label())}">↶ Undo</button>${canSeePay() ? `<button class="btn sm${payOn() ? ' warnbtn' : ''}" data-act="showpay" title="Branch manager and regional manager salaries shown separately on your screen only (never in prints or Excel); switches off by itself after 30 minutes">${payOn() ? '👁 Manager pay shown · hide' : '👁 Show manager pay'}</button>` : ''}${online() ? `<span class="pill" title="${esc((Store.session || {}).user || '')}">${esc(ROLE_NAME[myRole()] || 'No role')}</span><button class="btn sm" data-act="signout">Sign out</button>` : `<button class="lockbtn${isOps() ? ' open' : ''}" data-act="${isOps() ? 'lock' : 'unlock'}">${isOps() ? `🔓 ${ui.role === 'director' ? 'Director' : 'Operations head'} · lock now` : '🔒 Locked'}</button>`}</span></div>
     ${ui.setup ? '' : kpiHtml() + `<nav class="tabs" role="tablist">${TABS.map(([id, l, later]) => `<button role="tab" data-act="tab" data-id="${id}" aria-selected="${ui.tab === id}">${esc(l)}${later ? `<span class="later">${later}</span>` : ''}</button>`).join('')}</nav>`}</header>`;
 }
 function kpiHtml() {
@@ -1249,9 +1335,9 @@ function kpiHtml() {
   const vs = (k, a, bb) => { if (a == null || bb == null) return ''; const v = varianceOf(k, bb, a); return `<span class="pill ${statusOf(v) === 'good' ? 'good' : statusOf(v) === 'amber' ? 'warn' : 'bad'}">${spct(v.pct)}</span>`; };
   return `<div class="kpis">
     <div class="kpi"><div class="lab">${bw} sales · ${monthLabel(ym)}</div><div class="v">${B ? money(B.sales) : '—'}</div><div class="sub">${inBudget(ym) ? esc(b.name) : 'Plan · not in an approved budget'}</div></div>
-    <div class="kpi"><div class="lab">Actual sales · ${monthLabel(ym)}</div><div class="v">${A ? money(A.sales) : '—'}</div><div class="sub">${A ? vs('sales', A.sales, BL && BL.sales) + est : 'Nothing entered yet'}</div></div>
+    <div class="kpi"><div class="lab">Actual sales · ${monthLabel(ym)}${meta.weekly.length ? ' (projected)' : ''}</div><div class="v">${A ? money(A.sales) : '—'}</div><div class="sub">${A ? vs('sales', A.sales, BL && BL.sales) + est + (meta.weekly.length ? ` · so far ${money(sum(meta.weekly.filter(r => !r.incomplete).map(r => r.salesTD)) + (A.sales - sum(meta.weekly.filter(r => !r.incomplete).map(r => unitL(r.u, ym, 'actual').sales))))}` : '') : 'Nothing entered yet'}</div></div>
     <div class="kpi"><div class="lab">${bw} net profit</div><div class="v${B && B.np < 0 ? ' neg' : ''}">${B ? money(B.np) : '—'}</div><div class="sub">${B && B.sales ? pct(B.np / B.sales) + ' of sales' : ''}</div></div>
-    <div class="kpi"><div class="lab">Actual net profit</div><div class="v${A && A.np < 0 ? ' neg' : ''}">${A ? money(A.np) : '—'}</div><div class="sub">${A ? (A.sales ? pct(A.np / A.sales) + ' of sales ' : '') + vs('np', A.np, BL && BL.np) + (meta.missingLines.length || meta.missingUnits.length || meta.regMissing.length ? ' · <span class="pill warn">incomplete</span>' : '') : ''}</div></div></div>`;
+    <div class="kpi"><div class="lab">Actual net profit</div><div class="v${A && A.np < 0 ? ' neg' : ''}">${A ? money(A.np) : '—'}</div><div class="sub">${A ? (A.sales ? pct(A.np / A.sales) + ' of sales ' : '') + vs('np', A.np, BL && BL.np) + (meta.incomplete.length ? ` · <span class="pill warn" title="Left out until their figures are complete">${meta.incomplete.length} incomplete, left out</span>` : meta.missingUnits.length || meta.regMissing.length ? ' · <span class="pill warn">not all in</span>' : '') : ''}</div></div></div>`;
 }
 function menuHtml() {
   const c = CFG(), cur = (k, id) => !ui.setup && ui.scope.kind === k && (k === 'group' || ui.scope.id === id) ? ' cur' : '';
@@ -1289,10 +1375,10 @@ function metaNotes(scope, ymOrMonths) {
   for (const ym of ms) {
     const m = actualMeta(scope, ym), pre = multi ? `<b>${monthLabel(ym)}</b>: ` : '';
     if (m.none) { none++; if (multi) out.push(pre + 'no actual figures yet.'); continue; }
-    if (m.weekly.length) out.push(pre + `estimated from weekly figures (scaled to the full month): ${m.weekly.map(r => `${esc(r.u.name)} (${r.covered} of ${r.days} days)`).join(', ')}.`);
+    if (m.weekly.length) out.push(pre + `<b>projected</b> from weekly figures: ${m.weekly.map(r => `${esc(r.u.name)} (${r.covered} of ${r.days} days, sales so far ${money(r.salesTD)})`).join(', ')}. Sales, raw material, wastage and gas & packing are scaled up to the full month; staff, overheads and other fixed costs are taken from the ${inBudget(ym) ? 'budget' : 'plan'} until the month is entered.`);
     if (m.missingUnits.length) out.push(pre + `not entered yet: ${m.missingUnits.map(r => esc(r.u.name)).join(', ')}. Budget and benchmark comparisons leave ${m.missingUnits.length === 1 ? 'it' : 'them'} out until entered.`);
-    if (m.regMissing.length) out.push(pre + `regional costs not entered yet: ${m.regMissing.map(x => esc(regionById(x.rid).name)).join(', ')}.`);
-    const ml = m.missingLines.filter(r => r.missing.length); if (ml.length) out.push(pre + `lines left empty (counted as zero): ${ml.map(r => `${esc(r.u.name)}: ${r.missing.slice(0, 4).map(esc).join(', ')}${r.missing.length > 4 ? '…' : ''}`).join('; ')}.`);
+    if (m.regMissing.length) out.push(pre + `regional costs not entered yet: ${m.regMissing.map(x => esc(regionById(x.rid).name)).join(', ')}. The ${inBudget(ym) ? 'budgeted' : 'planned'} regional costs are used until they are.`);
+    const ml = m.incomplete; if (ml.length) out.push(pre + `<b>incomplete</b>, so left out of ${scope.kind === 'unit' ? 'region and group' : 'these'} totals, comparisons and rankings until finished: ${ml.map(r => `${esc(r.u.name)} (empty: ${r.missing.slice(0, 4).map(esc).join(', ')}${r.missing.length > 4 ? '…' : ''})`).join('; ')}.`);
   }
   if (none === ms.length) return `<div class="callout warn">No actual figures entered for ${multi ? 'these months' : 'this month'} yet.</div>`;
   return out.length ? `<div class="callout warn">${out.map(x => `<div>${x.charAt(0).toUpperCase() === '<' ? x : x.charAt(0).toUpperCase() + x.slice(1)}</div>`).join('')}</div>` : '';
@@ -1403,7 +1489,7 @@ VIEWS.planner = {
     if (sc.kind === 'region') {
       if (isRestRegion(sc.id)) return head + (today ? '' : priceLeversHtml(sc.id, PYM())) + '<p class="note" style="margin-top:10px">Restaurants run independently: pick a restaurant from the menu to change its other levers.</p>';
       if (today) return head + regionalTodayHtml(sc.id);
-      return head + priceLeversHtml(sc.id, PYM()) + regionalLeversHtml(sc.id, PYM()) + (isUnlocked() ? `<div class="lv-h">Manager salaries (director only · Rs a month)</div>${payRow('Regional manager (whole region)', 'pay-rr', regionPlanInputs(sc.id, PYM()).rmSalRs, `data-act="step" data-kind="payr" data-rid="${sc.id}"`, 'inside back office staff')}` : '') + '<p class="note">Pick a branch from the menu to change its own levers.</p>';
+      return head + priceLeversHtml(sc.id, PYM()) + regionalLeversHtml(sc.id, PYM()) + (payOn() ? `<div class="lv-h">Manager salaries (Rs a month · shown because "Show manager pay" is on)</div>${payRow('Regional manager (whole region)', 'pay-rr', regionPlanInputs(sc.id, PYM()).rmSalRs, `data-act="step" data-kind="payr" data-rid="${sc.id}"`, 'inside back office staff')}` : '') + '<p class="note">Pick a branch from the menu to change its own levers.</p>';
     }
     const u = unitById(sc.id);
     if (today) return head + todayLeversHtml(u);
@@ -1419,10 +1505,10 @@ VIEWS.planner = {
       <div class="lv-h">Fixed branch costs (Rs a month)</div>${fixRow('branchExp')}
       <div class="lv"><div class="nm"><b>Gross contribution</b><small>sales − RM − wastage − gas & packing − branch expenses</small></div><div class="val">${P ? pct(P.gc / (P.sales || 1)) : '—'}</div></div>
       <div class="lv-h">Staff (senior / junior people · this month's change)</div>${Object.keys(pi.staff).filter(g => g !== 'ss').concat('ss').map(g => staffLever(u, pi, g)).join('')}
-      <div class="lv-h">Overheads (Rs a month)</div>${['oh', ...(isRest(u) ? ['chef'] : [])].map(fixRow).join('')}
+      <div class="lv-h">Overheads (Rs a month)</div>${['oh', ...(isRest(u) ? ['chef'] : []), ...(pi.fix.fin || num(b0.fin) ? ['fin'] : [])].map(fixRow).join('')}
       ${isRest(u) ? `<div class="lv-h">Back office (Rs a month)</div>${FIX_REG.map(fixRow).join('')}` : regionalLeversHtml(u.regionId, PYM())}
-      ${isUnlocked() ? `<div class="lv-h">Manager salaries (director only · Rs a month)</div>${payRow('Branch manager', 'pay-bm', pi.bmRs, 'data-act="step" data-kind="payu" data-k="bm"', 'added to branch overheads')}${isRest(u) ? payRow('Regional manager', 'pay-rmSal', pi.rmSalRs, 'data-act="step" data-kind="payu" data-k="rmSal"', 'added to back office staff') : payRow('Regional manager (whole region)', 'pay-rr', regionPlanInputs(u.regionId, PYM()).rmSalRs, `data-act="step" data-kind="payr" data-rid="${u.regionId}"`, 'shared like other regional costs, inside back office staff')}`
-        : '<p class="note" style="margin-top:8px">🔒 Branch manager and regional manager salaries are adjusted separately with the director PIN. <button class="btn sm" data-act="unlock" data-level="director">Unlock</button></p>'}`;
+      ${payOn() ? `<div class="lv-h">Manager salaries (Rs a month · shown because "Show manager pay" is on)</div>${payRow('Branch manager', 'pay-bm', pi.bmRs, 'data-act="step" data-kind="payu" data-k="bm"', 'added to branch overheads')}${isRest(u) ? payRow('Regional manager', 'pay-rmSal', pi.rmSalRs, 'data-act="step" data-kind="payu" data-k="rmSal"', 'added to back office staff') : payRow('Regional manager (whole region)', 'pay-rr', regionPlanInputs(u.regionId, PYM()).rmSalRs, `data-act="step" data-kind="payr" data-rid="${u.regionId}"`, 'shared like other regional costs, inside back office staff')}`
+        : `<p class="note" style="margin-top:8px">Branch manager and regional manager salaries are inside overheads and back office here. ${canSeePay() ? 'To change them, use "Show manager pay" at the top (your screen only, never printed).' : online() ? 'Only directors and the operations head can change them.' : 'To change them, unlock with the director PIN and use "Show manager pay". <button class="btn sm" data-act="unlock" data-level="director">Unlock</button>'}</p>`}`;
   },
   main() {
     const ms = months(), sc = ui.scope, today = ui.planToday;
@@ -1455,12 +1541,12 @@ function todayLeversHtml(u) {
     <div class="lv-h">Costs</div>${['wastage', 'gaspack', 'branchExp'].map(k => `<div class="lv"><div class="nm">${esc(lineLabel(k))}</div><div class="val">${m(L[k])}</div></div>`).join('')}
     <div class="lv"><div class="nm"><b>Gross contribution</b></div><div class="val">${m(L.gc)}</div></div>
     ${Object.entries(L.prodS).map(([s, v]) => `<div class="lv"><div class="nm">Production · ${esc(secById(s).name)}<small>${(() => { const x = prodCostsBase(u)[s]; return x ? `${x.sen} senior · ${x.jun} junior · average ${full(x.salary)}` : ''; })()}</small></div><div class="val">${m(v)}</div></div>`).join('')}
-    ${['ss', ...(isUnlocked() ? ['bm'] : []), ...(isRest(u) ? ['chef'] : []), 'oh'].map(k => `<div class="lv"><div class="nm">${esc(lineLabel(k))}</div><div class="val">${m(L[k])}</div></div>`).join('')}
-    <div class="lv-h">${isRest(u) ? 'Back office' : 'Regional costs (this branch\'s share)'}</div>${REG_LINES.filter(k => k !== 'rmSal' || isUnlocked()).map(k => `<div class="lv"><div class="nm">${esc(lineLabel(k))}</div><div class="val">${m(L[k])}</div></div>`).join('')}`;
+    ${['ss', ...(payOn() ? ['bm'] : []), ...(isRest(u) ? ['chef'] : []), 'oh'].map(k => `<div class="lv"><div class="nm">${esc(lineLabel(k))}</div><div class="val">${m(L[k])}</div></div>`).join('')}
+    <div class="lv-h">${isRest(u) ? 'Back office' : 'Regional costs (this branch\'s share)'}</div>${REG_LINES.filter(k => k !== 'rmSal' || payOn()).map(k => `<div class="lv"><div class="nm">${esc(lineLabel(k))}</div><div class="val">${m(L[k])}</div></div>`).join('')}`;
 }
 function regionalTodayHtml(rid) {
   const b = baseRegion(rid), p = baseRegionPct(rid);
-  return `<div class="lv-h">Regional costs today (whole region)</div>${REG_LINES.filter(k => k !== 'rmSal' || isUnlocked()).map(k => `<div class="lv"><div class="nm">${esc(lineLabel(k))}<small>${pct(p[k])} of regional sales</small></div><div class="val">${money(b[k])}</div></div>`).join('')}`;
+  return `<div class="lv-h">Regional costs today (whole region)</div>${REG_LINES.filter(k => k !== 'rmSal' || payOn()).map(k => `<div class="lv"><div class="nm">${esc(lineLabel(k))}<small>${pct(p[k])} of regional sales</small></div><div class="val">${money(b[k])}</div></div>`).join('')}`;
 }
 // Selling price and raw material inflation: set for the whole region in this month, carried on into the following months.
 function priceLeversHtml(rid, ym) {
@@ -1516,7 +1602,7 @@ function openingCard(sc, ym) {
       <tr class="total"><td>Total</td><td>${money(sum(n.cats.map(k => num(n.sales[k]))))}</td><td></td><td></td></tr></tbody></table></div>
       <p class="note">From a main branch: bought at the selling price less the discount (30% on Rs 100,000 = Rs 70,000). Kitchen items: enter the raw material %. Bought outside: enter the cost %.</p>` : ''}
     <div class="lv-h">5 · Costs</div><div class="form"><label class="fld"><span>Packing % (on all it doesn't make in a kitchen)</span>${fIn('pack', n.pack)}</label><label class="fld"><span>Wastage % (of its sales)</span>${fIn('wastage', n.wastage)}</label>
-      ${[['branchExp', 'Branch expenses'], ['oh', 'Branch overheads'], ['bm', 'Supervisor / manager'], ['ss', 'Sales & service staff']].map(([k, l]) => `<label class="fld"><span>${l} (Rs a month)</span>${fIn(k, n[k])}</label>`).join('')}<label class="fld"><span>Sales staff: senior</span>${fIn('ssSen', n.ssSen)}</label><label class="fld"><span>Sales staff: junior</span>${fIn('ssJun', n.ssJun)}</label></div>
+      ${[['branchExp', 'Branch expenses'], ['oh', 'Branch overheads'], ...(payOn() ? [['bm', 'Supervisor / manager']] : []), ['ss', 'Sales & service staff'], ['fin', 'Finance cost (e.g. loan interest)']].map(([k, l]) => `<label class="fld"><span>${l} (Rs a month)</span>${fIn(k, n[k])}</label>`).join('')}<label class="fld"><span>Sales staff: senior</span>${fIn('ssSen', n.ssSen)}</label><label class="fld"><span>Sales staff: junior</span>${fIn('ssJun', n.ssJun)}</label></div>
     <div class="btns" style="margin-top:10px"><button class="btn primary" data-act="opening-add">Add ${esc(n.name || 'the new outlet')}, opening ${monthLabel(ym)}</button></div></div>`;
 }
 function salesTableCard(us, ym) {
@@ -1694,7 +1780,7 @@ VIEWS.budgets = {
     const Ls = ms.map(m => scopeL(sc, m, kindOf(m))), T = sumL(Ls.filter(Boolean));
     const mixed = b && ms.some(m => !inB(m)), same = b && ms.length === b.months.length && ms.every(inB);
     const head = `<div class="card"><header><div><h2>${same ? 'Budget' : b && !mixed ? 'Budget' : b && ms.some(inB) ? 'Budget and plan' : 'Plan'} · ${perLabel('bud')}</h2><p class="note">${b ? `Approved budget: <b>${esc(b.name)}</b> (${monthLabel(b.months[0])} – ${monthLabel(b.months[b.months.length - 1])}), approved ${fmtDate(b.approvedAt)}, locked. ` : 'No approved budget yet: below is the Monthly plan for the chosen months. '}${esc(scopeName(sc))}.</p></div>
-      <div class="btns">${same ? '<button class="btn" data-act="approve">Approve a new budget (PIN)</button>' : `<button class="btn primary" data-act="approve">${b ? 'Replace the budget with the plan for ' : 'Approve the plan as the budget for '}${perLabel('bud')}${b ? ' (PIN)' : ''}</button>`}</div></header>
+      <div class="btns">${online() && !isOps() ? '<span class="note">Budgets are approved by the operations head or a director.</span>' : same ? '<button class="btn" data-act="approve">Approve a new budget</button>' : `<button class="btn primary" data-act="approve">${b ? 'Replace the budget with the plan for ' : 'Approve the plan as the budget for '}${perLabel('bud')}</button>`}</div></header>
       ${mixed ? `<div class="callout warn">Months outside the approved budget (${ms.filter(m => !inB(m)).map(monthLabel).join(', ')}) show the plan.</div>` : ''}
       <p class="note">Branch manager pay is inside branch overheads, regional manager pay inside back office staff, chef pay inside production staff.</p></div>`;
     const table = `<div class="card"><header><h2>${b && !mixed ? 'Budget' : b ? 'Budget and plan' : 'Plan'} · ${perLabel('bud')}${ui.daily ? ' · per day' : ''}</h2>${daySeg()}</header>${monthlyTable(Ls, T, { staff: true, rest: scopeAllRest(sc), months: ms })}</div>`;
@@ -1724,8 +1810,8 @@ function extrasCard(b, ms) {
 
 // ---------- Actuals ----------
 // Branch manager / regional manager pay boxes only for a director; otherwise they are entered inside branch overheads / back office staff.
-const ACT_LINES = u => [...(isRest(u) ? [] : ['wastage']), 'gaspack', 'branchExp', 'ss', ...(isRest(u) ? ['chef'] : []), 'oh', 'maint', ...(isUnlocked() ? ['bm'] : []), ...(isRest(u) ? REG_LINES.filter(k => k !== 'rmSal' || isUnlocked()) : []), 'capex'];
-const actLabel = k => k === 'oh' ? (isUnlocked() ? 'Branch overheads (without maintenance)' : 'Branch overheads (incl. branch manager pay, without maintenance)') : k === 'bo' && !isUnlocked() ? 'Back office staff (incl. regional manager pay)' : k === 'maint' ? 'Maintenance' : k === 'chef' ? 'Chef salary' : lineLabel(k);
+const ACT_LINES = u => [...(isRest(u) ? [] : ['wastage']), 'gaspack', 'branchExp', 'ss', ...(isRest(u) ? ['chef'] : []), 'oh', 'maint', ...(payOn() ? ['bm'] : []), ...(isRest(u) ? REG_LINES.filter(k => k !== 'rmSal' || payOn()) : []), 'capex'];
+const actLabel = k => k === 'oh' ? (payOn() ? 'Branch overheads (without maintenance)' : 'Branch overheads (incl. branch manager pay, without maintenance)') : k === 'bo' && !payOn() ? 'Back office staff (incl. regional manager pay)' : k === 'maint' ? 'Maintenance' : k === 'chef' ? 'Chef salary' : lineLabel(k);
 // Months that can be entered: from 2 months before the plan starts up to the current month.
 // Actuals open for months up to next month. A director can open later plan months too (e.g. to try the system with test figures).
 function entryMonths() { const ms = months(), start = ymAdd(CFG().plan.start, -2), end = isUnlocked() ? [ms[ms.length - 1], ymAdd(thisYm(), 1)].sort().pop() : [ymAdd(thisYm(), 1), CFG().plan.start].sort().pop(); return monthRange(start, monthDiff(start, end) + 1); }
@@ -1753,16 +1839,24 @@ VIEWS.actuals = {
     else if (sc.kind === 'region' && !isRestRegion(sc.id)) entry = entryCard({ kind: 'region', rid: sc.id }) + statusCard(sc, false);
     else entry = statusCard(sc);
     const ms = [entryMonth()], Ls = ms.map(m => scopeL(sc, m, 'actual')), T = sumL(Ls.filter(Boolean));
-    return entry + whatIfCard('actual', 'wiA') + `<div class="card" data-print="actual"><header><h2>Actual P&L · ${esc(scopeName(sc))} · ${monthLabel(ms[0])}</h2></header>${metaNotes(sc, ms)}
+    return entry + monthSoFarCard(sc, ms[0]) + whatIfCard('actual', 'wiA') + `<div class="card" data-print="actual"><header><h2>Actual P&L · ${esc(scopeName(sc))} · ${monthLabel(ms[0])}</h2></header>${metaNotes(sc, ms)}
       ${T.n ? (ms.length > 1 ? monthlyTable(Ls, T, { staff: foldPay(), rest: scopeAllRest(sc), months: ms }) : plTable([{ label: monthLabel(ms[0]), L: Ls[0] }], { cats: true, rest: scopeAllRest(sc), pctOfSales: true })) : ''}</div>`;
   },
 };
 function statusCard(sc, picker = true) {
   const ym = entryMonth(), us = scopeUnits(sc).filter(u => openIn(u, ym)), m = actualMeta(sc, ym);
-  return `<div class="card"><header><h2>Who has entered ${monthLabel(ym)}</h2>${picker ? seg('acttype', ui.actType, [['week', 'Week'], ['month', 'Month']]) : ''}</header>${picker ? `<div class="btns" style="margin-bottom:8px"><select id="act-period" data-ch="actperiod" aria-label="Period">${periodOptions().map(([k, l]) => `<option value="${k}"${k === curPeriod() ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select>${isUnlocked() ? '<span class="note">Later months open (director).</span>' : '<button class="btn sm" data-act="unlock" data-level="director" title="Lets a director enter figures for later plan months, e.g. to test">Open later months (director)</button>'}</div>` : ''}<div class="tw"><table><thead><tr><th>Branch</th><th>Figures</th><th>Month locked</th><th class="l">Lines left empty</th><th></th></tr></thead><tbody>
+  return `<div class="card"><header><h2>Who has entered ${monthLabel(ym)}</h2>${picker ? seg('acttype', ui.actType, [['week', 'Week'], ['month', 'Month']]) : ''}</header>${picker ? `<div class="btns" style="margin-bottom:8px"><select id="act-period" data-ch="actperiod" aria-label="Period">${periodOptions().map(([k, l]) => `<option value="${k}"${k === curPeriod() ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select>${isUnlocked() ? '<span class="note">Later months open (director).</span>' : online() ? '' : '<button class="btn sm" data-act="unlock" data-level="director" title="Lets a director enter figures for later plan months, e.g. to test">Open later months (director)</button>'}</div>` : ''}<div class="tw"><table><thead><tr><th>Branch</th><th>Figures</th><th>Month locked</th><th class="l">Lines left empty</th><th></th></tr></thead><tbody>
     ${m.rows.map(r => `<tr><td>${esc(r.u.name)}</td><td>${r.src === 'none' ? '<span class="pill bad">Not entered</span>' : r.src === 'weekly' ? `<span class="pill warn">Weekly · ${r.covered}/${r.days} days</span>` : '<span class="pill good">Month entered</span>'}</td><td>${r.submitted ? '🔒 Yes' : 'No'}</td><td class="l note" style="white-space:normal">${r.missing && r.missing.length ? esc(r.missing.join(', ')) : ''}</td><td><button class="btn sm" data-act="scope" data-kind="unit" data-id="${r.u.id}">Enter</button></td></tr>`).join('')}
     ${m.regions.map(x => `<tr><td>${esc(regionById(x.rid).name)} · regional costs</td><td>${x.a ? (x.a.src === 'weekly' ? '<span class="pill warn">Weekly</span>' : '<span class="pill good">Month entered</span>') : '<span class="pill bad">Not entered</span>'}</td><td>${x.a && x.a.submitted ? '🔒 Yes' : 'No'}</td><td></td><td><button class="btn sm" data-act="scope" data-kind="region" data-id="${x.rid}">Enter</button></td></tr>`).join('')}
     </tbody></table></div>${us.length ? '' : '<p class="note">No branches open this month.</p>'}</div>`;
+}
+// A month known only from weekly figures: what has actually been done so far, against the month's budget, and the projection.
+function monthSoFarCard(sc, ym) {
+  const rows = actualMeta(sc, ym).weekly; if (!rows.length) return '';
+  const tr = r => { const B = unitL(r.u, ym, 'bp'), A = unitL(r.u, ym, 'actual'), bS = B ? B.sales : 0;
+    return `<tr><td>${esc(r.u.name)}${r.incomplete ? ' <span class="pill warn">incomplete</span>' : ''}</td><td>${r.covered} of ${r.days}</td><td data-v="${r.covered / r.days}" data-pct="1">${pct(r.covered / r.days)}</td><td data-v="${r.salesTD}">${money(r.salesTD)}</td><td data-v="${bS}">${money(bS)}</td><td data-v="${bS ? r.salesTD / bS : ''}" data-pct="1">${bS ? pct(r.salesTD / bS) : '—'}</td><td data-v="${A ? A.sales : ''}">${A ? money(A.sales) : '—'}</td><td data-v="${bS && A ? A.sales / bS : ''}" data-pct="1">${bS && A ? pct(A.sales / bS) : '—'}</td></tr>`; };
+  return `<div class="card"><h2>Month so far · ${monthLabel(ym)}</h2><p class="note">Only weekly figures are in for these branches. "Done so far" is what has actually been sold; "projected" scales it to the whole month and is an estimate, not a result.</p>
+    <div class="tw"><table class="zebra"><thead><tr><th>Branch</th><th>Days in</th><th>Month gone</th><th>Sales so far</th><th>${inBudget(ym) ? 'Budget' : 'Plan'} for the month</th><th>Done so far</th><th>Projected month</th><th>Projected vs ${inBudget(ym) ? 'budget' : 'plan'}</th></tr></thead><tbody>${rows.map(tr).join('')}</tbody></table></div></div>`;
 }
 function entryCard(t) {
   const period = curPeriod(), isMonth = period.startsWith('m:'), prefix = t.kind === 'unit' ? 'act:' + t.u.id : 'actR:' + t.rid;
@@ -1798,16 +1892,17 @@ function entryCard(t) {
       });
     }
     rows += `<tr class="head"><td colspan="${isMonth ? 5 : 4}">Costs</td></tr>`;
-    ACT_LINES(u).forEach(k => { rows += row(actLabel(k), k, null, bud ? (k === 'oh' ? bud.oh - (bud.maint || 0) + (isUnlocked() ? 0 : bud.bm) : k === 'bo' && !isUnlocked() ? bud.bo + bud.rmSal : bud[k]) : null); });
+    (isMonth ? ACT_LINES(u).concat(hasFin(u) ? ['fin'] : []) : ACT_LINES(u).filter(k => k === 'wastage' || k === 'gaspack')).forEach(k => { rows += row(actLabel(k), k, null, bud ? (k === 'oh' ? bud.oh - (bud.maint || 0) + (payOn() ? 0 : bud.bm) : k === 'bo' && !payOn() ? bud.bo + bud.rmSal : bud[k]) : null); });
     const secs = Object.keys(prodCostsBase(u));
-    if (secs.length) { rows += `<tr class="head"><td colspan="${isMonth ? 5 : 4}">Production staff cost (each production unit and small centre at this branch)</td></tr>`; secs.forEach(s => { rows += row(secById(s).name, 'prod', s, bud ? (bud.prodS || {})[s] || 0 : null); }); }
+    if (!isMonth) rows += `<tr><td colspan="4" class="note">A week takes sales, raw material / purchases, wastage and gas & packing. Staff, overheads and other fixed costs are entered with the month; until then the ${inBudget(ymRef) ? 'budget' : 'plan'} figures are used.</td></tr>`;
+    if (secs.length && isMonth) { rows += `<tr class="head"><td colspan="${isMonth ? 5 : 4}">Production staff cost (each production unit and small centre at this branch)</td></tr>`; secs.forEach(s => { rows += row(secById(s).name, 'prod', s, bud ? (bud.prodS || {})[s] || 0 : null); }); }
     if (isMonth) { rows += `<tr class="head"><td colspan="5">Staff at the end of the month (people: senior / junior)</td></tr>`; [...secs, 'ss'].forEach(g => { rows += row(staffName(g) + ' · senior', 'hcs', g, null) + row(staffName(g) + ' · junior', 'hcj', g, null); }); }
   } else {
-    REG_LINES.filter(k => k !== 'rmSal' || isUnlocked()).forEach(k => { rows += row(actLabel(k), k, null, budR ? (k === 'bo' && !isUnlocked() ? budR.bo + budR.rmSal : budR[k]) : null); });
+    REG_LINES.filter(k => k !== 'rmSal' || payOn()).forEach(k => { rows += row(actLabel(k), k, null, budR ? (k === 'bo' && !payOn() ? budR.bo + budR.rmSal : budR[k]) : null); });
   }
   const title = t.kind === 'unit' ? t.u.name : regionById(t.rid).name + ' · regional costs';
   return `<div class="card"><header><h2>Enter actuals · ${esc(title)}</h2>${seg('acttype', ui.actType, [['week', 'Week'], ['month', 'Month']])}</header>
-    <div class="btns"><select id="act-period" data-ch="actperiod">${periodOptions().map(([k, l]) => `<option value="${k}"${k === period ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select>
+    <div class="btns"><select id="act-period" data-ch="actperiod">${periodOptions().map(([k, l]) => `<option value="${k}"${k === period ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select>${isUnlocked() || online() ? '' : '<button class="btn sm" data-act="unlock" data-level="director" title="Lets a director enter figures for later plan months, e.g. to test">Open later months (director)</button>'}
       ${isMonth ? (locked ? `<span class="pill good">🔒 Month submitted ${fmtDate(mrec.submittedAt)}</span><button class="btn" data-act="act-unlock" data-key="${prefix}:${period}">Unlock (operations head)</button>` : `<button class="btn primary" data-act="act-submit" data-key="${prefix}:${period}">Submit & lock this month</button>`) : '<span class="note">Weekly figures stay open for checking.</span>'}</div>
     <p class="note">${isMonth ? 'Final monthly figures replace the weekly ones in the analysis. ' : 'Weekly figures are scaled up to a full month in the analysis and marked "from weekly" until the month is entered. '}Each figure saves as you leave the box. Leave a box empty if you don't have it yet.</p>
     <div class="tw"><table><thead><tr><th>Line</th><th>${isMonth ? monthLabel(monthYm) : 'This week'} (Rs)</th><th>Last month actual</th><th>Budget ${isMonth ? 'this month' : 'for a week'}</th>${isMonth ? '<th>Weeks entered so far</th>' : ''}</tr></thead><tbody>${rows}</tbody></table></div></div>`;
@@ -1880,21 +1975,58 @@ function printVariance() {
   const docs = [doc(sc)]; if (ui.varSep && sc.kind !== 'unit') scopeUnits(sc).filter(u => ms.some(m => openIn(u, m))).forEach(u => docs.push(doc({ kind: 'unit', id: u.id })));
   printDocs(docs);
 }
+
+// ---------- Branch ranking (actuals) ----------
+// Branches ranked within comparable groups over the chosen months, on complete actual figures only.
+const RANK_GROUPS = [['Main and large bakeries', u => u.type === 'main' || u.type === 'large'], ['Outlets and franchises', u => u.type === 'outlet' || u.type === 'franchise'], ['Restaurants', isRest]];
+const RANK_BY = [['npp', 'Net profit % (high first)', 1], ['np', 'Net profit (high first)', 1], ['vsb', 'Sales against budget (high first)', 1], ['gpp', 'Gross profit % (high first)', 1],
+  ['rmp', 'Raw material % (low first)', -1], ['rmRs', 'Raw material cost, Rs (low first)', -1], ['prodp', 'Production staff % (low first)', -1], ['prodRs', 'Production staff cost, Rs (low first)', -1],
+  ['ssp', 'Sales staff to sales % (low first)', -1], ['ssRs', 'Sales staff cost, Rs (low first)', -1], ['ohp', 'Branch overheads % (low first)', -1], ['ohRs', 'Branch overheads, Rs (low first)', -1]];
+function rankRows(sc, ms) {
+  return scopeUnits(sc).map(u => {
+    const got = ms.filter(m => openIn(u, m) && unitL(u, m, 'actual') && !isIncomplete(u, m));
+    if (!got.length) return { u, none: true };
+    const A = sumL(got.map(m => unitL(u, m, 'actual'))), B = sumL(got.map(m => unitL(u, m, 'bp')).filter(Boolean)), rev = getV(A, 'rev'), made = A.sales + (A.supV || 0);
+    return { u, n: got.length, A, B, sales: A.sales, vsb: B.sales ? A.sales / B.sales - 1 : null, gpp: rev ? A.gp / rev : null, rmRs: A.rm + A.tr, rmp: rev ? (A.rm + A.tr) / rev : null,
+      prodRs: A.prod, prodp: made ? A.prod / made : null, ssRs: A.ss, ssp: A.sales ? A.ss / A.sales : null, ohRs: A.oh + A.bm,
+      ohp: rev ? (A.oh + A.bm) / rev : null, backp: rev ? A.back / rev : null, np: A.np, npp: rev ? A.np / rev : null, npb: B.n ? A.np - B.np : null };
+  });
+}
+VIEWS.ranking = {
+  levers: () => perPicker('rank', 'Months') + `<div class="lv-h">Rank by</div><select id="rank-by" data-ch="rankby" style="width:100%">${RANK_BY.map(([k, l]) => `<option value="${k}"${(ui.rankBy || 'npp') === k ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select>
+    <p class="note" style="margin-top:8px">Actual figures only. Branches are ranked against comparable branches: main and large bakeries, outlets and franchises, restaurants. A branch with incomplete figures for a month is left out of that month.</p>`,
+  main() {
+    const sc = ui.scope, ms = perMonths('rank'), rows = rankRows(sc, ms), by = RANK_BY.find(x => x[0] === (ui.rankBy || 'npp')) || RANK_BY[0];
+    const P = (v, d) => v == null ? '—' : pct(v, d), cell = (v, isPct, neg) => `<td data-v="${v == null ? '' : v}"${isPct ? ' data-pct="1"' : ''}${neg && v < 0 ? ' class="neg"' : ''}>${isPct ? P(v) : money(v)}</td>`;
+    const groups = RANK_GROUPS.map(([name, f]) => {
+      const list = rows.filter(r => !r.none && f(r.u)).sort((a, b) => { const x = a[by[0]], y = b[by[0]]; if (x == null || y == null) return (x == null) - (y == null); return (y - x) * by[2]; });
+      if (!list.length) return '';
+      return `<div class="card"><h2>${esc(name)} · ${perLabel('rank')}</h2><div class="tw"><table class="zebra"><thead><tr><th>Rank</th><th class="l">Branch</th><th class="l">Region</th><th>Months</th><th>Sales</th><th>Sales vs budget</th><th>Gross profit %</th><th>Raw material %</th><th>Production staff %</th><th>Sales staff %</th><th>Branch overheads %</th><th>Back office %</th><th>Net profit</th><th>Net profit %</th><th>Net profit vs budget</th>${/Rs$/.test(by[0]) ? `<th>${esc(by[1].replace(/ \(.*/, ''))}</th>` : ''}</tr></thead><tbody>
+        ${list.map((r, i) => `<tr><td>${i + 1}</td><td class="l">${esc(r.u.name)}</td><td class="l">${esc(regionById(r.u.regionId).name)}</td><td>${r.n}</td>${cell(r.sales)}${r.vsb == null ? '<td>—</td>' : `<td data-v="${r.vsb}" data-pct="1" class="${r.vsb < 0 ? 'neg' : ''}">${spct(r.vsb)}</td>`}${cell(r.gpp, 1)}${cell(r.rmp, 1)}${cell(r.prodp, 1)}${cell(r.ssp, 1)}${cell(r.ohp, 1)}${cell(r.backp, 1)}${cell(r.np, 0, 1)}${cell(r.npp, 1, 1)}${cell(r.npb, 0, 1)}${/Rs$/.test(by[0]) ? cell(r[by[0]]) : ''}</tr>`).join('')}</tbody></table></div></div>`;
+    }).join('');
+    const left = rows.filter(r => r.none);
+    return `<div class="card"><h2>Branch ranking</h2><p class="note">${esc(scopeName(sc))} · ${perLabel('rank')} · ranked by ${esc(by[1].toLowerCase())}. Percentages: gross profit, raw material (incl. purchases from main branches), branch overheads (incl. the branch manager), back office and net profit of sales + outlet sales; production staff of everything made (own sales + outlets' sales of its goods); sales staff of own sales. Rupee rankings compare overall cost, so bigger branches rank lower; use them within similar-sized branches.</p>
+      ${left.length ? `<p class="callout warn">Not ranked (no complete actual figures for these months): ${left.map(r => esc(r.u.name)).join(', ')}.</p>` : ''}</div>${groups || '<div class="card"><p class="note">No complete actual figures for these months yet.</p></div>'}`;
+  },
+};
 'use strict';
 /* =====================================================================
    Salgado Budget Planner · set-up screens
    ===================================================================== */
-function lockBar() {
-  return isUnlocked() ? '<div class="callout warn">Unlocked: changes here are saved straight away. Lock again with the button at the top when you are done.</div>'
-    : '<div class="callout">These settings are locked. <button class="btn sm primary" data-act="unlock" data-level="director">Unlock with the director PIN</button></div>';
+function lockBar(base) {
+  const ok = base ? isOps() : isUnlocked();
+  if (online()) return ok ? `<div class="callout">Changes here are saved straight away (${esc(ROLE_NAME[myRole()])}).</div>` : `<div class="callout">View only: ${base ? 'the operations head and directors' : 'directors'} change these.</div>`;
+  return ok ? '<div class="callout warn">Unlocked: changes here are saved straight away. Lock again with the button at the top when you are done.</div>'
+    : `<div class="callout">These settings are locked. <button class="btn sm primary" data-act="unlock" data-level="${base ? 'ops' : 'director'}">Unlock with the ${base ? 'operations head password or director PIN' : 'director PIN'}</button></div>`;
 }
 const dis = () => isUnlocked() ? '' : 'disabled';
+const disB = () => isOps() ? '' : 'disabled'; // base figures: operations head and directors
 const cfgNum = (path, val, attrs = '') => `<input class="num" id="cf-${path.replace(/\./g, '-')}" data-ch="cfg" data-path="${path}" data-type="num" value="${isNum(val) ? val : ''}" ${dis()} ${attrs}>`;
 const cfgTxt = (path, val, attrs = '') => `<input class="txt" id="cf-${path.replace(/\./g, '-')}" data-ch="cfg" data-path="${path}" data-type="txt" value="${esc(val ?? '')}" ${dis()} ${attrs}>`;
 function setupHtml() {
   const f = SETUP_VIEWS[ui.setup]; return f ? f() : '';
 }
-const baseIn = (key, path, v) => `<input class="num" id="bs-${key.replace(/[^a-z0-9]/gi, '')}-${path.replace(/\./g, '-')}" data-ch="base" data-key="${key}" data-path="${path}" value="${isNum(v) ? v : ''}" ${dis()}>`;
+const baseIn = (key, path, v) => `<input class="num" id="bs-${key.replace(/[^a-z0-9]/gi, '')}-${path.replace(/\./g, '-')}" data-ch="base" data-key="${key}" data-path="${path}" value="${isNum(v) ? v : ''}" ${disB()}>`;
 // Tick and untick categories freely; nothing is saved until "Save categories".
 function catPicker(u) {
   const open = ui.catOpen === u.id, pend = (ui.catEdit || {})[u.id], cur = pend || new Set(u.cats), kind = isRest(u) ? 'restaurant' : 'bakery';
@@ -1917,9 +2049,9 @@ function sourcesHtml(u, b) {
   const key = 'base:' + u.id, opts = srcOptions(u, b), sup = u.type === 'main' ? baseSupC(u) : {}, cats = costCats(u);
   const rows = cats.map(c => {
     const sells = u.cats.includes(c), s = srcOf(u, c, b), sv = srcValue(u, c, b), S = num(b.sales[c]), V = S + num(sup[c]);
-    const sel = sells ? `<select style="min-width:170px" id="src-${c}" data-ch="base-src" data-uid="${u.id}" data-k="${c}" ${dis()} aria-label="Source of ${esc(catById(c).name)}">${opts.map(([v, l]) => `<option value="${v}"${v === sv ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select>` : '<span class="note">Made for outlets only</span>';
+    const sel = sells ? `<select style="min-width:170px" id="src-${c}" data-ch="base-src" data-uid="${u.id}" data-k="${c}" ${disB()} aria-label="Source of ${esc(catById(c).name)}">${opts.map(([v, l]) => `<option value="${v}"${v === sv ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select>` : '<span class="note">Made for outlets only</span>';
     if (s.how === 'main') { const rd = ((CFG().disc || {})[u.regionId] || {})[c], d = discOf(u, c);
-      return `<tr><td>${esc(catById(c).name)}</td><td class="l">${sel}</td><td>${baseIn(key, 'sales.' + c, b.sales[c])}</td><td><input class="num" style="max-width:90px" id="bs-disc-${c}" data-ch="base" data-key="${key}" data-path="disc.${c}" value="${isNum(b.disc[c]) ? b.disc[c] : ''}" placeholder="${isNum(rd) ? rd : 'not set'}" ${dis()} title="Empty = the region's discount"> <span class="note">% discount</span></td><td class="${d == null ? 'neg' : ''}">${d == null ? 'set a discount' : 'cost ' + pct((100 - d) / 100)}</td></tr>`; }
+      return `<tr><td>${esc(catById(c).name)}</td><td class="l">${sel}</td><td>${baseIn(key, 'sales.' + c, b.sales[c])}</td><td><input class="num" style="max-width:90px" id="bs-disc-${c}" data-ch="base" data-key="${key}" data-path="disc.${c}" value="${isNum(b.disc[c]) ? b.disc[c] : ''}" placeholder="${isNum(rd) ? rd : 'not set'}" ${disB()} title="Empty = the region's discount"> <span class="note">% discount</span></td><td class="${d == null ? 'neg' : ''}">${d == null ? 'set a discount' : 'cost ' + pct((100 - d) / 100)}</td></tr>`; }
     return `<tr><td>${esc(catById(c).name)}</td><td class="l">${sel}</td><td>${sells ? baseIn(key, 'sales.' + c, b.sales[c]) : `<span class="note" title="Outlets' sales of its goods">outlets ${money(sup[c])}</span>`}</td><td title="${s.how === 'out' ? 'Cost of what it buys' : 'Raw material cost'} (Rs a month)">${baseIn(key, 'rm.' + c, b.rm[c])}</td><td style="white-space:nowrap">${V ? pct(num(b.rm[c]) / V) + (num(sup[c]) ? ` <span class="note" title="Of its own sales plus the outlets' sales of its goods (${money(sup[c])})">of all made</span>` : '') : '—'}</td></tr>`;
   }).join('');
   const T = sum(u.cats.map(c => num(b.sales[c])));
@@ -1934,16 +2066,16 @@ function productionHtml(u, b) {
   const c = CFG(), key = 'base:' + u.id, prod = b.prod || {}, small = b.small || [], sIn = (path, v) => baseIn(key, path, v);
   const main = isProducer(u)
     ? `<div class="lv-h">Main production units this branch runs</div><div class="tw"><table><thead><tr><th>Type</th><th>Runs</th><th>Senior</th><th>Junior</th><th>Total cost (Rs a month)</th><th>Average per person</th><th class="l">Makes</th></tr></thead><tbody>
-      ${c.sections.map(t => { const x = prod[t.id]; return `<tr><td>${esc(t.name)}</td><td><input type="checkbox" data-ch="run-type" data-uid="${u.id}" data-k="${t.id}" ${x ? 'checked' : ''} ${dis()} aria-label="Runs ${esc(t.name)}"></td>
+      ${c.sections.map(t => { const x = prod[t.id]; return `<tr><td>${esc(t.name)}</td><td><input type="checkbox" data-ch="run-type" data-uid="${u.id}" data-k="${t.id}" ${x ? 'checked' : ''} ${disB()} aria-label="Runs ${esc(t.name)}"></td>
         ${x ? staffCells(key, `prod.${t.id}`, x) : '<td></td><td></td><td></td><td></td>'}<td class="l note" style="white-space:normal">${esc(catsOfSection(t.id).map(k => k.name).join(', '))}</td></tr>`; }).join('')}</tbody></table></div>` : '';
   const sm = `<div class="lv-h">Small kitchens (made here)</div>
-    ${small.map((x, i) => `<div class="item" style="margin-bottom:8px"><div class="form"><label class="fld"><span>Name</span><input class="txt" id="sm-${i}-name" data-ch="small-f" data-uid="${u.id}" data-i="${i}" data-f="name" value="${esc(x.name || '')}" ${dis()}></label>
-      <label class="fld"><span>Type (for its benchmark)</span><select id="sm-${i}-type" data-ch="small-f" data-uid="${u.id}" data-i="${i}" data-f="type" ${dis()}>${c.sections.map(t => `<option value="${t.id}"${x.type === t.id ? ' selected' : ''}>${esc(t.name)}</option>`).join('')}</select></label>
+    ${small.map((x, i) => `<div class="item" style="margin-bottom:8px"><div class="form"><label class="fld"><span>Name</span><input class="txt" id="sm-${i}-name" data-ch="small-f" data-uid="${u.id}" data-i="${i}" data-f="name" value="${esc(x.name || '')}" ${disB()}></label>
+      <label class="fld"><span>Type (for its benchmark)</span><select id="sm-${i}-type" data-ch="small-f" data-uid="${u.id}" data-i="${i}" data-f="type" ${disB()}>${c.sections.map(t => `<option value="${t.id}"${x.type === t.id ? ' selected' : ''}>${esc(t.name)}</option>`).join('')}</select></label>
       ${staffFlds(key, `small.${i}`, x)}
       ${isOutletType(u) ? `<label class="fld"><span>Gas % (of what it makes)</span>${sIn(`small.${i}.gas`, x.gas)}</label>` : ''}</div>
       <p class="note">Makes: ${esc(u.cats.filter(k => srcValue(u, k, b) === smallKey(x.id)).map(k => catById(k).name).join(', ') || 'nothing yet: choose this kitchen under "Comes from"')}</p>
-      <div class="btns" style="margin-top:6px"><button class="btn sm danger" data-act="small-del" data-uid="${u.id}" data-i="${i}" ${dis()}>Remove this kitchen</button></div></div>`).join('')}
-    <button class="btn sm" data-act="small-add" data-uid="${u.id}" ${dis()}>+ Add a small kitchen</button>`;
+      <div class="btns" style="margin-top:6px"><button class="btn sm danger" data-act="small-del" data-uid="${u.id}" data-i="${i}" ${disB()}>Remove this kitchen</button></div></div>`).join('')}
+    <button class="btn sm" data-act="small-add" data-uid="${u.id}" ${disB()}>+ Add a small kitchen</button>`;
   return `<div class="card" style="margin-top:14px"><h2>Production</h2>${main}${sm}</div>`;
 }
 // Before/after check of the one-time conversion: gross profit and share of regional costs per branch, on the base figures.
@@ -1955,7 +2087,31 @@ function conversionReport() {
     ${r.rows.map(x => { const n = now[x.id] || {}; return `<tr><td>${esc(x.name)}</td><td class="l">${esc(x.region)}</td><td data-v="${x.sales}">${money(x.sales)}</td><td data-v="${x.gpBefore}">${money(x.gpBefore)}</td><td data-v="${n.gp ?? ''}">${money(n.gp)}</td><td data-v="${n.osales || 0}">${n.osales ? money(n.osales) : '—'}</td><td>${x.shareBefore == null ? '—' : pct(x.shareBefore)}</td><td>${x.shareBefore == null ? '—' : pct(n.share || 0)}</td></tr>`; }).join('')}</tbody></table></div>
     <div class="btns" style="margin-top:8px"><button class="btn" data-act="dl-old">Download the old data (backup file)</button></div></div>`;
 }
+// Users and roles (online only). People sign in with their own Supabase account; a director gives each one a role here.
+async function loadUsers() {
+  try { const r = await Store.api('/rest/v1/app_users?select=email,role,name&order=role,email'); ui.users = await r.json(); } catch (e) { ui.users = []; toast('Could not load users: ' + e.message); }
+  ui.usersLoaded = true; render();
+}
+async function usersCall(path, opts, ok) {
+  try { await Store.api(path, opts); toast(ok); } catch (e) { toast(/at least one director/.test(e.message) ? 'There must always be at least one director.' : 'Not saved: ' + e.message.replace(/^\d+ /, '').slice(0, 120)); }
+  ui.usersLoaded = false; render();
+}
 const SETUP_VIEWS = {
+  users() {
+    if (!online()) return `<div class="card"><h2>Users and roles</h2><p class="note">Each person's own sign-in and role apply when the planner is connected to the shared database. In demo mode (this computer only), the director PIN and operations head password are used instead.</p></div>`;
+    if (!ui.usersLoaded) { loadUsers(); return '<div class="card"><h2>Users and roles</h2><p class="note">Loading…</p></div>'; }
+    const roleSel = (id, cur, attrs) => `<select id="${id}" ${attrs} ${dis()}>${Object.entries(ROLE_NAME).map(([k, l]) => `<option value="${k}"${k === cur ? ' selected' : ''}>${l}</option>`).join('')}</select>`;
+    return `<div class="card"><h2>Users and roles</h2>${lockBar()}
+      <table class="zebra" style="max-width:860px"><thead><tr><th class="l">Email</th><th class="l">Name</th><th class="l">Role</th><th></th></tr></thead><tbody>
+      ${(ui.users || []).map((x, i) => `<tr><td class="l">${esc(x.email)}</td><td class="l">${esc(x.name || '')}</td><td class="l">${roleSel('ur-' + i, x.role, `data-ch="user-role" data-email="${esc(x.email)}"`)}</td><td>${x.email === (Store.session.user || '').toLowerCase() ? '<span class="note">you</span>' : `<button class="btn sm danger" data-act="user-del" data-email="${esc(x.email)}" ${dis()}>Remove</button>`}</td></tr>`).join('')}</tbody></table>
+      ${isUnlocked() ? `<div class="lv-h">Add a person</div><div class="form" style="max-width:860px"><label class="fld"><span>Email (as in Supabase)</span><input class="txt" id="nu-email" type="email"></label><label class="fld"><span>Name</span><input class="txt" id="nu-name"></label><label class="fld"><span>Role</span>${roleSel('nu-role', 'accountant', '')}</label></div>
+        <div class="btns" style="margin-top:8px"><button class="btn primary" data-act="user-add">Add</button></div>` : ''}
+      <p class="note" style="margin-top:10px"><b>Adding someone:</b> first create their account in Supabase (Authentication › Users › Add user, or Invite), then add the same email here with a role. Someone with an account but no role here can sign in but sees nothing. Removing someone here stops their access straight away; delete the account in Supabase too.</p>
+      <table class="zebra" style="max-width:860px;margin-top:8px"><thead><tr><th class="l">Role</th><th class="l">Can change</th></tr></thead><tbody>
+        <tr><td class="l">Director</td><td class="l">Everything, including Set-up and users</td></tr><tr><td class="l">Operations head</td><td class="l">Base figures, monthly planner, budgets, actuals (and reopening submitted months), Decisions & actions, incentives</td></tr>
+        <tr><td class="l">Accountant</td><td class="l">Actual figures (until a month is submitted)</td></tr><tr><td class="l">HR executive</td><td class="l">Incentives</td></tr></tbody></table>
+      <p class="note">Everyone with a role can see all screens and figures. Manager and regional manager pay is folded into overheads and back office on every screen, print and Excel file, unless a director or the operations head switches "Show manager pay" on for their own screen.</p></div>`;
+  },
   structure() {
     const c = CFG();
     return `<div class="card"><h2>Group structure</h2>${lockBar()}<p class="note">Create regions, then the branches and outlets in each. Put all restaurants in one "restaurants" cluster: they run independently, so no costs are shared between them.</p></div>
@@ -2014,10 +2170,10 @@ const SETUP_VIEWS = {
           <div class="lv-h">Makes</div><div>${bak.map(k => `<label class="tick" style="display:inline-flex;color:var(--ink);font-size:13px;margin:2px 10px 2px 0"><input type="checkbox" data-ch="type-cat" data-sec="${sc.id}" data-k="${k.id}" ${(sc.cats || []).includes(k.id) ? 'checked' : ''} ${dis()}> ${esc(k.name)}</label>`).join('')}</div></div>`).join('')}</div>
         <div class="btns" style="margin-top:8px"><input class="txt" id="ns-name" placeholder="New production unit type" ${dis()}><button class="btn" data-act="sec-add" ${dis()}>+ Add production unit type</button></div></div>
       <div class="grid2"><div class="card"><h2>Bakery ratios (main & large branches)</h2><div class="form">
-        ${[['wastage', 'Wastage'], ['gaspack', 'Gas & packing'], ['branchExp', 'Branch expenses'], ['ss', 'Sales & service staff'], ['oh', 'Branch overheads'], ['bm', 'Branch manager']].filter(([k]) => k !== 'bm' || isUnlocked()).map(([k, l]) => `<label class="fld"><span>${l} (% of sales)</span>${pIn(`bench.bakery.${k}`, B.bakery[k])}</label>`).join('')}</div>
+        ${[['wastage', 'Wastage'], ['gaspack', 'Gas & packing'], ['branchExp', 'Branch expenses'], ['ss', 'Sales & service staff'], ['oh', 'Branch overheads'], ['bm', 'Branch manager']].filter(([k]) => k !== 'bm' || payOn()).map(([k, l]) => `<label class="fld"><span>${l} (% of sales)</span>${pIn(`bench.bakery.${k}`, B.bakery[k])}</label>`).join('')}</div>
         <div class="lv-h">Production staff: % of the sales of what each unit makes (at its branch and the outlets it supplies)</div><div class="form">${secs.map(sc => `<label class="fld"><span>${esc(sc.name)}</span>${pIn(`bench.bakery.prod.${sc.id}`, B.bakery.prod[sc.id])}<span class="hint">of sales of: ${esc(salesBase(sc.id))}</span></label>`).join('')}</div>
-        <div class="lv-h">Regional costs (% of regional sales)</div><div class="form">${REG_LINES.filter(k => k !== 'rmSal' || isUnlocked()).map(k => `<label class="fld"><span>${esc(lineLabel(k))}</span>${pIn(`bench.bakery.${k}`, B.bakery[k])}</label>`).join('')}</div></div>
-      <div class="card"><h2>Outlets</h2><div class="form">${[['wastage', 'Wastage'], ['gaspack', 'Gas & packing'], ['delivery', 'Delivery cost (in branch expenses)'], ['mgr', 'Outlet manager'], ['staff', 'Staff (sales & service)'], ['oh', 'Outlet overheads']].filter(([k]) => k !== 'mgr' || isUnlocked()).map(([k, l]) => `<label class="fld"><span>${l} (% of sales)</span>${pIn(`bench.outlet.${k}`, B.outlet[k])}</label>`).join('')}</div><p class="note">Outlets use the production-staff ratios above for the items they sell.</p></div></div>
+        <div class="lv-h">Regional costs (% of regional sales)</div><div class="form">${REG_LINES.filter(k => k !== 'rmSal' || payOn()).map(k => `<label class="fld"><span>${esc(lineLabel(k))}</span>${pIn(`bench.bakery.${k}`, B.bakery[k])}</label>`).join('')}</div></div>
+      <div class="card"><h2>Outlets</h2><div class="form">${[['wastage', 'Wastage'], ['gaspack', 'Gas & packing'], ['delivery', 'Delivery cost (in branch expenses)'], ['mgr', 'Outlet manager'], ['staff', 'Staff (sales & service)'], ['oh', 'Outlet overheads']].filter(([k]) => k !== 'mgr' || payOn()).map(([k, l]) => `<label class="fld"><span>${l} (% of sales)</span>${pIn(`bench.outlet.${k}`, B.outlet[k])}</label>`).join('')}</div><p class="note">Outlets use the production-staff ratios above for the items they sell.</p></div></div>
       <h2 style="color:var(--brown);margin:18px 0 8px">2 · Restaurants</h2>
       <div class="grid2"><div class="card"><h2>Restaurant product categories</h2><p class="note">Used only by restaurants. Restaurants have one production centre and one cost of sales %, applied to total sales.</p>
         <div class="tw"><table class="zebra"><thead><tr><th>Category</th><th>VAT exempt</th><th>Input VAT %</th><th></th></tr></thead><tbody>${rest.map(k => { const i = idx(k); return `<tr><td>${cfgTxt(`cats.${i}.name`, k.name)}</td><td><input type="checkbox" data-ch="cfg" data-path="cats.${i}.vatExempt" data-type="bool" ${k.vatExempt ? 'checked' : ''} ${dis()} aria-label="VAT exempt"></td><td>${pIn(`cats.${i}.inputVat`, k.inputVat)}</td><td><button class="btn sm danger" data-act="cat-del" data-i="${i}" ${dis()}>Delete</button></td></tr>`; }).join('')}</tbody></table></div>
@@ -2029,10 +2185,10 @@ const SETUP_VIEWS = {
     const c = CFG(), sel = ui.baseSel || (c.units[0] ? 'u:' + c.units[0].id : c.regions[0] ? 'r:' + c.regions[0].id : '');
     const opts = c.regions.map(r => `<optgroup label="${esc(r.name)}">${r.kind !== 'restaurants' ? `<option value="r:${r.id}"${sel === 'r:' + r.id ? ' selected' : ''}>${esc(r.name)} · regional costs</option>` : ''}${unitsIn(r.id).map(u => `<option value="u:${u.id}"${sel === 'u:' + u.id ? ' selected' : ''}>${esc(u.name)}</option>`).join('')}</optgroup>`).join('');
     let body = '<p class="note">Add regions and branches under Group structure first.</p>';
-    const bIn = (key, path, v) => `<input class="num" id="bs-${path.replace(/\./g, '-')}" data-ch="base" data-key="${key}" data-path="${path}" value="${isNum(v) ? v : ''}" ${dis()}>`;
+    const bIn = (key, path, v) => `<input class="num" id="bs-${path.replace(/\./g, '-')}" data-ch="base" data-key="${key}" data-path="${path}" value="${isNum(v) ? v : ''}" ${disB()}>`;
     if (sel.startsWith('r:')) {
       const rid = sel.slice(2), b = Store.get('baseR:' + rid) || {};
-      body = `<p class="note">The region's monthly costs today, shared out by the regional cost distribution.</p><div class="form">${REG_LINES.map(k => `<label class="fld"><span>${esc(lineLabel(k))} (Rs a month)</span>${bIn('baseR:' + rid, k, b[k])}</label>`).join('')}</div>`;
+      body = `<p class="note">The region's monthly costs today, shared out by the regional cost distribution.</p><div class="form">${REG_LINES.filter(k => k !== 'rmSal' || payOn()).map(k => `<label class="fld"><span>${esc(lineLabel(k))} (Rs a month)</span>${bIn('baseR:' + rid, k, b[k])}</label>`).join('')}</div>${payOn() ? '' : '<p class="note">The regional manager salary is hidden: switch on "Show manager pay" to see or change it.</p>'}`;
     } else if (sel.startsWith('u:')) {
       const u = unitById(sel.slice(2)); if (u) {
         const b = Store.get('base:' + u.id) || {}, S = sum(u.cats.map(k => num((b.sales || {})[k]))), prod = b.prod || {};
@@ -2043,22 +2199,24 @@ const SETUP_VIEWS = {
             <tr><td>Cost of sales %</td><td>${S && isNum((b.rm || {})._all) ? pct(num(b.rm._all) / S) : '—'}</td></tr></tbody></table>`
             : sourcesHtml(u, { ...baseOf(u), ...b, sales: b.sales || {}, rm: b.rm || {}, disc: b.disc || {}, small: b.small || [], prod: b.prod || {} })}
             <p class="note">Categories sold are set under Group structure.</p></div>${isRest(u) ? '' : '<div class="lv-h" style="margin-top:14px">Costs</div>'}
-          <div><div class="form">${isOutletType(u) ? `<label class="fld"><span>Packing % (on all it doesn't make in a kitchen)</span>${bIn('base:' + u.id, 'pack', b.pack)}<span class="hint">${isNum(b.pack) ? 'Gas & packing today: ' + money(packGasRs(u, b.sales || {})) : 'Empty: uses the gas & packing rupees below'}</span></label>` : ''}${[...(isRest(u) ? [] : ['wastage']), ...(usesPackPct(u) ? [] : ['gaspack']), 'branchExp', 'ss', 'oh', 'bm', ...(isRest(u) ? ['chef', ...REG_LINES] : [])].map(k => `<label class="fld"><span>${esc(lineLabel(k).replace('of which ', ''))} (Rs a month)</span>${bIn('base:' + u.id, k, b[k])}<span class="hint">${S && isNum(b[k]) ? pct(num(b[k]) / S) + ' of sales' : ''}</span></label>`).join('')}</div>
+          <div><div class="form">${isOutletType(u) ? `<label class="fld"><span>Packing % (on all it doesn't make in a kitchen)</span>${bIn('base:' + u.id, 'pack', b.pack)}<span class="hint">${isNum(b.pack) ? 'Gas & packing today: ' + money(packGasRs(u, b.sales || {})) : 'Empty: uses the gas & packing rupees below'}</span></label>` : ''}${[...(isRest(u) ? [] : ['wastage']), ...(usesPackPct(u) ? [] : ['gaspack']), 'branchExp', 'ss', 'oh', ...(payOn() ? ['bm'] : []), ...(isRest(u) ? ['chef', ...REG_LINES.filter(k => k !== 'rmSal' || payOn())] : []), 'fin'].map(k => `<label class="fld"><span>${esc(lineLabel(k).replace('of which ', ''))}${k === 'fin' ? ' (e.g. loan interest)' : ''} (Rs a month)</span>${bIn('base:' + u.id, k, b[k])}<span class="hint">${S && isNum(b[k]) ? pct(num(b[k]) / S) + ' of sales' : ''}</span></label>`).join('')}</div>
           ${`<div class="lv-h">Sales & service staff (the cost is above)</div><div class="form"><label class="fld"><span>Senior staff</span>${bIn('base:' + u.id, 'ssSen', b.ssSen)}</label><label class="fld"><span>Junior staff</span>${bIn('base:' + u.id, 'ssJun', b.ssJun)}</label><span class="hint">${num(b.ssSen) + num(b.ssJun) ? 'average ' + full(num(b.ss) / (num(b.ssSen) + num(b.ssJun))) + ' a person' : ''}</span></div>`}${isRest(u) ? `<div class="lv-h">Production staff · one kitchen (the chef goes above)</div><div class="form">${staffFlds('base:' + u.id, 'prod.kitchen', prod.kitchen)}</div>`
           : ''}</div></div>${isRest(u) ? '' : productionHtml(u, b)}`;
       }
     }
-    return `<div class="card"><h2>Base figures (today)</h2>${lockBar()}<p class="note">The operations head enters each branch's current monthly figures here. They are locked with the director PIN.</p>
+    return `<div class="card"><h2>Base figures (today)</h2>${lockBar(true)}<p class="note">The operations head enters each branch's current monthly figures here. They are locked with the director PIN.</p>
       <label class="fld" style="max-width:420px"><span>Branch or region</span><select id="base-sel" data-ch="basesel">${opts}</select></label></div><div class="card">${body}</div>`;
   },
   settings() {
     const c = CFG();
     return `<div class="card"><h2>Settings</h2>${lockBar()}<p class="note">The plan period (first month and number of months) is now set in the Monthly planner levers. The current plan runs ${monthLabel(c.plan.start)} – ${monthLabel(months()[months().length - 1])}.</p></div>
-      <div class="card"><h2>Director PIN</h2><p class="note">Needed to change set-up, base figures, unlock a submitted month or replace the budget.</p><div class="form" style="max-width:700px"><label class="fld"><span>Current PIN</span><input class="txt" type="password" id="pin-old" autocomplete="off"></label><label class="fld"><span>New PIN</span><input class="txt" type="password" id="pin-new" autocomplete="off"></label><label class="fld"><span>New PIN again</span><input class="txt" type="password" id="pin-new2" autocomplete="off"></label></div>
+      ${online() ? '' : `      <div class="card"><h2>Director PIN</h2><p class="note">Needed to change set-up, base figures, unlock a submitted month or replace the budget.</p><div class="form" style="max-width:700px"><label class="fld"><span>Current PIN</span><input class="txt" type="password" id="pin-old" autocomplete="off"></label><label class="fld"><span>New PIN</span><input class="txt" type="password" id="pin-new" autocomplete="off"></label><label class="fld"><span>New PIN again</span><input class="txt" type="password" id="pin-new2" autocomplete="off"></label></div>
         <div class="btns" style="margin-top:8px"><button class="btn primary" data-act="pin-change">Change PIN</button></div></div>
       <div class="card"><h2>Operations head password</h2><p class="note">Lets the operations head approve or replace budgets, mark tasks done and unlock submitted months. Everything in Set-up stays with the director PIN. Only a director can change it.</p>
         <div class="form" style="max-width:520px"><label class="fld"><span>New password</span><input class="txt" type="password" id="ops-new" autocomplete="off" ${dis()}></label><label class="fld"><span>New password again</span><input class="txt" type="password" id="ops-new2" autocomplete="off" ${dis()}></label></div>
-        <div class="btns" style="margin-top:8px"><button class="btn primary" data-act="ops-change" ${dis()}>Change operations head password</button></div></div>
+        <div class="btns" style="margin-top:8px"><button class="btn primary" data-act="ops-change" ${dis()}>Change operations head password</button></div></div>`}
+      ${Store.mode === 'remote' && Store.session ? `<div class="card"><h2>My password</h2><p class="note">Signed in as ${esc(Store.session.user)}. Use at least 8 characters.</p><div class="form" style="max-width:560px"><label class="fld"><span>New password</span><input class="txt" type="password" id="mypw-1" autocomplete="new-password"></label><label class="fld"><span>New password again</span><input class="txt" type="password" id="mypw-2" autocomplete="new-password"></label></div>
+        <div class="btns" style="margin-top:8px"><button class="btn primary" data-act="mypw">Change my password</button></div></div>` : ''}
       <div class="card"><h2>Backup</h2><p class="note">Download everything (set-up, base figures, plans, budgets, actuals, tasks) as one file. Keep a copy in Google Drive each month${Store.mode === 'remote' ? ': the free database plan has no automatic backups' : ''}.</p>
         <div class="btns"><button class="btn primary" data-act="backup">Download backup</button><label class="btn">Restore from a backup (PIN)<input type="file" accept=".json,application/json" id="restore-file" data-ch="restore" hidden></label></div></div>
       ${conversionReport()}
@@ -2079,6 +2237,7 @@ const tabName = () => (TABS.find(t => t[0] === ui.tab) || ['', ui.tab])[1];
 function periodText() {
   if (ui.tab === 'budgets') return perLabel('bud');
   if (ui.tab === 'variance') return perLabel('var');
+  if (ui.tab === 'ranking') return perLabel('rank');
   if (ui.tab === 'actuals') return monthLabel(entryMonth());
   if (ui.tab === 'planner') return ui.planToday ? 'Today (base figures)' : monthLabel(ui.ym);
   return monthLabel(ui.ym);
@@ -2115,7 +2274,10 @@ function domSheets(root) {
   });
   return out;
 }
-function doExport(kind) {
+// Prints, PDFs and Excel files never show manager or regional manager pay separately: the screen is redrawn folded first.
+function withFolded(fn) { const was = payOn(); ui.printing = true; if (was) render(); try { return fn(); } finally { ui.printing = false; if (was) setTimeout(() => render(), 0); } }
+function doExport(kind) { return withFolded(() => doExport0(kind)); }
+function doExport0(kind) {
   const v = VIEWS[ui.tab] || {}, title = `${tabName()} · ${scopeName(ui.scope)}`;
   if (kind === 'xlsx') {
     const sheets = v.sheets ? v.sheets() : domSheets();
@@ -2203,7 +2365,7 @@ document.addEventListener('click', async e => {
   if (a !== 'undo') Undo.begin(undoLabel(t));
   const go = () => render();
   switch (a) {
-    case 'showpay': ui.showPay = !ui.showPay; return go();
+    case 'showpay': if (payOn()) { ui.showPay = false; } else { ui.showPay = true; ui.showPayUntil = Date.now() + 30 * 60 * 1000; toast('Manager pay shown on your screen for 30 minutes. Prints and Excel files never show it.'); } return go();
     case 'undo': { const lab = await Undo.undo(); toast(lab ? `Undone: ${lab}` : 'Nothing to undo.'); return go(); }
     case 'menu': ui.menu = !ui.menu; return go();
     case 'menu-close': ui.menu = false; return go();
@@ -2211,9 +2373,9 @@ document.addEventListener('click', async e => {
     case 'leave-setup': ui.setup = null; return go();
     case 'scope': ui.scope = d.kind === 'group' ? { kind: 'group' } : { kind: d.kind, id: d.id }; ui.menu = false; ui.setup = null; return go();
     case 'tab': ui.tab = d.id; return go();
-    case 'unlock': await askPin(d.level === 'director' ? 'Set-up needs the director PIN.' : 'Enter the director PIN or the operations head password.', d.level || 'ops'); return go();
+    case 'unlock': if (online()) return noRight('unlock (your sign-in decides what you can do)'); await askPin(d.level === 'director' ? 'Set-up needs the director PIN.' : 'Enter the director PIN or the operations head password.', d.level || 'ops'); return go();
     case 'lock': ui.unlockUntil = 0; ui.role = null; return go();
-    case 'signout': Store.saveSession(null); Store.data = {}; Store.bump(); return go();
+    case 'signout': Store.saveSession(null); Store.data = {}; Store.bump(); ui.showPay = false; return go();
     case 'planym': ui.planToday = d.v === 'today'; if (d.v !== 'today') { ui.ym = d.v; ui.per.var = null; ui.per.wi = null; } return go();
     case 'menu-region': ui.menuRegion = ui.menuRegion === d.id ? null : d.id; return go();
     case 'export': return doExport(d.kind);
@@ -2241,7 +2403,7 @@ document.addEventListener('click', async e => {
       const b = { sales: {}, rm: {}, src: {}, disc: {}, prod: {}, small: n.kitchens.map(k => ({ id: k.id, name: k.name || 'Kitchen', type: k.type, sen: num(k.sen), jun: num(k.jun), cost: num(k.cost), gas: num(k.gas), cats: n.cats.filter(c => srcV(c) === 'sm:' + k.id) })), pack: num(n.pack) };
       n.cats.forEach(c => { const v = srcV(c); b.sales[c] = num(n.sales[c]); b.src[c] = v; if (v.startsWith('u:')) { if (isNum(n.disc[c])) b.disc[c] = num(n.disc[c]); } else b.rm[c] = Math.round(num(n.sales[c]) * num(n.rm[c]) / 100); });
       const S = sum(n.cats.map(c => num(n.sales[c])));
-      b.wastage = Math.round(S * num(n.wastage) / 100); ['branchExp', 'oh', 'ss', 'bm', 'ssSen', 'ssJun'].forEach(k => { b[k] = num(n[k]); });
+      b.wastage = Math.round(S * num(n.wastage) / 100); ['branchExp', 'oh', 'ss', 'bm', 'ssSen', 'ssJun', 'fin'].forEach(k => { b[k] = num(n[k]); });
       await saveCfg(c => { c.units.push({ id, name, regionId: n.rid, type: n.type, cats: n.cats.slice(), opens: ym, planned: true }); });
       await Store.set('base:' + id, b);
       await upsertAutoTask('task:open:' + id, `Open ${name} (${UNIT_TYPES[n.type]}) in ${monthLabel(ym)}`, { id, name }, ym);
@@ -2280,8 +2442,8 @@ document.addEventListener('click', async e => {
       const id = newId(); await Store.set('budget:' + id, snapshotBudget(name.trim() || `Budget ${fy}`, ms)); await saveCfg(c => { c.budgetId = id; }); ui.per.bud = null;
       toast('Budget approved and locked.'); return go();
     }
-    case 'print-budget': return printBudget();
-    case 'print-var': return printVariance();
+    case 'print-budget': return withFolded(printBudget);
+    case 'print-var': return withFolded(printVariance);
     // Actuals
     case 'act-submit': {
       if (!await askConfirm('Submit and lock this month? Only a director can unlock it.')) return;
@@ -2299,8 +2461,8 @@ document.addEventListener('click', async e => {
     case 'cat-del': { const k = CFG().cats[+d.i]; if (CFG().units.some(u => u.cats.includes(k.id))) return toast('Remove it from every branch first (Group structure).'); await saveCfg(c => { c.cats.splice(+d.i, 1); }); return go(); }
     case 'sec-add': { const name = ($('#ns-name').value || '').trim(); if (!name) return toast('Type the name first.'); await saveCfg(c => { c.sections.push({ id: 's' + newId().slice(-6), name, cats: [] }); }); return go(); }
     case 'sec-del': { const s = CFG().sections[+d.i], users = CFG().units.filter(u => ((Store.get('base:' + u.id) || {}).prod || {})[s.id]); if (users.length) return toast(`${users.map(u => u.name).join(', ')} still run${users.length === 1 ? 's' : ''} this type: remove it under Base figures first.`); if (!await askConfirm(`Delete the production unit type ${s.name}?`)) return; await saveCfg(c => { c.sections.splice(+d.i, 1); }); return go(); }
-    case 'small-add': { if (!isUnlocked()) return toast('Unlock with the director PIN first.'); await updRec('base:' + d.uid, b => { b.small = b.small || []; b.small.push({ id: newId().slice(-8), name: 'Small centre', type: (CFG().sections[0] || {}).id || '', cats: [], sen: 0, jun: 1, cost: 50000 }); }); return go(); }
-    case 'small-del': { if (!isUnlocked()) return toast('Unlock with the director PIN first.'); if (!await askConfirm('Remove this small centre?')) return; await updRec('base:' + d.uid, b => { (b.small || []).splice(+d.i, 1); }); return go(); }
+    case 'small-add': { if (!isOps()) return toast(online() ? 'Base figures: operations head and directors only.' : 'Unlock with the operations head password or director PIN first.'); await updRec('base:' + d.uid, b => { b.small = b.small || []; b.small.push({ id: newId().slice(-8), name: 'Small centre', type: (CFG().sections[0] || {}).id || '', cats: [], sen: 0, jun: 1, cost: 50000 }); }); return go(); }
+    case 'small-del': { if (!isOps()) return toast(online() ? 'Base figures: operations head and directors only.' : 'Unlock with the operations head password or director PIN first.'); if (!await askConfirm('Remove this small centre?')) return; await updRec('base:' + d.uid, b => { (b.small || []).splice(+d.i, 1); }); return go(); }
     case 'cats-confirm': { const sel = (ui.catEdit || {})[d.uid]; if (!sel) return; if (!isUnlocked()) return toast('Unlock with the director PIN first.'); await saveCfg(c => { const u = c.units.find(x => x.id === d.uid); u.cats = c.cats.filter(k => sel.has(k.id)).map(k => k.id); }); delete ui.catEdit[d.uid]; ui.catOpen = null; toast('Categories saved.'); return go(); }
     case 'cats-cancel': if (ui.catEdit) delete ui.catEdit[d.uid]; ui.catOpen = null; return go();
     case 'cats-open': ui.catOpen = ui.catOpen === d.uid ? null : d.uid; return go();
@@ -2311,8 +2473,8 @@ document.addEventListener('click', async e => {
       const n1 = $('#ops-new').value, n2 = $('#ops-new2').value; if (n1.length < 4 || n1 !== n2) return toast('The new password must be at least 4 characters and match.');
       const h = await sha256(PIN_SALT + n1); await saveCfg(c => { c.opsHash = h; }); toast('Operations head password changed.'); return go();
     }
-    case 'base-sec-add': { if (!isUnlocked()) return toast('Unlock with the director PIN first.'); const s = ($('#bsec-' + d.uid) || {}).value; if (!s) return; await updRec('base:' + d.uid, b => { b.prod = b.prod || {}; b.prod[s] = { heads: 1, salary: 50000 }; }); return go(); }
-    case 'base-sec-del': if (!isUnlocked()) return toast('Unlock with the director PIN first.'); if (!await askConfirm(`Remove ${secById(d.k).name} from ${unitById(d.uid).name}?`)) return; await updRec('base:' + d.uid, b => { delete (b.prod || {})[d.k]; }); return go();
+    case 'base-sec-add': { if (!isOps()) return toast(online() ? 'Base figures: operations head and directors only.' : 'Unlock with the operations head password or director PIN first.'); const s = ($('#bsec-' + d.uid) || {}).value; if (!s) return; await updRec('base:' + d.uid, b => { b.prod = b.prod || {}; b.prod[s] = { heads: 1, salary: 50000 }; }); return go(); }
+    case 'base-sec-del': if (!isOps()) return toast(online() ? 'Base figures: operations head and directors only.' : 'Unlock with the operations head password or director PIN first.'); if (!await askConfirm(`Remove ${secById(d.k).name} from ${unitById(d.uid).name}?`)) return; await updRec('base:' + d.uid, b => { delete (b.prod || {})[d.k]; }); return go();
     case 'psec-add': { if (!isUnlocked()) return toast('Unlock with the director PIN first.'); const uid = ($('#psec-' + d.sec) || {}).value; if (!uid) return; await updRec('base:' + uid, b => { b.prod = b.prod || {}; b.prod[d.sec] = { heads: 1, salary: 50000 }; }); toast(`${secById(d.sec).name} added at ${unitById(uid).name}: enter its people and pay.`); return go(); }
     case 'pin-change': {
       const o = $('#pin-old').value, n1 = $('#pin-new').value, n2 = $('#pin-new2').value;
@@ -2322,6 +2484,12 @@ document.addEventListener('click', async e => {
     }
     case 'backup': { const blob = new Blob([JSON.stringify({ app: 'salgado-planner', at: new Date().toISOString(), data: Object.fromEntries(Object.entries(Store.data).filter(([k]) => !k.startsWith('bak:'))) }, null, 1)], { type: 'application/json' }); const url = URL.createObjectURL(blob); const el = document.createElement('a'); el.href = url; el.download = `salgado-planner-backup-${todayStr()}.json`; document.body.appendChild(el); el.click(); el.remove(); setTimeout(() => URL.revokeObjectURL(url), 2000); return; }
     case 'dl-old': { const b = Store.get('bak:v8'); if (!b) return toast('No old copy kept.'); const blob = new Blob([JSON.stringify({ app: 'salgado-planner', at: b.at, data: b.data })], { type: 'application/json' }); const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'salgado-planner-before-v9.json'; a.click(); return; }
+    case 'user-add': { const email = ($('#nu-email').value || '').trim().toLowerCase(), name = ($('#nu-name').value || '').trim(), role = $('#nu-role').value;
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return toast('Enter a valid email address.');
+      return usersCall('/rest/v1/app_users', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' }, body: JSON.stringify([{ email, name, role }]) }, `${email} added as ${ROLE_NAME[role]}.`); }
+    case 'user-del': if (!await askConfirm(`Remove ${d.email}? They lose access straight away.`)) return; return usersCall(`/rest/v1/app_users?email=eq.${encodeURIComponent(d.email)}`, { method: 'DELETE' }, `${d.email} removed.`);
+    case 'mypw': { const a = $('#mypw-1').value, b = $('#mypw-2').value; if (a.length < 8 || a !== b) return toast('The new password must be at least 8 characters and match.');
+      try { await Store.api('/auth/v1/user', { method: 'PUT', body: JSON.stringify({ password: a }) }); $('#mypw-1').value = $('#mypw-2').value = ''; toast('Password changed.'); } catch (e) { toast('Not changed: ' + e.message.replace(/^\d+ /, '').slice(0, 120)); } return; }
     case 'sample': if (!await needUnlock('Loading sample data replaces the current set-up.')) return; if (!await askConfirm('Replace everything with the sample data?')) return; { const sd = await sampleData(CFG().pinHash); sd.config.opsHash = CFG().opsHash; await Store.replaceAll(sd); await Store.del('migr:v9'); await migrateV9(); await Store.del('bak:v8'); await saveCfg(c => { c.disc = Object.fromEntries(c.regions.filter(r => r.kind !== 'restaurants').map(r => [r.id, Object.fromEntries(catsOfKind('bakery').map(k => [k.id, 30]))])); }); } toast('Sample data loaded.'); ui.scope = { kind: 'group' }; return go();
     case 'clear-all': if (!await needUnlock('Clearing all data needs the director PIN.')) return; if (!await askConfirm('Delete ALL data: structure, base figures, plans, budgets, actuals and tasks? Download a backup first.')) return; { const nc = defaultConfig(CFG().pinHash); nc.opsHash = CFG().opsHash; await Store.replaceAll({ config: nc }); } ui.scope = { kind: 'group' }; toast('All data cleared.'); return go();
   }
@@ -2380,13 +2548,13 @@ async function setPriceInfl(rid, ym, kind, k, v) {
 }
 // Manager salaries: rupees a month, director only.
 async function setPay(u, ym, k, v) {
-  if (!isUnlocked()) return toast('Manager salaries need the director PIN.');
+  if (!canSeePay() || !payOn()) return toast('Switch on "Show manager pay" first (directors and the operations head).');
   v = Math.max(0, Math.round(v)); const before = planInputs(u, ym)[k + 'Rs'];
   await updPlan(u, ym, p => { p.pay = p.pay || {}; p.pay[k] = v; });
   await logChange(u, ym, 'pay.' + k, k === 'bm' ? 'Branch manager salary' : 'Regional manager salary', money(before), money(v)); render();
 }
 async function setRegPay(rid, ym, v) {
-  if (!isUnlocked()) return toast('Manager salaries need the director PIN.');
+  if (!canSeePay() || !payOn()) return toast('Switch on "Show manager pay" first (directors and the operations head).');
   v = Math.max(0, Math.round(v)); await updRec('planR:' + rid, r => { r.m = r.m || {}; r.m[ym] = r.m[ym] || {}; r.m[ym].pay = { ...(r.m[ym].pay || {}), rmSal: v }; }, { m: {} }); render();
 }
 async function setAdj(u, ym, k, v) {
@@ -2418,6 +2586,8 @@ document.addEventListener('change', async e => {
     case 'per': { const p = { ...perGet(d.key) }; p[d.f] = d.f === 'n' ? +val : val; ui.per[d.key] = p; if (d.key === 'var' || d.key === 'wi') { /* keep */ } return render(); }
     case 'showcats': ui.showCats = el.checked; return render();
     case 'varrep': ui.varRep = +val; return render();
+    case 'rankby': ui.rankBy = val; return render();
+    case 'user-role': return usersCall(`/rest/v1/app_users?email=eq.${encodeURIComponent(d.email)}`, { method: 'PATCH', body: JSON.stringify({ role: val }) }, `${d.email} is now ${ROLE_NAME[val]}.`);
     case 'varsep': ui.varSep = el.checked; return render();
     case 'actperiod': ui.actPeriod = val; return render();
     case 'basesel': ui.baseSel = val; return render();
@@ -2481,13 +2651,13 @@ document.addEventListener('change', async e => {
     case 'unit-cat': { if (!isUnlocked()) return render(); ui.catEdit = ui.catEdit || {}; const set = ui.catEdit[d.uid] || (ui.catEdit[d.uid] = new Set(unitById(d.uid).cats)); if (el.checked) set.add(d.k); else set.delete(d.k); const n = document.getElementById('catn-' + d.uid); if (n) n.textContent = `${set.size} ticked · not saved yet`; return; }
     case 'type-cat': { if (!isUnlocked()) return render(); await saveCfg(c => { const t = c.sections.find(x => x.id === d.sec); t.cats = t.cats || []; t.cats = el.checked ? [...new Set([...t.cats, d.k])] : t.cats.filter(k => k !== d.k); }); return render(); }
     case 'run-type': {
-      if (!isUnlocked()) return render();
+      if (!isOps()) return render();
       const u = unitById(d.uid), b = clone(Store.get('base:' + u.id) || {});
       b.prod = b.prod || {}; if (el.checked) b.prod[d.k] = b.prod[d.k] || { cost: 50000, sen: 0, jun: 1 }; else { if (!await askConfirm(`Stop running ${secById(d.k).name} at ${u.name}? Its people and pay are removed.`)) return render(); delete b.prod[d.k]; }
       await Store.set('base:' + u.id, b); return render();
     }
     case 'base-src': {
-      if (!isUnlocked()) return render();
+      if (!isOps()) return render();
       await updRec('base:' + d.uid, b => { b.src = b.src || {}; b.src[d.k] = val; (b.small || []).forEach(x => { x.cats = (x.cats || []).filter(c => c !== d.k); if (val === 'sm:' + x.id) x.cats.push(d.k); }); });
       return render();
     }
@@ -2496,10 +2666,10 @@ document.addEventListener('change', async e => {
       setPath(n, d.f, v); if (d.f === 'rid') n.src = {}; return render();
     }
     case 'no-cat': { const n = ui.no; n.cats = el.checked ? [...new Set([...n.cats, d.k])] : n.cats.filter(k => k !== d.k); return render(); }
-    case 'small-f': { if (!isUnlocked()) return render(); await updRec('base:' + d.uid, b => { const x = (b.small || [])[+d.i]; if (x) x[d.f] = val; }); return render(); }
+    case 'small-f': { if (!isOps()) return render(); await updRec('base:' + d.uid, b => { const x = (b.small || [])[+d.i]; if (x) x[d.f] = val; }); return render(); }
     case 'sec-cat': { if (!isUnlocked()) return render(); ui.secEdit = ui.secEdit || Object.fromEntries(catsOfKind('bakery').map(k => [k.id, k.section || ''])); if (el.checked) ui.secEdit[d.k] = d.sec; else if (ui.secEdit[d.k] === d.sec) ui.secEdit[d.k] = ''; return render(); }
     case 'base': {
-      if (!isUnlocked()) { toast('Unlock with the PIN first.'); return render(); }
+      if (!isOps()) { toast(online() ? 'Base figures: operations head and directors only.' : 'Unlock with the operations head password or director PIN first.'); return render(); }
       const v = val.trim() === '' ? undefined : num(val); await updRec(d.key, b => setPath(b, d.path, v)); return render();
     }
     case 'restore': {
@@ -2606,6 +2776,11 @@ async function migrateV9() {
 async function ensureConfig() {
   Undo.off = true;
   try {
+    if (online() && !isUnlocked()) { // only directors write set-up or update stored data to a new version; others just read
+      if (CFG()) { const c = clone(CFG()); if (upgradeConfig(c)) { Store.data.config = c; Store.bump(); } }
+      if (!CFG() || num(CFG().ver) < 9) toast('A director needs to open the planner once to set it up or bring the data up to date.');
+      return;
+    }
     if (!CFG()) await Store.set('config', { ...defaultConfig(await sha256(PIN_SALT + DEFAULT_PIN)), ver: 9 });
     if (await migrateV9()) toast('Your data was converted to the new version. A full copy of the old data is kept; see Set-up › Settings for the before/after check.');
     const c = clone(CFG()); let ch = upgradeConfig(c);
@@ -2615,6 +2790,8 @@ async function ensureConfig() {
 }
 async function startRemote() {
   Store.mode = 'remote'; render();
+  await Store.fetchRole(); if (!Store.session) return render();
+  if (!Store.session.role && !Store.session.legacy) return render();
   try { await Store.loadRemote(); } catch (e) { if (/401|JWT/.test(e.message)) { Store.saveSession(null); return render(); } Store.error = 'Could not load: ' + e.message; }
   await ensureConfig(); render();
   clearInterval(startRemote.t); startRemote.t = setInterval(() => Store.poll(), 30000);
