@@ -193,6 +193,11 @@ input:disabled, select:disabled { background: var(--surface-2); color: var(--mut
   .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .grid2 { grid-template-columns: minmax(0, 1fr); }
 }
+
+.btn.unsaved { background: #b3261e; color: #fff; border-color: #b3261e; font-weight: 700; animation: pulse 2s infinite; }
+@keyframes pulse { 50% { opacity: .75; } }
+.btn.warnbtn { background: #fff4d6; border-color: #e0a800; }
+.savestate { white-space: nowrap; }
 </style></head><body><div id="app"></div><script>
 'use strict';
 /* =====================================================================
@@ -260,8 +265,37 @@ const Store = {
   async del(k) { Undo.record(k, this.data[k]); delete this.data[k]; this.bump(); return this.persist(k, null); },
   async persist(k, v) {
     if (this.mode === 'local') { try { localStorage.setItem('sgp-db', JSON.stringify(this.data)); } catch (e) { toast('Could not save on this computer (storage full or blocked).'); return false; } return true; }
-    return this.push([{ key: k, value: v }]);
+    this.queue(k, v); return this.flush();
   },
+  // ---- Changes not yet saved to the shared database ("outbox") ----
+  // Every change waits here (also kept on this computer, so a closed tab or a reload doesn't lose it) until the database
+  // confirms it. If the connection drops, it keeps trying; the header shows how many changes are not saved.
+  outbox: new Map(), flushing: null,
+  outboxKey() { return 'sgp-outbox:' + ((this.session && this.session.user) || ''); },
+  saveOutbox() { try { if (this.outbox.size) localStorage.setItem(this.outboxKey(), JSON.stringify([...this.outbox])); else localStorage.removeItem(this.outboxKey()); } catch (e) { /* ignore */ } },
+  loadOutbox() { try { this.outbox = new Map(JSON.parse(localStorage.getItem(this.outboxKey()) || '[]')); } catch (e) { this.outbox = new Map(); } },
+  queue(k, v) { this.outbox.delete(k); this.outbox.set(k, v); this.saveOutbox(); this.onChange && this.onChange('sync'); },
+  unsaved() { return this.outbox.size; },
+  async flush() {
+    if (this.flushing) { await this.flushing; if (!this.outbox.size) return true; }
+    this.flushing = (async () => {
+      let ok = true;
+      while (this.outbox.size) {
+        const batch = [...this.outbox].slice(0, 200).map(([key, value]) => ({ key, value }));
+        const r = await this.push(batch);
+        if (r === 'refused' && batch.length > 1) { // one of them was refused: send one at a time so the others still go through
+          for (const row of batch) { const r1 = await this.push([row]); if (r1 === true || r1 === 'refused') this.done(row); else { ok = false; break; } }
+          if (!ok) break; continue;
+        }
+        if (r === true || r === 'refused') batch.forEach(row => this.done(row)); else { ok = false; break; }
+      }
+      this.saveOutbox(); this.onChange && this.onChange('sync'); return ok;
+    })();
+    try { return await this.flushing; } finally { this.flushing = null; }
+  },
+  done(row) { if (this.outbox.has(row.key) && JSON.stringify(this.outbox.get(row.key)) === JSON.stringify(row.value)) this.outbox.delete(row.key); },
+  // After a restart: put unsaved changes back over what the database sent, then try to save them.
+  applyOutbox() { this.loadOutbox(); if (!this.outbox.size) return; for (const [k, v] of this.outbox) { if (v === null) delete this.data[k]; else this.data[k] = v; } this.bump(); this.flush(); },
   loadLocal() { try { this.data = JSON.parse(localStorage.getItem('sgp-db') || '{}') || {}; } catch (e) { this.data = {}; } this.bump(); },
   // ---- Supabase ----
   hdr(extra = {}) { return { apikey: SUPABASE_KEY, ...(this.session ? { Authorization: 'Bearer ' + this.session.access_token } : {}), 'Content-Type': 'application/json', ...extra }; },
@@ -312,8 +346,11 @@ const Store = {
       } finally { rows.forEach(r => { if (!--this.inflight[r.key]) delete this.inflight[r.key]; }); }
       return true;
     } catch (e) {
-      if (/^40[13] |42501|Not allowed/.test(e.message)) { toast('Not allowed for your role: the change was not saved and has been undone.'); this.reload(rows.map(r => r.key)); return false; }
-      this.error = 'Not saved: ' + e.message; toast('Could not save to the shared database. Check the internet connection and try again.'); return false;
+      if (/^40[13] |42501|Not allowed/.test(e.message)) {
+        if (rows.length === 1) { toast('Not allowed for your role: the change was not saved and has been undone.'); this.reload(rows.map(r => r.key)); } // a batch is retried one by one, so only the refused change is undone
+        return 'refused';
+      }
+      this.error = 'Not saved: ' + e.message; return false;
     }
     finally { this.pending--; this.onChange && this.onChange('sync'); }
   },
@@ -333,7 +370,7 @@ const Store = {
       const r = await this.api(`/rest/v1/kv?select=key,value,updated_at&updated_at=gt.${encodeURIComponent(this.lastSync)}&order=updated_at`);
       const rows = await r.json(); if (!rows.length) return;
       // Skip a row for a key we are still saving, or an older copy of something we saved since (it would undo our change on screen).
-      rows.forEach(x => { if (x.updated_at > this.lastSync) this.lastSync = x.updated_at; if (this.inflight[x.key] || (this.mine[x.key] && x.updated_at <= this.mine[x.key])) return; if (x.value === null) delete this.data[x.key]; else this.data[x.key] = x.value; });
+      rows.forEach(x => { if (x.updated_at > this.lastSync) this.lastSync = x.updated_at; if (this.inflight[x.key] || this.outbox.has(x.key) || (this.mine[x.key] && x.updated_at <= this.mine[x.key])) return; if (x.value === null) delete this.data[x.key]; else this.data[x.key] = x.value; });
       this.bump(); this.onChange && this.onChange('remote');
     } catch (e) { this.error = 'Connection problem: ' + e.message; this.onChange && this.onChange('sync'); }
   },
@@ -1174,7 +1211,7 @@ function perPicker(key, label) {
 }
 const TABS = [['overview', 'Overview'], ['planner', 'Monthly planner'], ['decisions', 'Decisions & actions'], ['budgets', 'Budgets'], ['actuals', 'Actuals'], ['variance', 'Variance analysis'], ['ranking', 'Branch ranking'],
   ['incentives', 'Incentives & bonuses', 'Phase 2'], ['incscen', 'Scenarios for incentives', 'Phase 2'], ['taskeff', 'Task efficiency', 'Phase 2'], ['vat', 'VAT readiness', 'later']];
-const SETUP = [['users', 'Users and roles'], ['structure', 'Group structure'], ['split', 'Regional cost distribution'], ['disc', 'Transfer discounts'], ['tax', 'Tax'], ['bench', 'Benchmark ratios & categories'], ['base', 'Base figures (today)'], ['settings', 'Settings, backup & PIN']];
+const SETUP = [['users', 'Users and roles'], ['history', 'History of changes'], ['structure', 'Group structure'], ['split', 'Regional cost distribution'], ['disc', 'Transfer discounts'], ['tax', 'Tax'], ['bench', 'Benchmark ratios & categories'], ['base', 'Base figures (today)'], ['settings', 'Settings, backup & PIN']];
 
 // Who may do what. Online (shared database): each person signs in with their own account, and their role comes from
 // the database, which also enforces it. Demo mode (this computer only): the director PIN and operations head password.
@@ -1321,13 +1358,19 @@ function loginHtml() {
 
 function headerHtml() {
   const ms = selectableMonths(), sync = Store.mode === 'local' ? '<span class="pill warn" title="Data is saved in this browser only. Host the planner to share it.">Demo mode · this computer only</span>'
-    : `<span><span class="dot ${Store.error ? 'err' : Store.pending ? 'busy' : ''}"></span> ${Store.error ? esc(Store.error) : Store.pending ? 'Saving…' : 'Saved'}</span>`;
+    : syncHtml();
   const title = ui.setup ? 'Set-up · ' + (SETUP.find(s => s[0] === ui.setup) || ['', ''])[1] : scopeName(ui.scope);
   return `<header class="top"><div class="bar"><h1>Salgado Budget Planner</h1>
     <button class="menu-btn" data-act="menu" aria-expanded="${ui.menu}">☰ ${esc(title)} ▾</button>
     ${ui.setup ? '<button class="btn" data-act="leave-setup">← Back to the planner</button>' : `<label class="note">Month <select id="hdr-ym" data-ch="ym">${ms.map(m => `<option value="${m}"${m === ui.ym ? ' selected' : ''}>${monthLabel(m)}</option>`).join('')}</select></label>`}
     <span class="sync">${sync}<button class="btn sm" data-act="undo" ${Undo.size() ? '' : 'disabled'} title="${esc(Undo.label())}">↶ Undo</button>${canSeePay() ? `<button class="btn sm${payOn() ? ' warnbtn' : ''}" data-act="showpay" title="Branch manager and regional manager salaries shown separately on your screen only (never in prints or Excel); switches off by itself after 30 minutes">${payOn() ? '👁 Manager pay shown · hide' : '👁 Show manager pay'}</button>` : ''}${online() ? `<span class="pill" title="${esc((Store.session || {}).user || '')}">${esc(ROLE_NAME[myRole()] || 'No role')}</span><button class="btn sm" data-act="signout">Sign out</button>` : `<button class="lockbtn${isOps() ? ' open' : ''}" data-act="${isOps() ? 'lock' : 'unlock'}">${isOps() ? `🔓 ${ui.role === 'director' ? 'Director' : 'Operations head'} · lock now` : '🔒 Locked'}</button>`}</span></div>
     ${ui.setup ? '' : kpiHtml() + `<nav class="tabs" role="tablist">${TABS.map(([id, l, later]) => `<button role="tab" data-act="tab" data-id="${id}" aria-selected="${ui.tab === id}">${esc(l)}${later ? `<span class="later">${later}</span>` : ''}</button>`).join('')}</nav>`}</header>`;
+}
+// Save state in the header. Unsaved changes are shown in red until the database confirms them.
+function syncHtml() {
+  const n = Store.unsaved();
+  if (n) return `<button class="btn sm unsaved" data-act="flush" title="These changes are kept on this computer and sent again automatically every 15 seconds. Don't close this tab until they are saved.">⚠ ${n} change${n > 1 ? 's' : ''} not saved · retry now</button>`;
+  return `<span class="savestate"><span class="dot ${Store.pending ? 'busy' : ''}"></span> ${Store.pending ? 'Saving…' : 'Saved'}</span>`;
 }
 function kpiHtml() {
   const ym = ui.ym, B = scopeL(ui.scope, ym, 'bp'), A = scopeL(ui.scope, ym, 'actual'), meta = actualMeta(ui.scope, ym), b = currentBudget(), BL = A ? scopeL(ui.scope, ym, 'bp', reportedSet(ui.scope, ym)) : null, bw = inBudget(ym) ? 'Budgeted' : 'Planned';
@@ -1779,7 +1822,7 @@ VIEWS.budgets = {
     const kindOf = m => inB(m) ? 'budget' : 'plan';
     const Ls = ms.map(m => scopeL(sc, m, kindOf(m))), T = sumL(Ls.filter(Boolean));
     const mixed = b && ms.some(m => !inB(m)), same = b && ms.length === b.months.length && ms.every(inB);
-    const head = `<div class="card"><header><div><h2>${same ? 'Budget' : b && !mixed ? 'Budget' : b && ms.some(inB) ? 'Budget and plan' : 'Plan'} · ${perLabel('bud')}</h2><p class="note">${b ? `Approved budget: <b>${esc(b.name)}</b> (${monthLabel(b.months[0])} – ${monthLabel(b.months[b.months.length - 1])}), approved ${fmtDate(b.approvedAt)}, locked. ` : 'No approved budget yet: below is the Monthly plan for the chosen months. '}${esc(scopeName(sc))}.</p></div>
+    const head = `<div class="card"><header><div><h2>${same ? 'Budget' : b && !mixed ? 'Budget' : b && ms.some(inB) ? 'Budget and plan' : 'Plan'} · ${perLabel('bud')}</h2><p class="note">${b ? `Approved budget: <b>${esc(b.name)}</b> (${monthLabel(b.months[0])} – ${monthLabel(b.months[b.months.length - 1])}), approved ${fmtDate(b.approvedAt)}${b.approvedBy ? ' by ' + esc(b.approvedBy) : ''}, locked. ` : 'No approved budget yet: below is the Monthly plan for the chosen months. '}${esc(scopeName(sc))}.</p></div>
       <div class="btns">${online() && !isOps() ? '<span class="note">Budgets are approved by the operations head or a director.</span>' : same ? '<button class="btn" data-act="approve">Approve a new budget</button>' : `<button class="btn primary" data-act="approve">${b ? 'Replace the budget with the plan for ' : 'Approve the plan as the budget for '}${perLabel('bud')}</button>`}</div></header>
       ${mixed ? `<div class="callout warn">Months outside the approved budget (${ms.filter(m => !inB(m)).map(monthLabel).join(', ')}) show the plan.</div>` : ''}
       <p class="note">Branch manager pay is inside branch overheads, regional manager pay inside back office staff, chef pay inside production staff.</p></div>`;
@@ -2096,7 +2139,64 @@ async function usersCall(path, opts, ok) {
   try { await Store.api(path, opts); toast(ok); } catch (e) { toast(/at least one director/.test(e.message) ? 'There must always be at least one director.' : 'Not saved: ' + e.message.replace(/^\d+ /, '').slice(0, 120)); }
   ui.usersLoaded = false; render();
 }
+// ---------- History of changes (online; directors and the operations head) ----------
+const fmtWhen = ts => { const d = new Date(ts); return `${fmtDate(ts.slice(0, 10))} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
+function describeKey(k) {
+  const p = k.split(':'), un = id => (unitById(id) || { name: id }).name, rn = id => (regionById(id) || { name: id }).name;
+  if (k === 'config') return 'Set-up (structure, discounts, benchmarks, plan period, approved budget)';
+  if (p[0] === 'base') return 'Base figures · ' + un(p[1]);
+  if (p[0] === 'baseR') return 'Base figures · ' + rn(p[1]) + ' regional costs';
+  if (p[0] === 'plan') return 'Plan · ' + un(p[1]);
+  if (p[0] === 'planR') return 'Plan · ' + rn(p[1]) + ' (prices and regional costs)';
+  if (p[0] === 'budget') { const b = Store.get(k); return 'Budget · ' + (b ? b.name : p[1]); }
+  if (p[0] === 'act') return 'Actuals · ' + un(p[1]) + ' · ' + (p[2] === 'm' ? monthLabel(p[3]) : 'week of ' + fmtDate(p[3]));
+  if (p[0] === 'actR') return 'Actuals · ' + rn(p[1]) + ' regional costs · ' + (p[2] === 'm' ? monthLabel(p[3]) : 'week of ' + fmtDate(p[3]));
+  if (p[0] === 'task' || p[0] === 'taskdel') return 'Decisions & actions · event';
+  if (p[0] === 'dec') return 'Decisions & actions · change note';
+  if (k === 'owners') return 'Decisions & actions · owners';
+  if (p[0] === 'inc') return 'Incentives';
+  return k;
+}
+const HIST_AREAS = [['', 'Everything'], ['config', 'Set-up'], ['base', 'Base figures'], ['plan', 'Plans'], ['budget', 'Budgets'], ['act', 'Actuals'], ['task', 'Decisions & actions']];
+async function loadHistory() {
+  const h = ui.hist = ui.hist || {}, to = h.to || todayStr(), from = h.from || ymAdd(thisYm(), -1) + '-01';
+  const t0 = new Date(from + 'T00:00:00').toISOString(), t1 = new Date(to + 'T23:59:59.999').toISOString(); // the days as on this computer's clock
+  let q = `/rest/v1/kv_history?select=id,key,changed_by,changed_at&order=changed_at.desc&limit=300&and=(changed_at.gte.${t0},changed_at.lte.${t1})`;
+  if (h.who) q += `&changed_by=eq.${encodeURIComponent(h.who)}`;
+  if (h.area === 'config') q += '&key=eq.config'; else if (h.area) q += `&key=like.${encodeURIComponent(h.area)}*`;
+  try { h.rows = await (await Store.api(q)).json(); h.err = ''; } catch (e) { h.rows = []; h.err = /does not exist|PGRST20|404/.test(e.message) ? 'The history is switched on by the step 2 database script (supabase-history.sql). It has not been run yet.' : e.message; }
+  h.loaded = true; render();
+}
+// What changed in one save: the record before it, against the record after it (the next save, or today's record).
+async function histDiff(x) {
+  const old = (await (await Store.api(`/rest/v1/kv_history?select=old_value&id=eq.${x.id}`)).json())[0].old_value;
+  const nx = (await (await Store.api(`/rest/v1/kv_history?select=old_value&key=eq.${encodeURIComponent(x.key)}&id=gt.${x.id}&order=id.asc&limit=1`)).json())[0];
+  const now = nx ? nx.old_value : ((await (await Store.api(`/rest/v1/kv?select=value&key=eq.${encodeURIComponent(x.key)}`)).json())[0] || { value: null }).value; // from the database, not this computer's copy
+  x.old_value = old;
+  const flat = (o, pre = '', out = {}) => { if (o && typeof o === 'object' && !Array.isArray(o)) { for (const [k, v] of Object.entries(o)) flat(v, pre ? pre + '.' + k : k, out); } else out[pre] = Array.isArray(o) ? JSON.stringify(o).slice(0, 120) : o; return out; };
+  const a = flat(old), b = flat(now), keys = [...new Set([...Object.keys(a), ...Object.keys(b)])].filter(k => JSON.stringify(a[k]) !== JSON.stringify(b[k])).sort();
+  return { created: old == null, removed: now == null, lines: keys.map(k => [k, a[k], b[k]]) };
+}
+const histPath = p => p.split('.').map(t => /^\d{4}-\d{2}$/.test(t) ? monthLabel(t) : (CFG().cats.find(c => c.id === t) || {}).name || (unitById(t) || {}).name || t).join(' › ');
+const histVal = v => v == null ? '—' : typeof v === 'number' ? full(v) : esc(String(v)).slice(0, 80);
 const SETUP_VIEWS = {
+  history() {
+    if (!online()) return `<div class="card"><h2>History of changes</h2><p class="note">The history is kept by the shared database, so it appears once the planner is connected and people sign in with their own accounts.</p></div>`;
+    if (!isOps()) return `<div class="card"><h2>History of changes</h2><p class="note">Only directors and the operations head can see the history.</p></div>`;
+    const h = ui.hist = ui.hist || {}; if (!h.loaded) { loadHistory(); return '<div class="card"><h2>History of changes</h2><p class="note">Loading…</p></div>'; }
+    const who = [...new Set((h.rows || []).map(x => x.changed_by).concat(h.who ? [h.who] : []))].filter(Boolean).sort();
+    return `<div class="card"><h2>History of changes</h2><p class="note">Every save is kept with who made it and when, and nobody can change this list. Open a line to see exactly what changed${isUnlocked() ? '; a director can put a record back to how it was before that change' : ''}.</p>
+      <div class="form" style="max-width:980px"><label class="fld"><span>From</span><input type="date" class="txt" id="hf-from" data-ch="hist-f" data-f="from" value="${h.from || ymAdd(thisYm(), -1) + '-01'}"></label><label class="fld"><span>To</span><input type="date" class="txt" id="hf-to" data-ch="hist-f" data-f="to" value="${h.to || todayStr()}"></label>
+        <label class="fld"><span>Area</span><select id="hf-area" data-ch="hist-f" data-f="area">${HIST_AREAS.map(([v, l]) => `<option value="${v}"${(h.area || '') === v ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
+        <label class="fld"><span>Person</span><select id="hf-who" data-ch="hist-f" data-f="who"><option value="">Everyone</option>${who.map(w => `<option${h.who === w ? ' selected' : ''}>${esc(w)}</option>`).join('')}</select></label></div>
+      ${h.err ? `<p class="callout warn">${esc(h.err)}</p>` : ''}</div>
+      <div class="card"><div class="tw"><table class="zebra"><thead><tr><th class="l">When</th><th class="l">Who</th><th class="l">What</th><th></th></tr></thead><tbody>
+      ${(h.rows || []).map(x => `<tr><td class="l" style="white-space:nowrap">${fmtWhen(x.changed_at)}</td><td class="l">${esc(x.changed_by || '')}</td><td class="l">${esc(describeKey(x.key))}</td><td><button class="btn sm" data-act="hist-open" data-id="${x.id}">${h.open === x.id ? 'Hide' : 'What changed'}</button></td></tr>
+        ${h.open === x.id ? `<tr><td colspan="4" class="l">${!h.diff ? '<span class="note">Loading…</span>' : `${h.diff.created ? '<p class="note">This save created the record.</p>' : ''}${h.diff.removed ? '<p class="note">The record has since been removed.</p>' : ''}
+          <table style="margin:4px 0"><thead><tr><th class="l">Item</th><th>Before</th><th>After</th></tr></thead><tbody>${h.diff.lines.slice(0, 60).map(([p, a, b]) => `<tr><td class="l">${esc(histPath(p))}</td><td>${histVal(a)}</td><td>${histVal(b)}</td></tr>`).join('') || '<tr><td colspan="3" class="note">No differences.</td></tr>'}</tbody></table>${h.diff.lines.length > 60 ? `<p class="note">…and ${h.diff.lines.length - 60} more.</p>` : ''}
+          ${isUnlocked() ? `<button class="btn sm" data-act="hist-restore" data-id="${x.id}">Put back to before this change</button>` : ''}`}</td></tr>` : ''}`).join('') || '<tr><td colspan="4" class="note">No changes in this period.</td></tr>'}</tbody></table></div>
+      ${(h.rows || []).length === 300 ? '<p class="note">Showing the latest 300; narrow the dates, area or person to see older ones.</p>' : ''}</div>`;
+  },
   users() {
     if (!online()) return `<div class="card"><h2>Users and roles</h2><p class="note">Each person's own sign-in and role apply when the planner is connected to the shared database. In demo mode (this computer only), the director PIN and operations head password are used instead.</p></div>`;
     if (!ui.usersLoaded) { loadUsers(); return '<div class="card"><h2>Users and roles</h2><p class="note">Loading…</p></div>'; }
@@ -2375,7 +2475,7 @@ document.addEventListener('click', async e => {
     case 'tab': ui.tab = d.id; return go();
     case 'unlock': if (online()) return noRight('unlock (your sign-in decides what you can do)'); await askPin(d.level === 'director' ? 'Set-up needs the director PIN.' : 'Enter the director PIN or the operations head password.', d.level || 'ops'); return go();
     case 'lock': ui.unlockUntil = 0; ui.role = null; return go();
-    case 'signout': Store.saveSession(null); Store.data = {}; Store.bump(); ui.showPay = false; return go();
+    case 'signout': if (Store.unsaved() && !await askConfirm(`${Store.unsaved()} change(s) are not saved yet. Sign out anyway? They stay on this computer and are sent the next time you sign in here.`)) return; Store.saveSession(null); Store.data = {}; Store.bump(); ui.showPay = false; return go();
     case 'planym': ui.planToday = d.v === 'today'; if (d.v !== 'today') { ui.ym = d.v; ui.per.var = null; ui.per.wi = null; } return go();
     case 'menu-region': ui.menuRegion = ui.menuRegion === d.id ? null : d.id; return go();
     case 'export': return doExport(d.kind);
@@ -2439,15 +2539,16 @@ document.addEventListener('click', async e => {
       if (!await needOps(b ? 'Replacing the approved budget needs the operations head password or the director PIN.' : 'Approving the budget needs the operations head password or the director PIN.')) return;
       const ms = perMonths('bud'), fy = ms.length === 1 ? monthLabel(ms[0]) : `${monthLabel(ms[0])} – ${monthLabel(ms[ms.length - 1])}`;
       const name = await askText(b ? 'Name for the new budget' : 'Name for the budget', `Budget ${fy}${b ? ' (revised)' : ''}`); if (name == null) return;
-      const id = newId(); await Store.set('budget:' + id, snapshotBudget(name.trim() || `Budget ${fy}`, ms)); await saveCfg(c => { c.budgetId = id; }); ui.per.bud = null;
+      const id = newId(); await Store.set('budget:' + id, { ...snapshotBudget(name.trim() || `Budget ${fy}`, ms), approvedBy: Store.session ? Store.session.user : (ui.role === 'ops' ? 'Operations head' : 'Director') }); await saveCfg(c => { c.budgetId = id; }); ui.per.bud = null;
       toast('Budget approved and locked.'); return go();
     }
     case 'print-budget': return withFolded(printBudget);
     case 'print-var': return withFolded(printVariance);
     // Actuals
+    case 'flush': { const ok = await Store.flush(); toast(ok ? 'All changes saved.' : 'Still not saved: no connection to the database. They are kept on this computer and will be sent again.'); return go(); }
     case 'act-submit': {
       if (!await askConfirm('Submit and lock this month? Only a director can unlock it.')) return;
-      await updRec(d.key, r => { r.v = r.v || {}; r.submitted = true; r.submittedAt = todayStr(); }, { v: {} }); toast('Month submitted and locked.'); return go();
+      await updRec(d.key, r => { r.v = r.v || {}; r.submitted = true; r.submittedAt = todayStr(); r.submittedBy = Store.session ? Store.session.user : ''; }, { v: {} }); toast('Month submitted and locked.'); return go();
     }
     case 'act-unlock': if (!await needOps('Unlocking a submitted month needs the operations head password or the director PIN.')) return; await updRec(d.key, r => { r.submitted = false; }); toast('Month unlocked.'); return go();
     // Set-up
@@ -2490,6 +2591,12 @@ document.addEventListener('click', async e => {
     case 'user-del': if (!await askConfirm(`Remove ${d.email}? They lose access straight away.`)) return; return usersCall(`/rest/v1/app_users?email=eq.${encodeURIComponent(d.email)}`, { method: 'DELETE' }, `${d.email} removed.`);
     case 'mypw': { const a = $('#mypw-1').value, b = $('#mypw-2').value; if (a.length < 8 || a !== b) return toast('The new password must be at least 8 characters and match.');
       try { await Store.api('/auth/v1/user', { method: 'PUT', body: JSON.stringify({ password: a }) }); $('#mypw-1').value = $('#mypw-2').value = ''; toast('Password changed.'); } catch (e) { toast('Not changed: ' + e.message.replace(/^\d+ /, '').slice(0, 120)); } return; }
+    case 'hist-load': ui.hist = { ...(ui.hist || {}), loaded: false, open: null }; return go();
+    case 'hist-open': { const h = ui.hist; if (h.open === +d.id) { h.open = null; return go(); } h.open = +d.id; h.diff = null; go(); h.diff = await histDiff(h.rows.find(x => x.id === +d.id)); return go(); }
+    case 'hist-restore': { const x = ui.hist.rows.find(r => r.id === +d.id); if (!x || !isUnlocked()) return;
+      if (!await askConfirm(`Put "${describeKey(x.key)}" back to how it was before ${x.changed_by || 'this change'} changed it on ${fmtWhen(x.changed_at)}? Everything changed in it since then is replaced. The restore is itself kept in the history.`)) return;
+      const old = x.old_value !== undefined ? x.old_value : (await (await Store.api(`/rest/v1/kv_history?select=old_value&id=eq.${x.id}`)).json())[0].old_value;
+      if (old == null) await Store.del(x.key); else await Store.set(x.key, old); toast('Restored.'); ui.hist.loaded = false; return go(); }
     case 'sample': if (!await needUnlock('Loading sample data replaces the current set-up.')) return; if (!await askConfirm('Replace everything with the sample data?')) return; { const sd = await sampleData(CFG().pinHash); sd.config.opsHash = CFG().opsHash; await Store.replaceAll(sd); await Store.del('migr:v9'); await migrateV9(); await Store.del('bak:v8'); await saveCfg(c => { c.disc = Object.fromEntries(c.regions.filter(r => r.kind !== 'restaurants').map(r => [r.id, Object.fromEntries(catsOfKind('bakery').map(k => [k.id, 30]))])); }); } toast('Sample data loaded.'); ui.scope = { kind: 'group' }; return go();
     case 'clear-all': if (!await needUnlock('Clearing all data needs the director PIN.')) return; if (!await askConfirm('Delete ALL data: structure, base figures, plans, budgets, actuals and tasks? Download a backup first.')) return; { const nc = defaultConfig(CFG().pinHash); nc.opsHash = CFG().opsHash; await Store.replaceAll({ config: nc }); } ui.scope = { kind: 'group' }; toast('All data cleared.'); return go();
   }
@@ -2587,6 +2694,7 @@ document.addEventListener('change', async e => {
     case 'showcats': ui.showCats = el.checked; return render();
     case 'varrep': ui.varRep = +val; return render();
     case 'rankby': ui.rankBy = val; return render();
+    case 'hist-f': ui.hist = { ...(ui.hist || {}), [d.f]: val, loaded: false, open: null }; return render();
     case 'user-role': return usersCall(`/rest/v1/app_users?email=eq.${encodeURIComponent(d.email)}`, { method: 'PATCH', body: JSON.stringify({ role: val }) }, `${d.email} is now ${ROLE_NAME[val]}.`);
     case 'varsep': ui.varSep = el.checked; return render();
     case 'actperiod': ui.actPeriod = val; return render();
@@ -2794,12 +2902,15 @@ async function startRemote() {
   if (!Store.session.role && !Store.session.legacy) return render();
   try { await Store.loadRemote(); } catch (e) { if (/401|JWT/.test(e.message)) { Store.saveSession(null); return render(); } Store.error = 'Could not load: ' + e.message; }
   await ensureConfig(); render();
+  Store.applyOutbox(); render();
   clearInterval(startRemote.t); startRemote.t = setInterval(() => Store.poll(), 30000);
+  clearInterval(startRemote.r); startRemote.r = setInterval(() => { if (Store.unsaved()) Store.flush(); }, 15000);
+  window.addEventListener('online', () => Store.flush());
   window.addEventListener('focus', () => Store.poll());
 }
 Store.onChange = kind => {
   if (kind === 'remote') { const a = document.activeElement; if (a && /INPUT|SELECT|TEXTAREA/.test(a.tagName) && a.closest('#app')) { Store.dirtyRender = true; return; } render(); }
-  else { const s = document.querySelector('.sync'); if (s && Store.mode === 'remote') { const dot = s.querySelector('.dot'); if (dot) { dot.className = 'dot' + (Store.error ? ' err' : Store.pending ? ' busy' : ''); dot.nextSibling.textContent = ' ' + (Store.error ? Store.error : Store.pending ? 'Saving…' : 'Saved'); } } }
+  else { const s = document.querySelector('.sync'); if (s && Store.mode === 'remote') { const cur = s.querySelector('.savestate, .unsaved'); if (cur) cur.outerHTML = syncHtml(); } }
 };
 document.addEventListener('focusout', () => setTimeout(() => { if (Store.dirtyRender && !(document.activeElement && /INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName))) { Store.dirtyRender = false; render(); } }, 100));
 async function boot() {
@@ -2807,4 +2918,6 @@ async function boot() {
   Store.mode = 'local'; Store.loadLocal(); await ensureConfig(); render();
 }
 window.addEventListener('DOMContentLoaded', boot);
+// Warn before closing the tab while changes are still waiting to be saved.
+window.addEventListener('beforeunload', e => { if (Store.mode === 'remote' && Store.unsaved()) { e.preventDefault(); e.returnValue = ''; } });
 </script></body></html>
