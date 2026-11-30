@@ -207,6 +207,39 @@ input:disabled, select:disabled { background: var(--surface-2); color: var(--mut
 tr.sel > td { box-shadow: inset 0 0 0 9999px rgba(46,125,50,.08); }
 .linkbtn { background: none; border: 0; padding: 0; color: var(--brown, #6b3e1d); text-decoration: underline; cursor: pointer; font: inherit; text-align: left; }
 .card h3 { font-size: 14px; margin: 14px 0 6px; }
+/* Incentive dashboards */
+.hb.nol { grid-template-columns: minmax(0, 1fr) 60px; } .hb { display: grid; grid-template-columns: 170px minmax(0, 1fr) 100px; gap: 8px; align-items: center; margin: 4px 0; font-size: 13px; }
+.hb-l { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .hb-v { text-align: right; font-weight: 600; }
+.hb-b { display: flex; height: 16px; background: var(--surface-2); border-radius: 4px; overflow: hidden; }
+.hb-b span { display: block; height: 100%; background: var(--s1); } .hb-b span.s { background: var(--s2); } .hb-b span.g { background: var(--good); }
+table.heat td { font-weight: 600; } .hm-g { background: var(--good-soft); color: var(--good); } .hm-a { background: var(--warn-soft); color: var(--warn); } .hm-r { background: var(--bad-soft); color: var(--bad); } .hm-n { color: var(--muted); background: var(--surface-2); }
+.cols { display: flex; gap: 10px; align-items: flex-end; overflow-x: auto; padding-top: 8px; }
+.col { min-width: 74px; text-align: center; font-size: 12px; } .col-b { height: 150px; display: flex; gap: 3px; align-items: flex-end; justify-content: center; border-bottom: 1px solid var(--line); }
+.col-b span { width: 20px; display: block; } .col-b .i { background: var(--s1); } .col-b .sv { background: var(--good); } .col-l { font-weight: 600; margin-top: 3px; } .col-v { color: var(--muted); }
+/* Staff presentations (screen and A4) */
+.pres { max-width: 780px; margin: 0 auto; color: #111; font-size: 15px; }
+.pres-top { text-align: center; border-bottom: 4px solid var(--green); padding-bottom: 10px; margin-bottom: 14px; }
+.pres-brand { font-size: 15px; letter-spacing: .3em; color: var(--brown); font-weight: 800; } .pres-t { font-size: 34px; font-weight: 900; color: var(--green); line-height: 1.1; } .pres-sub { font-size: 17px; margin-top: 4px; }
+.pres-k { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; text-align: center; } .pres-k div { background: #f3f6f2; border-radius: 8px; padding: 8px; }
+.pres-k span { display: block; font-size: 12px; color: #444; text-transform: uppercase; } .pres-k b { font-size: 22px; } .pres-k small { display: block; color: #444; }
+.pbar { position: relative; height: 26px; background: #e5e8e3; border-radius: 13px; margin: 44px 0 14px; } .pbar .fill { display: block; height: 100%; border-radius: 13px; background: #7fb2ec; }
+.pbar .mk { position: absolute; top: -6px; bottom: -6px; width: 3px; background: #111; } .pbar .mk.tgt { background: var(--green); }
+.pbar .mk b { position: absolute; bottom: 100%; left: 50%; transform: translateX(-50%); font-size: 11.5px; font-style: normal; text-align: center; white-space: nowrap; line-height: 1.15; }
+.pres-now { background: #fff7df; border-radius: 8px; padding: 10px 12px; font-size: 16px; margin-bottom: 12px; }
+.pres-h2 { font-size: 19px; margin: 6px 0 8px; color: var(--green); }
+.pb { display: grid; grid-template-columns: 110px 1fr; gap: 8px; align-items: center; margin: 5px 0; } .pb-l { font-weight: 700; text-align: right; }
+.pb-b { position: relative; height: 30px; background: #eef1ec; border-radius: 6px; overflow: hidden; } .pb-b span { display: block; height: 100%; background: #9fd8b1; border-right: 3px solid var(--good); }
+.pb-b em { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); font-style: normal; font-weight: 700; font-size: 14px; color: #111; white-space: nowrap; }
+.pres-tab { margin-top: 12px; font-size: 15px; } .pres-tab th { font-size: 13px; color: #333; } .pres-tab th, .pres-tab td { text-align: center; }
+.pres-foot { margin-top: 12px; font-size: 12px; color: #333; border-top: 1px solid #ccc; padding-top: 8px; }
+@page portrait { size: A4 portrait; margin: 12mm; }
+@media print { .pdoc.portrait { page: portrait; } .pdoc.portrait .pres { max-width: none; } }
+.pbar { margin-bottom: 34px; } .pbar .mk.min b { bottom: auto; top: 100%; margin-top: 2px; } .pbar .mk.edge b { left: 0; transform: none; } .pbar .mk.redge b { left: auto; right: 0; transform: none; }
+.hb-b span.o { background: #8a63c9; }
+.segbar { display: flex; height: 22px; border-radius: 5px; overflow: hidden; font-size: 11.5px; font-weight: 600; min-width: 320px; }
+.segbar span { display: flex; align-items: center; justify-content: center; white-space: nowrap; border-right: 2px solid #fff; }
+.segbar .ok { background: var(--good-soft); color: var(--good); } .segbar .no { background: var(--bad-soft); color: var(--bad); } .segbar .na { background: var(--surface-2); color: var(--muted); }
+tr.sub > td { border-bottom: 1px solid var(--line); padding-top: 0; }
 </style></head><body><div id="app"></div><script>
 'use strict';
 /* =====================================================================
@@ -2001,7 +2034,7 @@ function varianceReport(sc, ms, n) {
 // ---------- Printing ----------
 function printDocs(docs) {
   let host = $('#printhost'); if (!host) { host = document.createElement('div'); host.id = 'printhost'; document.body.appendChild(host); }
-  host.innerHTML = docs.map(d => `<div class="pdoc"><h1>${esc(d.title)}</h1><div class="meta">${esc(d.meta)} · printed ${fmtDate(todayStr())}</div>${d.html}</div>`).join('');
+  host.innerHTML = docs.map(d => `<div class="pdoc${d.cls ? ' ' + d.cls : ''}">${d.bare ? '' : `<h1>${esc(d.title)}</h1><div class="meta">${esc(d.meta)} · printed ${fmtDate(todayStr())}</div>`}${d.html}</div>`).join('');
   setTimeout(() => window.print(), 50);
 }
 function printBudget() {
@@ -2416,21 +2449,21 @@ function doExport0(kind) {
    ===================================================================== */
 const INC_SALES_CRIT = [['bill', 'Billing accuracy and cash handling'], ['cust', 'Customer service'], ['hyg', 'Outlet hygiene and cleanliness'], ['waste', 'Wastage management'], ['range', 'Required product range in the display cabinets']].map(([id, name]) => ({ id, name }));
 const INC_QCRIT = [['taste', 'Taste and flavour'], ['look', 'Product appearance'], ['cons', 'Product consistency'], ['weight', 'Weight and portion accuracy'], ['recipe', 'Recipe and production standard compliance'], ['fresh', 'Product freshness'], ['phyg', 'Personal hygiene'], ['clean', 'Production area cleanliness'], ['ingr', 'Ingredient handling and storage'], ['label', 'Product labelling and date marking']].map(([id, name]) => ({ id, name }));
-const INC_RATE = { g: 'Good', a: 'Average', b: 'Bad' };
+const INC_RATE = { g: 'Good', a: 'Average', b: 'Bad', y: 'Yes', n: 'No', ex: 'Excellent' };
 const INC_QPTS = { g: 1, a: 0.5, b: 0 };      // quality: Good 100%, Average 50%, Bad 0 of each criterion
 const INC_SPTS = { g: 20, a: 10, b: 0 };      // sales outlet: Good 20, Average 10, Bad 0 points (5 criteria = 100)
-const INC_ST = { sim: ['Simulation', ''], setup: ['Not set up', 'warn'], pdata: ['Pending data', 'warn'], prov: ['Provisional', 'warn'], pass: ['Pending assessment', 'warn'], review: ['Management review', 'bad'], pappr: ['Pending approval', 'good'] };
+const INC_ST = { sim: ['Simulation', ''], setup: ['Not set up', 'warn'], pdata: ['Pending data', 'warn'], prov: ['Provisional', 'warn'], pass: ['Pending assessment', 'warn'], review: ['Management review', 'bad'], withheld: ['Withheld', 'bad'], pappr: ['Pending approval', 'good'] };
 const incPill = st => `<span class="pill ${INC_ST[st][1]}">${INC_ST[st][0]}</span>`;
 const ASS_ST = { none: ['Not started', ''], started: ['In progress', 'warn'], done: ['Completed', 'good'], reviewed: ['Reviewed', 'good'] };
 
-function incDefaults() { return { senWt: 1.5, round: 100, q: { hi: 80, lo: 75, mid: 50 }, eff: { within: 100, above: 50 }, ops: { hi: 80, lo: 70, top: 100, mid: 75, low: 50 }, qcrit: {}, prod: {}, sales: {} }; }
+function incDefaults() { return { senWt: 1.5, round: 100, q: { hi: 80, lo: 75, mid: 50 }, eff: { within: 100, above: 50 }, ops: { hi: 80, lo: 70, top: 100, mid: 75, low: 50 }, st: { tol: 1, mid: 50 }, buy: { ex: 100, g: 75, a: 50, b: 0 }, qcrit: {}, prod: {}, sales: {}, people: [], acc: {}, store: {} }; }
 // The settings in force for a month: its own record, or the latest earlier one (carried forward).
 function incCfgOf(ym) {
   return Engine.m('icfg:' + ym, () => {
     const from = Store.keys('inc:cfg:').map(k => k.slice(8)).filter(m => m <= ym).sort().pop() || null;
     const d = incDefaults(), r = from ? Store.get('inc:cfg:' + from) || {} : {};
-    const cfg = { ...d, ...clone(r), q: { ...d.q, ...(r.q || {}) }, eff: { ...d.eff, ...(r.eff || {}) }, ops: { ...d.ops, ...(r.ops || {}) } };
-    ['qcrit', 'prod', 'sales'].forEach(k => { cfg[k] = cfg[k] || {}; });
+    const cfg = { ...d, ...clone(r), q: { ...d.q, ...(r.q || {}) }, eff: { ...d.eff, ...(r.eff || {}) }, ops: { ...d.ops, ...(r.ops || {}) }, st: { ...d.st, ...(r.st || {}) }, buy: { ...d.buy, ...(r.buy || {}) } };
+    ['qcrit', 'prod', 'sales', 'acc', 'store'].forEach(k => { cfg[k] = cfg[k] || {}; }); cfg.people = cfg.people || [];
     return { cfg, from, own: from === ym };
   });
 }
@@ -2628,6 +2661,7 @@ function incSlabs(o) {
 const incWho = () => Store.session && Store.session.user ? Store.session.user : (ui.role ? ROLE_NAME[ui.role] + ' (this computer)' : 'this computer');
 const incCanCfg = () => !online() || isUnlocked();   // directors set parameters (demo mode asks for the PIN when saving)
 const incCanAss = () => !online() || isOps();        // operations head (and directors) assess
+const incCanFin = () => !online() || ['director', 'ops', 'accountant'].includes(myRole()); // monthly deposits, creditors, stock
 const incDis = f => f() ? '' : 'disabled title="View only for your role"';
 const gb = (v, good) => v == null ? '' : good ? 'incg' : 'incb';
 const rs = v => v == null || !isFinite(v) ? '—' : full(v);
@@ -2636,16 +2670,20 @@ const scoreTxt = v => v == null ? '—' : (Math.round(v * 10) / 10) + '%';
 
 VIEWS.incentives = { main: () => incMainHtml() };
 function incMainHtml() {
-  const ym = ui.ym, tab = ui.incTab || 'prod', mode = ui.incMode || 'actual', C = incCfgOf(ym), b = currentBudget();
+  const ym = ui.ym, tab = ui.incTab || 'dash', mode = ui.incMode || 'actual', C = incCfgOf(ym), b = currentBudget();
   const cfgNote = C.from ? (C.own ? `Settings for ${monthLabel(ym)}.` : `Settings carried forward from ${monthLabel(C.from)} (any change saves them for ${monthLabel(ym)} only).`) : 'No incentive settings yet. A director sets the minimum qualifying sales and the percentages under Settings.';
   const budNote = inBudget(ym) ? `Budget: ${esc(b.name)}.` : '<b>No approved budget covers this month</b>: actual incentives wait for one; simulations use the plan.';
   let body = '';
-  if (tab === 'prod') body = mode === 'sim' ? incProdSimHtml(ym) : incProdHtml(ym);
+  if (tab === 'dash') body = incDashHtml(ym);
+  else if (tab === 'acc') body = incAccHtml(ym);
+  else if (tab === 'sto') body = incStoHtml(ym);
+  else if (tab === 'pres') body = incPresHtml(ym);
+  else if (tab === 'prod') body = mode === 'sim' ? incProdSimHtml(ym) : incProdHtml(ym);
   else if (tab === 'sales') body = mode === 'sim' ? incSalesSimHtml(ym) : incSalesHtml(ym);
   else if (tab === 'ass') body = incAssHtml(ym);
   else body = incCfgHtml(ym);
   return `<div class="card"><header><h2>Staff incentives · ${esc(scopeName(ui.scope))} · ${monthLabel(ym)}</h2>${tab === 'prod' || tab === 'sales' ? seg('inc-mode', mode, [['actual', 'Actual earned'], ['sim', 'Budget & simulation']]) : ''}</header>
-    <div class="btns">${seg('inc-tab', tab, [['prod', 'Production staff'], ['sales', 'Sales staff'], ['ass', 'Assessments'], ['cfg', 'Settings']])}</div>
+    <div class="btns">${seg('inc-tab', tab, [['dash', 'Dashboard'], ['prod', 'Production staff'], ['sales', 'Sales staff'], ['acc', 'Accountants'], ['sto', 'Storekeepers'], ['pres', 'Staff presentations'], ['ass', 'Assessments'], ['cfg', 'Settings']])}</div>
     <p class="note" style="margin-top:8px">${cfgNote} ${budNote} Change the month at the top, and the region or branch with the menu.</p></div>${body}`;
 }
 const incTotals = (list, f) => { const xs = list.map(f).filter(v => v != null && isFinite(v)); return xs.length ? sum(xs) : null; };
@@ -2790,38 +2828,48 @@ function incAssItems(ym) {
   const { cfg } = incCfgOf(ym);
   const P = incDepts(ui.scope, ym).map(({ u, key }) => { const a = incAss(ym, u.id, 'p.' + key), crit = assCrit(a, incQCrit(cfg, incDeptType(u, key))); return { id: `p|${u.id}|${key}`, what: 'p.' + key, u, key, kind: 'Production quality', name: incDeptName(u, key), a, crit, sc: incScore(a, crit, INC_QPTS, 1) }; });
   const S = incOutlets(ui.scope, ym).map(u => { const a = incAss(ym, u.id, 's'), crit = assCrit(a, INC_SALES_CRIT); return { id: `s|${u.id}`, what: 's', u, kind: 'Sales outlet operations', name: 'Sales team', a, crit, sc: incScore(a, crit, INC_SPTS, 20) }; });
-  return [...P, ...S];
+  const ids = new Set(scopeUnits(ui.scope).map(u => u.id));
+  const Bu = [...new Set(incPeople(ym, 'sto').flatMap(p => (p.asg || []).map(a => a.uid)))].map(unitById).filter(u => u && ids.has(u.id) && openIn(u, ym))
+    .map(u => { const a = incAss(ym, u.id, 'b'); return { id: `b|${u.id}`, what: 'b', u, kind: 'Storekeeper purchasing', name: 'Store', a, crit: INC_BUYC, sc: incScore(a, INC_BUYC, { ex: 1, g: 0.75, a: 0.5, b: 0 }, 1) }; });
+  const Rp = incPeopleIn(ui.scope, ym, 'acc').map(o => { const a = incAss(ym, 'person-' + o.p.id, 'rep'); return { id: `r|${o.p.id}`, what: 'rep', u: { name: o.p.name }, kind: 'Accountant reporting', name: 'reporting deadlines', a, crit: INC_REP, sc: incScore(a, INC_REP, { y: 1, n: 0 }, 1) }; });
+  return [...P, ...S, ...Bu, ...Rp];
 }
 function incAssHtml(ym) {
-  const items = incAssItems(ym), f = ui.incAssKind || 'all', shown = items.filter(x => f === 'all' || (f === 'p') === x.id.startsWith('p|'));
+  const items = incAssItems(ym), f = ui.incAssKind || 'all', shown = items.filter(x => f === 'all' || x.id.startsWith(f + '|'));
   const cnt = st => items.filter(x => assStatus(x.a) === st).length;
-  const rows = shown.map(x => { const st = assStatus(x.a); return `<tr${ui.incAss === x.id ? ' class="sel"' : ''}><td><button class="linkbtn" data-act="inc-ass-open" data-id="${esc(x.id)}">${esc(x.u.name)} · ${esc(x.name)}</button></td><td class="l">${x.kind}</td><td><span class="pill ${ASS_ST[st][1]}">${ASS_ST[st][0]}</span>${x.a && x.a.dq ? ' <span class="pill bad">Disqualified</span>' : ''}</td><td>${x.sc.rated}/${x.sc.n}</td><td>${assDone(x.a) ? scoreTxt(x.sc.score) : '—'}</td><td class="l">${x.a ? esc(x.a.by || '') : ''}</td><td>${x.a && x.a.at ? fmtDate(x.a.at) : ''}</td></tr>`; }).join('');
+  const rows = shown.map(x => { const st = assStatus(x.a); return `<tr${ui.incAss === x.id ? ' class="sel"' : ''}><td><button class="linkbtn" data-act="inc-ass-open" data-id="${esc(x.id)}">${esc(x.u.name)} · ${esc(x.name)}</button></td><td class="l">${x.kind}</td><td><span class="pill ${ASS_ST[st][1]}">${ASS_ST[st][0]}</span>${x.a && x.a.dq ? ' <span class="pill bad">Disqualified</span>' : ''}${x.a && x.a.exc ? ' <span class="pill warn">Exception</span>' : ''}${x.a && x.a.adj ? ' <span class="pill warn">Adjusted</span>' : ''}</td><td>${x.sc.rated}/${x.sc.n}</td><td>${assDone(x.a) ? scoreTxt(x.sc.score) : '—'}</td><td class="l">${x.a ? esc(x.a.by || '') : ''}</td><td>${x.a && x.a.at ? fmtDate(x.a.at) : ''}</td></tr>`; }).join('');
   const sel = items.find(x => x.id === ui.incAss);
   return `<div class="card"><h2>Assessments · ${monthLabel(ym)}</h2>
     <p class="note">Completed by the operations head each month. Nothing is pre-filled: an item not rated counts as not assessed, never as Good. Each choice saves straight away (a draft) until you mark it completed. ${cnt('done') + cnt('reviewed')} of ${items.length} completed · ${cnt('started')} in progress · ${cnt('none')} not started.</p>
-    <div class="btns">${seg('inc-ass-kind', f, [['all', 'All'], ['p', 'Production quality'], ['s', 'Sales outlets']])}</div>
+    <div class="btns">${seg('inc-ass-kind', f, [['all', 'All'], ['p', 'Production quality'], ['s', 'Sales outlets'], ['b', 'Storekeepers'], ['r', 'Accountants']])}</div>
     <div class="tw" style="margin-top:8px"><table class="zebra"><thead><tr><th>Branch · unit</th><th class="l">Assessment</th><th>Status</th><th>Rated</th><th>Score</th><th class="l">Last saved by</th><th>On</th></tr></thead><tbody>${rows || '<tr><td colspan="7">Nothing to assess in this view.</td></tr>'}</tbody></table></div></div>
     ${sel ? incAssDetail(sel, ym) : ''}`;
 }
 function incAssDetail(x, ym) {
-  const a = x.a || {}, st = assStatus(x.a), locked = st === 'done' || st === 'reviewed', isS = x.what === 's', r = a.r || {}, why = a.why || {}, d = incDis(incCanAss);
-  const rateBtns = c => `<div class="seg" role="group">${['g', 'a', 'b'].map(v => `<button data-act="inc-rate" data-id="${esc(x.id)}" data-c="${c.id}" data-v="${v}" aria-pressed="${r[c.id] === v}" ${locked ? 'disabled' : d}>${INC_RATE[v]}${isS ? ` (${INC_SPTS[v]})` : ''}</button>`).join('')}</div>`;
+  const a = x.a || {}, st = assStatus(x.a), locked = st === 'done' || st === 'reviewed', isS = x.what === 's', isB = x.what === 'b', isR = x.what === 'rep', r = a.r || {}, why = a.why || {}, d = incDis(incCanAss);
+  const opts = isR ? ['y', 'n'] : isB ? ['ex', 'g', 'a', 'b'] : ['g', 'a', 'b'], C0 = incCfgOf(ym).cfg;
+  const rateBtns = c => `<div class="seg" role="group">${opts.map(v => `<button data-act="inc-rate" data-id="${esc(x.id)}" data-c="${c.id}" data-v="${v}" aria-pressed="${r[c.id] === v}" ${locked ? 'disabled' : d}>${INC_RATE[v]}${isS ? ` (${INC_SPTS[v]})` : isB ? ` (${C0.buy[v]}%)` : ''}</button>`).join('')}</div>`;
   const rows = x.crit.map(c => `<tr><td class="l" style="white-space:normal">${esc(c.name)}${isS && c.id === 'waste' ? incWasteInfo(x.u, ym) : ''}</td><td>${rateBtns(c)}</td>${isS ? `<td class="l">${r[c.id] === 'b' ? `<input class="txt" style="width:260px" id="inc-why-${c.id}" data-ch="inc-why" data-id="${esc(x.id)}" data-c="${c.id}" value="${esc(why[c.id] || '')}" placeholder="Reason (required for Bad)" ${locked ? 'disabled' : d}>` : ''}</td>` : ''}</tr>`).join('');
-  const C = incCfgOf(ym).cfg, sc = x.sc, mult = sc.rated === sc.n && sc.n ? (isS ? incOpsMult(sc.score, C.ops) : incQualMult(sc.score, C.q)) : null;
-  const ctx = isS ? incSalesCtx(x.u, ym) : incProdCtx(x.u, x.key, ym);
+  const C = incCfgOf(ym).cfg, sc = x.sc, mult = sc.rated === sc.n && sc.n ? (isS ? incOpsMult(sc.score, C.ops) : isB ? (a.adj ? num(a.adj.pct) : num(C.buy[r.buy])) : isR ? (sc.score === 100 ? 100 : 0) : incQualMult(sc.score, C.q)) : null;
+  const ctx = isS ? incSalesCtx(x.u, ym) : isB ? incBuyCtx(x.u, ym) : isR ? 'Tick each requirement the accountant met this month. All three must be met before the incentive is paid; a director can allow an exception with a reason. The amount earned stays visible when payment is withheld.' : incProdCtx(x.u, x.key, ym);
   const btn = (act, label, ok, cls = '') => `<button class="btn ${cls}" data-act="${act}" data-id="${esc(x.id)}" ${ok() ? '' : 'disabled'}>${label}</button>`;
   return `<div class="card"><header><h2>${esc(x.u.name)} · ${esc(x.name)} · ${x.kind} · ${monthLabel(ym)}</h2><span class="pill ${ASS_ST[st][1]}">${ASS_ST[st][0]}</span></header>
+    ${a.exc ? `<div class="callout warn">Exception allowed by ${esc(a.exc.by)} on ${fmtDate(a.exc.at)}: ${esc(a.exc.reason)}.</div>` : ''}${a.adj ? `<div class="callout warn">Purchasing score adjusted to ${a.adj.pct}% by ${esc(a.adj.by)} on ${fmtDate(a.adj.at)}: ${esc(a.adj.reason)}.</div>` : ''}
     ${a.dq ? `<div class="callout bad">Disqualified by ${esc(a.dq.by)} on ${fmtDate(a.dq.at)}: ${esc(a.dq.reason)}. No incentive is paid for this ${isS ? 'outlet' : 'unit'} this month.</div>` : ''}
     <p class="note">${ctx}</p>
     <div class="tw"><table><thead><tr><th class="l">Criterion</th><th>Rating</th>${isS ? '<th class="l">Reason</th>' : ''}</tr></thead><tbody>${rows}</tbody></table></div>
-    <p><b>Score: ${sc.score != null && sc.rated ? scoreTxt(sc.score) : '—'}</b> · ${sc.rated} of ${sc.n} rated${mult != null ? ` · pays ${mult}% of the incentive` : ''}${isS ? '' : ` · Good = full points, Average = half, Bad = none`}</p>
-    <label class="fld"><span>Remarks</span><textarea id="inc-rem" data-ch="inc-remarks" data-id="${esc(x.id)}" rows="2" ${locked ? 'disabled' : d}>${esc(a.remarks || '')}</textarea></label>
+    ${isR ? `<p><b>${sc.rated === sc.n ? (sc.score === 100 ? 'All three met: payment released' : 'Not all met: payment withheld' + (a.exc ? ' (exception allowed)' : '')) : `${sc.rated} of ${sc.n} answered`}</b></p>` : isB ? `<p><b>${mult != null ? `Purchasing part pays ${mult}%` : 'Not rated yet'}</b></p>` : `<p><b>Score: ${sc.score != null && sc.rated ? scoreTxt(sc.score) : '—'}</b> · ${sc.rated} of ${sc.n} rated${mult != null ? ` · pays ${mult}% of the incentive` : ''}${isS ? '' : ` · Good = full points, Average = half, Bad = none`}</p>`}
+    <label class="fld"><span>Remarks${isB ? ' (required)' : ''}</span><textarea id="inc-rem" data-ch="inc-remarks" data-id="${esc(x.id)}" rows="2" ${locked ? 'disabled' : d}>${esc(a.remarks || '')}</textarea></label>
     <div class="btns" style="margin-top:8px">
       ${st === 'started' || st === 'none' ? btn('inc-done', 'Mark completed', incCanAss, 'primary') : ''}
       ${st === 'done' ? btn('inc-review', 'Mark reviewed (director)', incCanCfg) : ''}
       ${st === 'done' ? btn('inc-reopen', 'Reopen', incCanAss) : st === 'reviewed' ? btn('inc-reopen', 'Reopen (director)', incCanCfg) : ''}
-      ${a.dq ? btn('inc-undq', 'Remove disqualification (director)', incCanCfg) : btn('inc-dq', isS ? 'Disqualify: verified cash misconduct / expired products (director)' : 'Disqualify: verified critical food safety violation (director)', incCanCfg, 'danger')}</div>
+      ${isR ? (a.exc ? btn('inc-unexc', 'Remove the exception (director)', incCanCfg) : st === 'done' && sc.score !== 100 ? btn('inc-exc', 'Allow an exception (director)', incCanCfg) : '') : isB ? (a.adj ? btn('inc-unadj', 'Remove the adjustment (director)', incCanCfg) : btn('inc-adj', 'Adjust the % (director)', incCanCfg)) : a.dq ? btn('inc-undq', 'Remove disqualification (director)', incCanCfg) : btn('inc-dq', isS ? 'Disqualify: verified cash misconduct / expired products (director)' : 'Disqualify: verified critical food safety violation (director)', incCanCfg, 'danger')}</div>
     ${(a.log || []).length ? `<details style="margin-top:10px"><summary class="note">Record of changes (${a.log.length})</summary><ul class="note">${a.log.slice().reverse().map(l => `<li>${fmtWhen(l.at)} · ${esc(l.by)} · ${esc(l.t)}</li>`).join('')}</ul></details>` : ''}</div>`;
+}
+function incBuyCtx(u, ym) {
+  const F = incBranchFin(u, ym);
+  return `Raw material usage this month ${pctOrDash(F.rmA)} against ${pctOrDash(F.rmB)} in the budget. Consider: ${INC_BUY_LIST}. There are no purchase prices in the app yet, so this is management's judgement; remarks are required.`;
 }
 function incWasteInfo(u, ym) {
   if (isRest(u)) return '';
@@ -2866,14 +2914,16 @@ function incCfgHtml(ym) {
     <div class="tw"><table class="zebra"><thead><tr><th>Production unit</th><th>Budget sales</th><th>Minimum sales (Rs)</th><th>Sharing %</th><th>Projected staff cost</th><th class="l">Sales levels for staff (Rs)</th></tr></thead><tbody>${depts.map(prow).join('') || '<tr><td colspan="6">None in this view.</td></tr>'}</tbody></table></div>
     <h3>Sales outlets</h3>
     <div class="tw"><table class="zebra"><thead><tr><th>Branch / outlet</th><th>Budget sales</th><th>Minimum sales (Rs)</th><th>Commission % above budget</th><th class="l">Sales levels for staff (Rs)</th></tr></thead><tbody>${outs.map(srow).join('') || '<tr><td colspan="5">None in this view.</td></tr>'}</tbody></table></div>
+    ${incPeopleCfgHtml(ym)}
     <h3>Quality criteria by type of production unit</h3><p class="note">One criterion per line. Each type can have its own (for example tea: temperature, strength, taste, consistency). Completed assessments keep the criteria they were rated on.</p>
     <div class="form">${types.map(t => `<label class="fld"><span>${esc(incTypeName(t))}</span><textarea id="inc-crit-${esc(t).replace(/[^a-z0-9]/gi, '')}" rows="6" data-ch="inc-crit" data-t="${esc(t)}" ${d}>${esc(incQCrit(c, t).map(x => x.name).join('\n'))}</textarea></label>`).join('')}</div></div>`;
 }
 
 // ---------- Actions ----------
-const incParseId = id => { const [k, uid, ...rest] = String(id).split('|'); return { k, u: unitById(uid), key: rest.join('|'), what: k === 's' ? 's' : 'p.' + rest.join('|') }; };
+// Assessment ids: p|unit|production unit (quality), s|unit (outlet), b|unit (storekeeper purchasing), r|person (accountant reporting)
+const incParseId = id => { const [k, a, ...rest] = String(id).split('|'), key = rest.join('|'); return { k, u: k === 'r' ? null : unitById(a), slot: k === 'r' ? 'person-' + a : a, key, what: k === 's' ? 's' : k === 'b' ? 'b' : k === 'r' ? 'rep' : 'p.' + key }; };
 async function incAssSave(id, mut, text) {
-  const x = incParseId(id), key = incAssKey(ui.ym, x.u.id, x.what), now = new Date().toISOString();
+  const x = incParseId(id), key = incAssKey(ui.ym, x.slot, x.what), now = new Date().toISOString();
   const r = clone(Store.get(key) || { r: {}, why: {}, status: 'started', createdBy: incWho(), createdAt: now });
   if (mut(r) === false) return false;
   r.by = incWho(); r.at = now; r.log = [...(r.log || []), { at: now, by: incWho(), t: text }].slice(-150);
@@ -2885,11 +2935,13 @@ async function incAct(d) {
     case 'inc-tab': ui.incTab = d.v; return go();
     case 'inc-mode': ui.incMode = d.v; return go();
     case 'inc-sel': ui.incSel = ui.incSel === d.id ? '' : d.id; return go();
+    case 'inc-drill': ui.incTab = d.t; ui.incMode = 'actual'; ui.incSel = d.id; return go();
+    case 'inc-print': return incPrint(d.id);
     case 'inc-ass-kind': ui.incAssKind = d.v; return go();
     case 'inc-ass-open': ui.incAss = ui.incAss === d.id ? '' : d.id; return go();
     case 'inc-rate': {
       if (!await needOps('Assessments are done by the operations head.')) return;
-      const a = incAss(ui.ym, incParseId(d.id).u.id, incParseId(d.id).what);
+      const a = incAss(ui.ym, incParseId(d.id).slot, incParseId(d.id).what);
       if (assDone(a)) { toast('This assessment is completed. Reopen it to change it.'); return go(); }
       const crit = (incAssItems(ui.ym).find(x => x.id === d.id) || {}).crit || [], cn = (crit.find(c => c.id === d.c) || {}).name || d.c;
       await incAssSave(d.id, r => { r.r = r.r || {}; r.r[d.c] = d.v; if (d.v !== 'b' && r.why) delete r.why[d.c]; }, `${cn}: ${INC_RATE[d.v]}`); return go();
@@ -2899,13 +2951,14 @@ async function incAct(d) {
       const x = incAssItems(ui.ym).find(i => i.id === d.id); if (!x) return;
       const r = (x.a && x.a.r) || {}, why = (x.a && x.a.why) || {}, miss = x.crit.filter(c => !r[c.id]);
       if (miss.length) { toast(`Rate every item first: ${miss.length} not rated.`); return; }
+      if (x.what === 'b' && !((x.a && x.a.remarks) || '').trim()) { toast('Write the assessment remarks first (required for purchasing).'); return; }
       if (x.what === 's') { const nb = x.crit.filter(c => r[c.id] === 'b' && !(why[c.id] || '').trim()); if (nb.length) { toast('Give a reason for every item rated Bad.'); return; } }
       await incAssSave(d.id, a => { a.status = 'done'; a.crit = x.crit; a.doneBy = incWho(); a.doneAt = new Date().toISOString(); }, `Completed: score ${scoreTxt(x.sc.score)}`);
       toast('Assessment completed.'); return go();
     }
     case 'inc-review': if (!await needUnlock('Reviewing assessments is for directors.')) return; await incAssSave(d.id, a => { if (a.status !== 'done') return false; a.status = 'reviewed'; a.revBy = incWho(); a.revAt = new Date().toISOString(); }, 'Reviewed'); return go();
     case 'inc-reopen': {
-      const a = incAss(ui.ym, incParseId(d.id).u.id, incParseId(d.id).what);
+      const a = incAss(ui.ym, incParseId(d.id).slot, incParseId(d.id).what);
       if (a && a.status === 'reviewed' ? !await needUnlock('Only a director can reopen a reviewed assessment.') : !await needOps('Reopening an assessment needs the operations head.')) return;
       const why = await askText('Why is it being reopened?'); if (why == null || !why.trim()) { toast('A reason is needed.'); return; }
       await incAssSave(d.id, x => { x.status = 'started'; delete x.crit; }, `Reopened: ${why.trim()}`); return go();
@@ -2920,6 +2973,19 @@ async function incAct(d) {
       const why = await askText('Why is the disqualification removed?'); if (why == null || !why.trim()) { toast('A reason is required.'); return; }
       await incAssSave(d.id, a => { delete a.dq; }, `Disqualification removed: ${why.trim()}`); return go();
     }
+    case 'inc-exc': case 'inc-unexc': case 'inc-adj': case 'inc-unadj': {
+      if (!await needUnlock('This is a director decision.')) return;
+      const f = d.act.endsWith('exc') ? 'exc' : 'adj', add = !d.act.startsWith('inc-un');
+      let pctV = null;
+      if (add && f === 'adj') { const v = await askText('Purchasing % to apply instead of the rating (0 to 100)'); if (v == null) return; pctV = num(v); if (v.trim() === '' || pctV < 0 || pctV > 100) { toast('Enter a % between 0 and 100.'); return; } }
+      const why = await askText(add ? (f === 'exc' ? 'Reason for allowing payment although reporting was not all met' : 'Explanation for the adjustment') : 'Why is it being removed?');
+      if (why == null || !why.trim()) { toast('A reason is required.'); return; }
+      await incAssSave(d.id, a => { if (add) a[f] = { reason: why.trim(), by: incWho(), at: new Date().toISOString(), ...(f === 'adj' ? { pct: pctV } : {}) }; else delete a[f]; }, add ? (f === 'exc' ? 'Exception allowed: ' : `Adjusted to ${pctV}%: `) + why.trim() : (f === 'exc' ? 'Exception removed: ' : 'Adjustment removed: ') + why.trim()); return go();
+    }
+    case 'inc-person-add': if (!await needUnlock('Incentive settings are set by directors.')) return; await incSetCfg(ui.ym, c => { c.people.push({ id: newId(), name: '', role: d.role, asg: [] }); }); return go();
+    case 'inc-person-del': { if (!await needUnlock('Incentive settings are set by directors.')) return; const p = incCfgOf(ui.ym).cfg.people.find(x => x.id === d.pid); if (!await askConfirm(`Remove ${p && p.name ? p.name : 'this person'} from ${monthLabel(ui.ym)} on? Earlier months keep their settings.`)) return; await incSetCfg(ui.ym, c => { c.people = c.people.filter(x => x.id !== d.pid); }); return go(); }
+    case 'inc-asg-add': { if (!await needUnlock('Incentive settings are set by directors.')) return; const u0 = CFG().units.find(incEligible); if (!u0) return; await incSetCfg(ui.ym, c => { const p = c.people.find(x => x.id === d.pid); p.asg = [...(p.asg || []), { uid: u0.id, share: 100 }]; }); return go(); }
+    case 'inc-asg-del': if (!await needUnlock('Incentive settings are set by directors.')) return; await incSetCfg(ui.ym, c => { const p = c.people.find(x => x.id === d.pid); p.asg.splice(+d.i, 1); }); return go();
     case 'inc-copyprev': {
       if (!await needUnlock('Incentive settings are set by directors.')) return;
       const prev = incCfgOf(ymAdd(ui.ym, -1)); if (!prev.from) { toast('There are no earlier settings to copy.'); return; }
@@ -2932,6 +2998,7 @@ const incSlug = s => String(s).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace
 async function incCh(d, el, val) {
   const go = () => render(), ym = ui.ym;
   switch (d.ch) {
+    case 'inc-pres': ui.incPres = val; return go();
     case 'inc-what': ui.incWhat = { ...(ui.incWhat || {}), [d.id]: val.trim() === '' ? '' : Math.max(0, num(val)) }; return go();
     case 'inc-cfg': {
       if (!await needUnlock('Incentive settings are set by directors.')) return go();
@@ -2956,9 +3023,359 @@ async function incCh(d, el, val) {
       const list = names.map(n => { let id = incSlug(n); while (seen.has(id)) id += '-2'; seen.add(id); return { id, name: n }; });
       await incSetCfg(ym, c => { if (list.length) c.qcrit[d.t] = list; else delete c.qcrit[d.t]; }); return go();
     }
+    case 'inc-person': if (!await needUnlock('Incentive settings are set by directors.')) return go(); await incSetCfg(ym, c => { const p = c.people.find(x => x.id === d.pid); if (p) p[d.f] = val.trim(); }); return go();
+    case 'inc-asg': {
+      if (!await needUnlock('Incentive settings are set by directors.')) return go();
+      const v = d.f === 'uid' ? val : val.trim() === '' ? undefined : num(val);
+      if (d.f === 'uid' && (incCfgOf(ym).cfg.people.find(x => x.id === d.pid).asg || []).some((a, j) => j !== +d.i && a.uid === val)) { toast('This person already has that branch.'); return go(); }
+      await incSetCfg(ym, c => { const a = c.people.find(x => x.id === d.pid).asg[+d.i]; if (v === undefined) delete a[d.f]; else a[d.f] = v; }); return go();
+    }
+    case 'inc-min': {
+      if (!await needUnlock('Incentive settings are set by directors.')) return go();
+      const v = val.trim() === '' ? undefined : num(val); if (v !== undefined && v < 0) { toast('Enter 0 or more.'); return go(); }
+      await incSetCfg(ym, c => { const o = c[d.g][d.uid] = { ...(c[d.g][d.uid] || {}) }; if (v === undefined) delete o.min; else o.min = v; }); return go();
+    }
+    case 'inc-fin': {
+      if (!incCanFin()) return noRight('enter these figures');
+      const v = val.trim() === '' ? undefined : num(val); if (v !== undefined && (!isFinite(v) || v < 0)) { toast('Enter an amount of 0 or more.'); return go(); }
+      const key = `inc:fin:${ym}:${d.uid}`, r = clone(Store.get(key) || {}), now = new Date().toISOString(), LAB = { depA: 'Actual deposits', credB: 'Budget trade creditors', stockB: 'Budget stock', credA: 'Actual trade creditors', stockA: 'Actual stock' };
+      if (v === undefined) delete r[d.f]; else r[d.f] = v; r.by = incWho(); r.at = now; r.log = [...(r.log || []), { at: now, by: incWho(), t: `${LAB[d.f]}: ${v === undefined ? 'cleared' : full(v)}` }].slice(-100);
+      await Store.set(key, r); return go();
+    }
     case 'inc-why': if (!await needOps('Assessments are done by the operations head.')) return go(); await incAssSave(d.id, r => { r.why = r.why || {}; r.why[d.c] = val.trim(); }, 'Reason given for a Bad rating'); return go();
     case 'inc-remarks': if (!await needOps('Assessments are done by the operations head.')) return go(); await incAssSave(d.id, r => { r.remarks = val; }, 'Remarks changed'); return go();
   }
+}
+/* =====================================================================
+   Staff incentives · stage 2: dashboards (branch, region, group) and staff presentations (screen and A4 print)
+   ===================================================================== */
+// Amounts used everywhere:
+//   estimated = what the latest figures give, including provisional months, and before an assessment that's still missing
+//               (assumed passed in full); nothing when figures are missing.
+//   earned    = final: complete, submitted figures and completed assessments (status "Pending approval").
+//   approved / paid come with stage 4.
+const incEst = o => o.pool != null ? o.pool : o.gross != null ? o.gross * (o.kind === 'sales' ? num(o.effMult) / 100 : 1) : null;
+const incEarned = o => o.status === 'pappr' ? o.pool : null;
+function incAll(scope, ym) {
+  return Engine.m(`inca:${JSON.stringify(scope)}:${ym}`, () => {
+    const P = incDepts(scope, ym).map(x => incProd(x.u, x.key, ym)), S = incOutlets(scope, ym).map(u => incSales(u, ym));
+    const t = list => ({ n: list.length, est: incTotals(list, incEst) || 0, earned: incTotals(list, incEarned) || 0, final: list.filter(o => o.status === 'pappr').length });
+    const A = scopeL(scope, ym, 'actual');
+    // Accountants and storekeepers: each branch row of each person, for the branches in view.
+    const ids = new Set(scopeUnits(scope).map(u => u.id)), rowsOf = role => incPeople(ym, role).map(p => incPerson(p, ym)).flatMap(o => o.rows.filter(r => ids.has(r.u.id)).map(r => ({ o, r })));
+    const est = ({ o, r }) => r.earned != null ? r.earned : o.role === 'sto' && r.rmPart != null ? r.rmPart + r.max * STO_W.buy / 100 : null;
+    const fin = ({ o, r }) => o.status === 'pappr' ? r.earned : o.status === 'withheld' ? 0 : null;
+    const t2 = list => ({ n: new Set(list.map(x => x.o.p.id)).size, est: incTotals(list, est) || 0, earned: incTotals(list, fin) || 0, final: new Set(list.filter(x => x.o.status === 'pappr' || x.o.status === 'withheld').map(x => x.o.p.id)).size });
+    const AR = rowsOf('acc'), SR = rowsOf('sto');
+    return { P, S, AR, SR, acc: t2(AR), sto: t2(SR), prod: t(P), sales: t(S), sales$: A ? A.sales : null, saving: incTotals(P, o => o.saving) || 0, incr: incTotals(S, o => o.incr) || 0 };
+  });
+}
+const incTot = x => ({ est: x.prod.est + x.sales.est + x.acc.est + x.sto.est, earned: x.prod.earned + x.sales.earned + x.acc.earned + x.sto.earned });
+const hbar = (label, v, max, cls = '', right = '') => `<div class="hb${label ? '' : ' nol'}">${label ? `<div class="hb-l">${label}</div>` : ''}<div class="hb-b"><span class="${cls}" style="width:${max > 0 ? Math.max(0, Math.min(100, v / max * 100)) : 0}%"></span></div><div class="hb-v">${right || rs(v)}</div></div>`;
+
+// ---------- Dashboard ----------
+function incDashHtml(ym) {
+  const sc = ui.scope, X = incAll(sc, ym), T = incTot(X);
+  const kpi = (lab, v, sub, cls = '') => `<div class="kpi"><div class="lab">${lab}</div><div class="v ${cls}">${v}</div><div class="sub">${sub}</div></div>`;
+  const kpis = `<div class="kpis" style="border:0;margin:6px 0">
+    ${kpi('Estimated incentives', money(T.est), 'latest figures; assessments still due counted as passed')}
+    ${kpi('Earned (final figures)', money(T.earned), `${X.prod.final + X.sales.final + X.acc.final + X.sto.final} of ${X.prod.n + X.sales.n + X.acc.n + X.sto.n} teams / people final · approved and paid: stage 4`)}
+    ${kpi('Incentives / actual sales', X.sales$ ? pct(T.est / X.sales$, 2) : '—', `estimated, on actual sales of ${money(X.sales$)}`)}
+    ${kpi('Production staff saving', money(X.saving), `after production incentives ${money(X.saving - X.prod.est)} · extra sales above budget ${money(X.incr)}`)}</div>`;
+  const cats = [['Production staff', X.prod, 'prod'], ['Sales staff', X.sales, 'sales'], ['Accountants', X.acc, 'acc'], ['Storekeepers', X.sto, 'sto']];
+  const catRows = cats.map(([n, x, t]) => `<tr><td><button class="linkbtn" data-act="inc-tab" data-v="${t}">${n}</button></td><td>${x.n}</td><td>${rs(x.est)}</td><td>${rs(x.earned)}</td><td>${x.final}</td><td>—</td></tr>`).join('')
+    ;
+  const catTable = `<h3>By type of staff</h3><div class="tw"><table class="zebra"><thead><tr><th>Staff</th><th>Teams / people</th><th>Estimated</th><th>Earned (final)</th><th>Final</th><th>Approved</th></tr></thead><tbody>${catRows}<tr class="total"><td>Total</td><td>${X.prod.n + X.sales.n + X.acc.n + X.sto.n}</td><td>${rs(T.est)}</td><td>${rs(T.earned)}</td><td>${X.prod.final + X.sales.final + X.acc.final + X.sto.final}</td><td>—</td></tr></tbody></table></div>`;
+  let parts = '';
+  if (sc.kind === 'unit') {
+    const rows = [...X.P.map(o => [o, `${esc(o.name)}`, 'prod']), ...X.S.map(o => [o, 'Sales team', 'sales'])];
+    const pr = [...X.AR, ...X.SR].map(({ o, r }) => `<tr><td><button class="linkbtn" data-act="inc-tab" data-v="${o.role}">${INC_ROLE[o.role]} · ${esc(o.p.name)}</button></td><td>${rs(r.earned != null ? r.earned : null)}</td><td>${rs(o.status === 'pappr' ? r.earned : o.status === 'withheld' ? 0 : null)}</td><td colspan="2" class="l note">individual${r.share !== 100 ? ` · ${r.share}% share` : ''}</td><td>${incPill(o.status)}</td></tr>`).join('');
+    parts = `<h3>Teams and people at this branch</h3><div class="tw"><table class="zebra"><thead><tr><th>Team</th><th>Estimated</th><th>Earned (final)</th><th>Per junior</th><th>Per senior</th><th>Status</th></tr></thead><tbody>${rows.map(([o, n, t]) => { const [j, s] = incPerPerson(o); return `<tr><td><button class="linkbtn" data-act="inc-drill" data-t="${t}" data-id="${esc(o.id)}">${n}</button></td><td>${rs(incEst(o))}</td><td>${rs(incEarned(o))}</td><td>${j}</td><td>${s}</td><td>${incPill(o.status)}</td></tr>`; }).join('')}${pr}</tbody></table></div>`;
+  } else {
+    const units = scopeUnits(sc).filter(u => incEligible(u) && openIn(u, ym));
+    const byU = units.map(u => { const x = incAll({ kind: 'unit', id: u.id }, ym); return { u, p: x.prod.est, s: x.sales.est, o: x.acc.est + x.sto.est, t: incTot(x).est }; }).sort((a, b) => b.t - a.t);
+    const mx = Math.max(1, ...byU.map(x => x.t));
+    parts = `<div class="grid2"><div><h3>Estimated incentives by branch</h3><div class="legend"><span><i style="background:var(--s1)"></i>Production staff</span><span><i style="background:var(--s2)"></i>Sales staff</span><span><i style="background:#8a63c9"></i>Accountants & storekeepers</span></div>
+      ${byU.map(x => `<div class="hb"><div class="hb-l"><button class="linkbtn" data-act="scope" data-kind="unit" data-id="${x.u.id}">${esc(x.u.name)}</button></div><div class="hb-b"><span class="p" style="width:${x.p / mx * 100}%"></span><span class="s" style="width:${x.s / mx * 100}%"></span><span class="o" style="width:${x.o / mx * 100}%"></span></div><div class="hb-v">${rs(x.t)}</div></div>`).join('')}</div>
+      <div>${sc.kind === 'group' ? `<h3>By region</h3>${CFG().regions.map(r => ({ r, x: incTot(incAll({ kind: 'region', id: r.id }, ym)) })).map((y, i, a) => hbar(`<button class="linkbtn" data-act="scope" data-kind="region" data-id="${y.r.id}">${esc(y.r.name)}</button>`, y.x.est, Math.max(1, ...a.map(z => z.x.est)))).join('')}` : ''}
+      <h3>By type of staff</h3>${hbar('Production staff', X.prod.est, Math.max(1, T.est), 'p')}${hbar('Sales staff', X.sales.est, Math.max(1, T.est), 's')}${hbar('Accountants', X.acc.est, Math.max(1, T.est), 'o')}${hbar('Storekeepers', X.sto.est, Math.max(1, T.est), 'o')}</div></div>`;
+  }
+  return `<div class="card"><h2>Incentive dashboard · ${esc(scopeName(sc))} · ${monthLabel(ym)}</h2>${kpis}${catTable}${parts}</div>
+    ${sc.kind !== 'unit' ? incHeatHtml(sc, ym) : ''}${incTrendHtml(sc, ym)}${incAssStatusHtml(sc, ym)}`;
+}
+// Branch heat map: green = on or better than budget / standard, amber = watch, red = act. Grey = no figures.
+function incHeatHtml(sc, ym) {
+  const units = scopeUnits(sc).filter(u => incEligible(u) && openIn(u, ym));
+  const cell = (v, txt, good, amber) => v == null ? '<td class="hm-n">—</td>' : `<td class="${good(v) ? 'hm-g' : amber(v) ? 'hm-a' : 'hm-r'}">${txt}</td>`;
+  const rows = units.map(u => {
+    const x = incAll({ kind: 'unit', id: u.id }, ym), s = x.S[0], A = x.P.filter(o => o.a && o.b && o.b.sales), qs = x.P.filter(o => o.qScore != null);
+    const sv = s && s.a && s.b && s.b.sales ? s.a.sales / s.b.sales - 1 : null;
+    const pa = sum(A.map(o => o.a.sales)), pr = A.length && pa ? sum(A.map(o => o.a.cost)) / pa - sum(A.map(o => o.b.cost)) / sum(A.map(o => o.b.sales)) : null;
+    const sr = s && s.aRatio != null && s.bRatio != null ? s.aRatio - s.bRatio : null, q = qs.length ? sum(qs.map(o => o.qScore)) / qs.length : null, op = s ? s.opsScore : null;
+    const C = x.P[0] ? x.P[0].cfg : incCfgOf(ym).cfg, ip = x.sales$ ? incTot(x).est / x.sales$ : null;
+    return `<tr><td><button class="linkbtn" data-act="scope" data-kind="unit" data-id="${u.id}">${esc(u.name)}</button></td>
+      ${cell(sv, spct(sv), v => v >= 0, v => v >= -0.05)}${cell(pr, spts(pr), v => v <= 0, v => v <= 0.01)}${cell(sr, spts(sr), v => v <= 0, v => v <= 0.01)}
+      ${cell(q, scoreTxt(q), v => v > C.q.hi, v => v >= C.q.lo)}${cell(op, scoreTxt(op), v => v > C.ops.hi, v => v >= C.ops.lo)}<td>${ip == null ? '—' : pct(ip, 2)}</td></tr>`;
+  }).join('');
+  return `<div class="card"><h2>Branch performance · ${monthLabel(ym)}</h2><p class="note">Green: on or better than budget / standard. Amber: watch. Red: act. "—": not in yet. Staff ratios are against the budget, in percentage points.</p>
+    <div class="tw"><table class="heat"><thead><tr><th>Branch</th><th>Sales vs budget</th><th>Production staff ratio</th><th>Sales staff ratio</th><th>Quality (average)</th><th>Outlet assessment</th><th>Incentives / sales</th></tr></thead><tbody>${rows}</tbody></table></div></div>`;
+}
+// Monthly trend over the budget's months (or the plan's) up to this month: incentive cost and production staff saving.
+function incTrendHtml(sc, ym) {
+  const b = currentBudget(), ms = (b && b.months.includes(ym) ? b.months : months()).filter(m => m <= ym).slice(-12);
+  if (ms.length < 2) return '';
+  const d = ms.map(m => { const x = incAll(sc, m); return { m, est: incTot(x).est, sav: x.saving }; }), mx = Math.max(1, ...d.map(x => Math.max(x.est, x.sav)));
+  return `<div class="card"><h2>Month by month · ${esc(scopeName(sc))}</h2><div class="legend"><span><i style="background:var(--s1)"></i>Estimated incentives</span><span><i style="background:var(--good)"></i>Production staff saving</span></div>
+    <div class="cols">${d.map(x => `<div class="col"><div class="col-b"><span class="i" style="height:${x.est / mx * 100}%" title="${rs(x.est)}"></span><span class="sv" style="height:${x.sav / mx * 100}%" title="${rs(x.sav)}"></span></div><div class="col-l">${monthLabel(x.m)}</div><div class="col-v">${money(x.est)}<br><span class="incg">${money(x.sav)}</span></div></div>`).join('')}</div></div>`;
+}
+function incAssStatusHtml(sc, ym) {
+  const regions = sc.kind === 'group' ? CFG().regions.map(r => ({ kind: 'region', id: r.id })) : [sc];
+  const rows = regions.map(s => { const saved = ui.scope; ui.scope = s; const it = incAssItems(ym); ui.scope = saved; const c = st => it.filter(x => assStatus(x.a) === st).length;
+    return `<tr><td>${esc(scopeName(s))}</td><td>${it.length}</td><td>${c('none')}</td><td>${c('started')}</td><td>${c('done')}</td><td>${c('reviewed')}</td><td>${it.length ? hbar('', c('done') + c('reviewed'), it.length, 'g', pct((c('done') + c('reviewed')) / it.length, 0)) : ''}</td></tr>`; }).join('');
+  return `<div class="card"><h2>Assessments · ${monthLabel(ym)}</h2><div class="tw"><table class="zebra"><thead><tr><th>Area</th><th>To do</th><th>Not started</th><th>In progress</th><th>Completed</th><th>Reviewed</th><th class="l" style="min-width:220px">Done</th></tr></thead><tbody>${rows}</tbody></table></div>
+    <div class="btns" style="margin-top:8px"><button class="btn sm" data-act="inc-tab" data-v="ass">Open the assessments</button></div></div>`;
+}
+
+// ---------- Staff presentations ----------
+// Plain words for staff: targets, what each person can earn, where the team is now. No costs, no salaries.
+function incPresItems(ym) { return [...incDepts(ui.scope, ym).map(x => ({ id: x.u.id + '|' + x.key, o: () => incProd(x.u, x.key, ym) })), ...incOutlets(ui.scope, ym).map(u => ({ id: u.id, o: () => incSales(u, ym) })),
+  ...['acc', 'sto'].flatMap(role => incPeopleIn(ui.scope, ym, role).map(o => ({ id: 'person:' + o.p.id, o: () => incPerson(o.p, ym) })))]; }
+const incDoc = (o, ym) => o.kind === 'acc' || o.kind === 'sto' ? incPersonDoc(o, ym) : incPresDoc(o, ym);
+function incPresHtml(ym) {
+  const items = incPresItems(ym);
+  if (!items.length) return '<div class="card"><p>Nothing to present in this view.</p></div>';
+  if (!items.find(i => i.id === ui.incPres)) ui.incPres = items[0].id;
+  const label = i => { const o = i.o(); return o.p ? `${INC_ROLE[o.role]} · ${o.p.name || '(no name)'}` : `${o.u.name} · ${o.kind === 'prod' ? o.name : 'Sales team'}`; };
+  return `<div class="card"><h2>Staff presentations · ${monthLabel(ym)}</h2>
+    <p class="note">For notice boards and staff meetings. No costs or salaries are shown. Accountant and storekeeper reports are individual: give them to the person only. Earnings at each sales level are estimates and depend on the conditions printed at the bottom.</p>
+    <div class="btns"><select id="inc-pres-sel" data-ch="inc-pres">${items.map(i => `<option value="${esc(i.id)}"${i.id === ui.incPres ? ' selected' : ''}>${esc(label(i))}</option>`).join('')}</select>
+      <button class="btn primary" data-act="inc-print" data-id="${esc(ui.incPres)}">Print this (A4)</button><button class="btn" data-act="inc-print" data-id="">Print all ${items.length} in this view</button></div></div>
+    <div class="card pres-screen">${incDoc((items.find(i => i.id === ui.incPres)).o(), ym)}</div>`;
+}
+function incPresDoc(o, ym) {
+  const money = v => v == null || !isFinite(v) ? '—' : 'Rs ' + full(v); // staff read whole rupees
+  const isP = o.kind === 'prod', S = isP ? incProd(o.u, o.key, ym, 'sim') : incSales(o.u, ym, 'sim'), f = isP ? incSimProd : incSimSales;
+  const levels = incSlabs(S), rows = levels.map(v => f(S, v)).filter(Boolean), mx = Math.max(1, ...rows.map(r => r.pool || 0));
+  const target = S.b ? S.b.sales : null, act = o.a ? o.a.sales : null, wk = o.asrc === 'weekly';
+  const scaleMax = Math.max(act || 0, target || 0, S.min || 0, ...levels) * 1.05 || 1, at = v => Math.max(0, Math.min(100, v / scaleMax * 100));
+  const progress = `<div class="pbar"><span class="fill" style="width:${at(act || 0)}%"></span>${S.min != null ? `<i class="mk min${at(S.min) < 10 ? ' edge' : at(S.min) > 90 ? ' redge' : ''}" style="left:${at(S.min)}%"><b>Minimum<br>${money(S.min)}</b></i>` : ''}${target ? `<i class="mk tgt${at(target) < 10 ? ' edge' : at(target) > 90 ? ' redge' : ''}" style="left:${at(target)}%"><b>Target<br>${money(target)}</b></i>` : ''}</div>`;
+  const pp = r => r.split && !r.split.none && r.pool > 0 ? [r.split.jun, r.split.sen] : null;
+  const bars = rows.map(r => { const p = pp(r); return `<div class="pb"><div class="pb-l">${money(r.sales)}</div><div class="pb-b"><span style="width:${(r.pool || 0) / mx * 100}%"></span><em>${p ? `Each junior Rs ${full(p[0])} · each senior Rs ${full(p[1])}` : r.belowMin ? 'Below the minimum: nothing' : 'Nothing yet'}</em></div></div>`; }).join('');
+  const next = act != null ? rows.find(r => r.sales > act && r.pool > 0) : rows.find(r => r.pool > 0);
+  // Where the team is now
+  let now;
+  if (act == null) now = 'This month\'s sales are not in yet.';
+  else {
+    const e = incEst(o), sp = e != null ? incSplit(e, o.aHC || o.bHC, o.cfg) : null, each = sp && !sp.none && e > 0 ? `each junior Rs ${full(sp.jun)}, each senior Rs ${full(sp.sen)}` : null;
+    const how = o.status === 'pappr' ? 'Earned this month (waiting for approval)' : wk ? 'Expected for the month so far (from weekly sales)' : 'Estimated so far';
+    now = o.dq ? 'No incentive this month (management decision).' : e == null ? 'Not worked out yet.' : e > 0 ? `${how}: <b>${each || 'Rs ' + full(e) + ' for the team'}</b>${!assDone(o.ass) ? ' — before the ' + (isP ? 'quality check' : 'outlet assessment') : ''}.` : `${how}: nothing yet${o.belowMin ? ' (sales not above the minimum)' : isP ? ' (more sales with the same team are needed)' : ' (sales must go above the target)'}.`;
+  }
+  const q = isP ? (o.dq ? 'Not qualified this month' : o.qScore != null ? scoreTxt(o.qScore) : 'Not checked yet') : (o.dq ? 'Not qualified this month' : o.opsScore != null ? `${scoreTxt(o.opsScore)} points` : 'Not done yet');
+  const conds = isP ? [`Sales must be above Rs ${full(S.min)} (the minimum).`, 'The team earns a share of what it saves when it makes more with the same people.', `Quality check: above ${S.cfg.q.hi}% pays in full, ${S.cfg.q.lo}–${S.cfg.q.hi}% pays half${num(S.cfg.q.mid) === 50 ? '' : ` (${S.cfg.q.mid}%)`}, below ${S.cfg.q.lo}% pays nothing.`, `A senior receives ${S.cfg.senWt} times a junior's share.`]
+    : [`Sales must be above Rs ${full(S.min)} (the minimum) and above the monthly target of Rs ${full(target)}.`, `The team earns ${S.comm}% of every rupee sold above the target.`, `Outlet check (billing and cash, service, cleanliness, wastage, full display): above ${S.cfg.ops.hi} points pays ${S.cfg.ops.top}%, ${S.cfg.ops.lo}–${S.cfg.ops.hi} pays ${S.cfg.ops.mid}%, below ${S.cfg.ops.lo} pays ${S.cfg.ops.low}%.`, `A senior receives ${S.cfg.senWt} times a junior's share.`];
+  const ready = S.setup && S.bRatio != null;
+  return `<div class="pres"><div class="pres-top"><div class="pres-brand">SALGADO</div><div class="pres-t">${isP ? 'PRODUCE MORE. EARN MORE.' : 'SELL MORE. EARN MORE.'}</div>
+      <div class="pres-sub">${esc(isP ? o.name : 'Sales team')} · ${esc(o.u.name)} · ${new Date(+ym.slice(0, 4), +ym.slice(5, 7) - 1, 1).toLocaleString('en-GB', { month: 'long', year: 'numeric' })}</div></div>
+    ${ready ? `<div class="pres-k"><div><span>Minimum sales</span><b>${money(S.min)}</b></div><div><span>Monthly target</span><b>${money(target)}</b></div><div><span>Sales ${wk ? 'expected' : 'this month'}</span><b>${act != null ? money(act) : '—'}</b>${act != null && target ? `<small>${pct(act / target, 0)} of target</small>` : ''}</div><div><span>${isP ? 'Quality score' : 'Outlet check'}</span><b>${q}</b></div></div>
+    ${progress}
+    <div class="pres-now">${now}${next ? `<br>Next goal: sell <b>${money(next.sales)}</b> → ${pp(next) ? `each junior <b>Rs ${full(pp(next)[0])}</b>, each senior <b>Rs ${full(pp(next)[1])}</b>` : ''}` : ''}</div>
+    <h2 class="pres-h2">If you achieve this sales level, this is how much you can earn</h2>${bars}
+    <table class="pres-tab"><thead><tr><th>Monthly sales</th><th>Each junior</th><th>Each senior</th><th>Whole team</th></tr></thead><tbody>${rows.map(r => { const p = pp(r); return `<tr><td>${'Rs ' + full(r.sales)}</td><td>${p ? 'Rs ' + full(p[0]) : '—'}</td><td>${p ? 'Rs ' + full(p[1]) : '—'}</td><td>${r.pool > 0 ? 'Rs ' + full(r.pool) : '—'}</td></tr>`; }).join('')}</tbody></table>
+    <div class="pres-foot"><b>Estimated amounts.</b> ${conds.join(' ')} Amounts per person use ${S.bHC ? `${S.bHC.jun} junior and ${S.bHC.sen} senior` : 'the budgeted team'}${isP ? '' : ''} and are rounded down to Rs ${full(S.cfg.round)}. Final amounts depend on the month's actual figures and management approval.</div>`
+    : '<p>The incentive for this team is not set up for this month yet.</p>'}</div>`;
+}
+function incPrint(id) {
+  const items = incPresItems(ui.ym).filter(i => !id || i.id === id);
+  printDocs(items.map(i => ({ bare: true, cls: 'portrait', html: incDoc(i.o(), ui.ym) })));
+}
+/* =====================================================================
+   Staff incentives · stage 3: accountants and storekeepers (individual incentives, per branch they look after)
+   Records:  inc:cfg:<ym>.people   [{ id, name, role: 'acc' | 'sto', asg: [{ uid, pct, share }] }]  (directors)
+             inc:cfg:<ym>.acc / .store  { <unit>: { min } }                                        (directors)
+             inc:fin:<ym>:<unit>   { depA, credB, credA, stockB, stockA }   monthly figures (accountants, operations head)
+             inc:ass:<ym>:<unit>:b         storekeeper purchasing assessment (one per branch store)
+             inc:ass:<ym>:person-<id>:rep  accountant reporting compliance
+   ===================================================================== */
+const INC_REP = [['mgmt', 'Accurate monthly management accounts submitted by the 5th'], ['var', 'Monthly budget variance analysis submitted by the 5th'], ['upd', 'Current-month variance update submitted by the 15th']].map(([id, name]) => ({ id, name }));
+const INC_BUYC = [{ id: 'buy', name: 'Purchasing performance' }];
+const INC_BUY_LIST = 'Competitive purchase prices · supplier selection · competitive quotations · no unnecessary emergency purchases · materials of the required quality · no excessive purchases';
+const INC_ROLE = { acc: 'Accountant', sto: 'Storekeeper' };
+const ACC_W = { dep: 50, cos: 25, cs: 25 }, STO_W = { rm: 75, buy: 25 }, CS_CAP = 1.2;
+const incFin = (ym, uid) => Store.get(`inc:fin:${ym}:${uid}`) || {};
+const incPeople = (ym, role) => incCfgOf(ym).cfg.people.filter(p => !role || p.role === role);
+// RM usage base: the selling value of everything the branch makes (its own sales of what it makes + goods it supplies outlets).
+const madeBase = L => sum(Object.keys(L.rmC || {}).map(c => (L.salesC[c] || 0) + ((L.supC || {})[c] || 0)));
+const cosOf = L => L && L.sales + (L.osales || 0) > 0 ? (L.rm + L.tr) / (L.sales + (L.osales || 0)) : null;
+const rmOf = L => L && madeBase(L) > 0 ? L.rm / madeBase(L) : null;
+
+// ---------- One branch's figures for the month (budget from the approved budget, actuals from the app, the rest entered) ----------
+function incBranchFin(u, ym) {
+  return Engine.m(`ibf:${u.id}:${ym}`, () => {
+    const B = incBudL(u, ym).L, A = incActualState(u, ym), f = incFin(ym, u.id), AL = A.L;
+    const o = { u, A, B, f, sales: AL ? AL.sales : null };
+    o.depRatio = B && B.sales > 0 ? B.gc / B.sales : null;                         // budget gross contribution ÷ budget sales
+    o.depReq = o.sales != null && o.depRatio != null ? o.sales * o.depRatio : null;
+    o.depA = isNum(f.depA) ? +f.depA : null;
+    o.depOk = o.depReq != null && o.depA != null ? o.depA >= o.depReq - 0.005 : null;
+    o.cosB = cosOf(B); o.cosA = AL ? cosOf(AL) : null; o.cosOk = o.cosA != null && o.cosB != null ? o.cosA <= o.cosB + 1e-12 : null;
+    o.csB = isNum(f.credB) && num(f.stockB) > 0 ? num(f.credB) / num(f.stockB) : null;
+    o.csQual = o.csB != null ? Math.min(o.csB, CS_CAP) : null;
+    o.csA = isNum(f.credA) && num(f.stockA) > 0 ? num(f.credA) / num(f.stockA) : null;
+    o.csOk = o.csA != null && o.csQual != null ? o.csA <= o.csQual + 1e-12 : null;
+    o.zeroStock = (isNum(f.stockB) && num(f.stockB) <= 0) || (isNum(f.stockA) && num(f.stockA) <= 0);
+    o.rmB = rmOf(B); o.rmA = AL ? rmOf(AL) : null; o.rmPts = o.rmA != null && o.rmB != null ? (o.rmA - o.rmB) * 100 : null;
+    return o;
+  });
+}
+// Several people on one branch in the same role: their shares must add up to 100% (no double payment).
+function incShareCheck(ym, role) {
+  const t = {}; incPeople(ym, role).forEach(p => (p.asg || []).forEach(a => { t[a.uid] = (t[a.uid] || 0) + (isNum(a.share) ? +a.share : 100); }));
+  return t;
+}
+// ---------- The formulas (pure) ----------
+function incAccFormula({ sales, pct, share, min, dep, cos, cs }) {
+  const o = { max: sales * pct / 100 * share / 100, belowMin: sales <= min };
+  const parts = { dep: dep == null ? null : dep ? ACC_W.dep : 0, cos: cos == null ? null : cos ? ACC_W.cos : 0, cs: cs == null ? null : cs ? ACC_W.cs : 0 };
+  o.parts = parts; o.known = Object.values(parts).every(v => v != null);
+  o.score = o.known ? parts.dep + parts.cos + parts.cs : null;
+  o.earned = o.belowMin ? 0 : o.known ? o.max * o.score / 100 : null;
+  o.byPart = Object.fromEntries(Object.entries(parts).map(([k, v]) => [k, o.belowMin ? 0 : v == null ? null : o.max * v / 100]));
+  return o;
+}
+const incRmMult = (pts, st) => pts <= 1e-9 ? 100 : pts <= num(st.tol) + 1e-9 ? num(st.mid) : 0;
+function incStoFormula({ sales, pct, share, min, rmPts, buyMult, st }) {
+  const o = { max: sales * pct / 100 * share / 100, belowMin: sales <= min };
+  o.rmMult = rmPts == null ? null : incRmMult(rmPts, st);
+  o.rmPart = o.belowMin ? 0 : o.rmMult == null ? null : o.max * STO_W.rm / 100 * o.rmMult / 100;
+  o.buyPart = o.belowMin ? 0 : buyMult == null ? null : o.max * STO_W.buy / 100 * buyMult / 100;
+  o.earned = o.belowMin ? 0 : o.rmPart != null && o.buyPart != null ? o.rmPart + o.buyPart : null;
+  return o;
+}
+
+// ---------- One person: each branch worked out on its own, then added (ratios of different branches are never averaged) ----------
+function incPerson(p, ym) {
+  const { cfg } = incCfgOf(ym), role = p.role, shares = incShareCheck(ym, role), rows = [], why = [];
+  for (const a of (p.asg || [])) {
+    const u = unitById(a.uid); if (!u || !openIn(u, ym)) continue;
+    const F = incBranchFin(u, ym), mins = (role === 'acc' ? cfg.acc : cfg.store)[u.id] || {}, r = { u, a, F, why: [] };
+    r.pct = isNum(a.pct) ? +a.pct : null; r.share = isNum(a.share) ? +a.share : 100; r.min = isNum(mins.min) ? +mins.min : null;
+    if (r.pct == null || r.min == null) r.why.push(`${u.name}: incentive % or minimum sales not set.`);
+    if (Math.abs((shares[u.id] || 0) - 100) > 1e-6) r.review = `${u.name}: the ${INC_ROLE[role].toLowerCase()}s' shares add up to ${shares[u.id]}%, not 100%.`;
+    if (!inBudget(ym)) r.why.push('No approved budget for this month.');
+    if (F.A.m.src === 'none') r.why.push(`${u.name}: actual figures not in yet.`); else if (F.A.m.incomplete) r.why.push(`${u.name}: actual figures incomplete.`);
+    if (role === 'acc') {
+      if (F.depA == null) r.why.push(`${u.name}: deposits not entered.`);
+      if (!isNum(F.f.credA) || !isNum(F.f.stockA) || !isNum(F.f.credB) || !isNum(F.f.stockB)) r.why.push(`${u.name}: creditors or stock (budget / actual) not entered.`);
+      if (F.zeroStock) r.review = r.review || `${u.name}: stock value of zero: check before working out creditors to stock.`;
+      if (F.sales != null && r.pct != null && r.min != null) Object.assign(r, incAccFormula({ sales: F.sales, pct: r.pct, share: r.share, min: r.min, dep: F.depOk, cos: F.cosOk, cs: F.csOk }));
+    } else {
+      const ass = incAss(ym, u.id, 'b'), done = assDone(ass), rt = ass && ass.r && ass.r.buy;
+      r.ass = ass; r.buyMult = done ? (ass.adj ? num(ass.adj.pct) : num(cfg.buy[rt])) : null;
+      if (!done) r.pass = `${u.name}: purchasing assessment ${ass ? 'not completed' : 'not started'}.`;
+      if (F.sales != null && r.pct != null && r.min != null) Object.assign(r, incStoFormula({ sales: F.sales, pct: r.pct, share: r.share, min: r.min, rmPts: F.rmPts, buyMult: r.buyMult, st: cfg.st }));
+    }
+    rows.push(r);
+  }
+  const o = { p, role, rows, cfg, kind: role, id: 'person:' + p.id };
+  o.max = incTotals(rows, r => r.max) || 0;
+  o.earned = rows.length && rows.every(r => r.earned != null) ? sum(rows.map(r => r.earned)) : null;
+  o.estimate = incTotals(rows, r => r.earned != null ? r.earned : role === 'sto' && r.rmPart != null ? r.rmPart + (r.belowMin ? 0 : r.max * STO_W.buy / 100) : null);
+  // Reporting compliance (accountants): all three must be met; a director can allow an exception with a reason.
+  if (role === 'acc') {
+    const rep = incAss(ym, 'person-' + p.id, 'rep'); o.rep = rep; o.repDone = assDone(rep);
+    o.repOk = o.repDone ? INC_REP.every(c => (rep.r || {})[c.id] === 'y') : null; o.exc = rep && rep.exc;
+    o.release = o.repOk === true || (o.repDone && !!o.exc);
+  } else o.release = true;
+  const R = num(cfg.round) || 1;
+  o.payable = o.earned != null && o.release ? Math.floor(o.earned / R + 1e-9) * R : o.earned != null && o.repDone ? 0 : null;
+  // Status: the first thing missing decides it.
+  o.why = []; const set = (st, w) => { if (!o.status) o.status = st; if (w) o.why.push(w); };
+  if (!rows.length) set('setup', 'No branches assigned for this month.');
+  rows.forEach(r => r.why.filter(w => /not set/.test(w)).forEach(w => set('setup', w)));
+  rows.forEach(r => { if (r.review) set('review', r.review); });
+  rows.forEach(r => r.why.filter(w => !/not set/.test(w)).forEach(w => set('pdata', w)));
+  if (role === 'acc' && o.repDone && !o.release) set('withheld', 'Reporting requirements not all met: payment withheld (the amount earned stays visible).');
+  rows.forEach(r => { if (r.F.A.m.src === 'weekly') set('prov', `${r.u.name}: estimate from weekly figures.`); else if (r.F.A.m.src === 'month' && !r.F.A.submitted) set('prov', `${r.u.name}: the month's actuals are not submitted yet.`); });
+  rows.forEach(r => { if (r.pass && !r.belowMin) set('pass', r.pass); });
+  if (role === 'acc') { if (!o.repDone) set('pass', 'Reporting compliance not assessed yet.'); else if (o.release && o.exc) o.why.push(`Exception allowed by ${o.exc.by}: ${o.exc.reason}`); }
+  if (!o.status) o.status = 'pappr';
+  return o;
+}
+// People with at least one branch in the current view.
+function incPeopleIn(scope, ym, role) { const ids = new Set(scopeUnits(scope).map(u => u.id)); return incPeople(ym, role).filter(p => (p.asg || []).some(a => ids.has(a.uid))).map(p => incPerson(p, ym)); }
+
+// ---------- Screens ----------
+const p2 = v => v == null ? '—' : pct(v, 2);
+const ok3 = v => v == null ? '<span class="pill">—</span>' : v ? '<span class="pill good">✓ Achieved</span>' : '<span class="pill bad">✗ Not achieved</span>';
+function segBar(parts) { // [[weight, state(true/false/null), label]]
+  return `<div class="segbar">${parts.map(([w, st, l]) => `<span class="${st === true ? 'ok' : st === false ? 'no' : 'na'}" style="flex:${w}">${l} ${w}%</span>`).join('')}</div>`;
+}
+function incFinCard(ym) {
+  const us = incOutlets(ui.scope, ym), can = incCanFin(), d = can ? '' : 'disabled title="View only for your role"';
+  const inp = (u, f, v) => `<input class="num" style="width:120px" id="incfin-${u.id}-${f}" data-ch="inc-fin" data-uid="${u.id}" data-f="${f}" value="${isNum(v) ? v : ''}" ${d}>`;
+  const rows = us.map(u => { const F = incBranchFin(u, ym), f = F.f; return `<tr><td>${esc(u.name)}</td><td>${rs(F.sales)}</td><td>${pctOrDash(F.depRatio)}</td><td>${rs(F.depReq)}</td><td>${inp(u, 'depA', f.depA)}</td><td>${inp(u, 'credB', f.credB)}</td><td>${inp(u, 'stockB', f.stockB)}</td><td>${inp(u, 'credA', f.credA)}</td><td>${inp(u, 'stockA', f.stockA)}</td><td>${pctOrDash(F.csB)}</td><td>${pctOrDash(F.csA)}</td></tr>`; }).join('');
+  return `<div class="card"><h2>Monthly figures for accountants' incentives · ${monthLabel(ym)}</h2>
+    <p class="note">Entered each month: actual deposits (qualifying operating cash only: no loans, capital or internal transfers), and trade creditors and stock value, budget and actual (trade creditors only, not borrowings; the same stock valuation every month). The deposit target is worked out: actual sales × budget gross contribution ÷ budget sales. Each figure saves as you leave the box.</p>
+    <div class="tw"><table class="zebra"><thead><tr><th rowspan="2">Branch</th><th rowspan="2">Actual sales</th><th colspan="3">Deposits</th><th colspan="2">Budget</th><th colspan="2">Actual</th><th colspan="2">Creditors ÷ stock</th></tr><tr><th>Gross contribution % (budget)</th><th>Required</th><th>Actual deposits</th><th>Trade creditors</th><th>Stock value</th><th>Trade creditors</th><th>Stock value</th><th>Budget</th><th>Actual</th></tr></thead><tbody>${rows}</tbody></table></div></div>`;
+}
+function incAccHtml(ym) {
+  const list = incPeopleIn(ui.scope, ym, 'acc');
+  const cards = list.map(o => `<div class="card"><header><h2>${esc(o.p.name)} · accountant</h2>${incPill(o.status)}</header>
+    ${o.why.length ? `<div class="callout${o.status === 'pappr' ? '' : ' warn'}">${o.why.map(esc).join(' ')}</div>` : ''}
+    <div class="tw"><table class="zebra"><thead><tr><th>Branch</th><th>Actual sales</th><th>Minimum</th><th>Incentive %</th><th>Maximum</th><th class="l">Deposits (50%)</th><th class="l">Cost of sales (25%)</th><th class="l">Creditors ÷ stock (25%)</th><th>Score</th><th>Earned</th></tr></thead><tbody>
+    ${o.rows.map(r => `<tr><td>${esc(r.u.name)}${r.share !== 100 ? ` <span class="note">(${r.share}% share)</span>` : ''}</td><td>${rs(r.F.sales)}</td><td>${rs(r.min)}</td><td>${r.pct != null ? r.pct + '%' : '—'}</td><td>${rs(r.max)}</td>
+      <td class="l">${ok3(r.F.depOk)} <span class="note">${rs(r.F.depA)} vs ${rs(r.F.depReq)}</span></td><td class="l">${ok3(r.F.cosOk)} <span class="note">${p2(r.F.cosA)} vs ${p2(r.F.cosB)}</span></td>
+      <td class="l">${ok3(r.F.csOk)} <span class="note">${p2(r.F.csA)} vs ${p2(r.F.csQual)}${r.F.csB > CS_CAP ? ' (capped at 120%)' : ''}</span></td><td>${r.score != null ? r.score + '%' : '—'}</td><td class="dt">${r.belowMin ? 'Nil (minimum)' : rs(r.earned)}</td></tr>
+      <tr class="sub"><td></td><td colspan="9" class="l">${segBar([[ACC_W.dep, r.belowMin ? false : r.F.depOk, 'Deposits'], [ACC_W.cos, r.belowMin ? false : r.F.cosOk, 'Cost of sales'], [ACC_W.cs, r.belowMin ? false : r.F.csOk, 'Creditors']])}</td></tr>`).join('')}
+    <tr class="total"><td>Total</td><td></td><td></td><td></td><td>${rs(o.max)}</td><td></td><td></td><td></td><td></td><td class="dt">${rs(o.earned)}</td></tr></tbody></table></div>
+    <p>Reporting: ${o.repDone ? (o.repOk ? '<span class="pill good">all three met</span>' : o.exc ? '<span class="pill warn">not all met · exception allowed</span>' : '<span class="pill bad">not all met · withheld</span>') : '<span class="pill warn">not assessed</span>'} · <b>Payable: ${o.payable != null ? 'Rs ' + full(o.payable) : '—'}</b> <span class="note">(rounded down to Rs ${full(o.cfg.round)}; approval in stage 4)</span></p></div>`).join('');
+  return incFinCard(ym) + (cards || `<div class="card"><p>No accountants assigned to branches in this view. A director adds them under Settings.</p></div>`);
+}
+function incStoHtml(ym) {
+  const list = incPeopleIn(ui.scope, ym, 'sto');
+  const cards = list.map(o => `<div class="card"><header><h2>${esc(o.p.name)} · storekeeper</h2>${incPill(o.status)}</header>
+    ${o.why.length ? `<div class="callout${o.status === 'pappr' ? '' : ' warn'}">${o.why.map(esc).join(' ')}</div>` : ''}
+    <div class="tw"><table class="zebra"><thead><tr><th>Branch</th><th>Actual sales</th><th>Minimum</th><th>Incentive %</th><th>Maximum</th><th>RM usage budget</th><th>RM usage actual</th><th>Difference</th><th>RM part (75%)</th><th class="l">Purchasing (25%)</th><th>Earned</th></tr></thead><tbody>
+    ${o.rows.map(r => { const rt = r.ass && r.ass.r && r.ass.r.buy; return `<tr><td>${esc(r.u.name)}${r.share !== 100 ? ` <span class="note">(${r.share}% share)</span>` : ''}</td><td>${rs(r.F.sales)}</td><td>${rs(r.min)}</td><td>${r.pct != null ? r.pct + '%' : '—'}</td><td>${rs(r.max)}</td>
+      <td>${p2(r.F.rmB)}</td><td class="${r.F.rmPts != null ? gb(1, r.F.rmPts <= 0) : ''}">${p2(r.F.rmA)}</td><td>${r.F.rmPts != null ? (r.F.rmPts >= 0 ? '+' : '−') + Math.abs(r.F.rmPts).toFixed(2) + ' pts' : '—'}</td>
+      <td>${r.rmMult != null ? `${r.rmMult}% · ${rs(r.rmPart)}` : '—'}</td><td class="l">${assDone(r.ass) ? `${INC_RATE[rt] || ''}${r.ass.adj ? ` → adjusted ${r.ass.adj.pct}%` : ''} · ${r.buyMult}% · ${rs(r.buyPart)}` : '<span class="pill warn">not assessed</span>'}</td><td class="dt">${r.belowMin ? 'Nil (minimum)' : rs(r.earned)}</td></tr>
+      <tr class="sub"><td></td><td colspan="10" class="l">${segBar([[STO_W.rm, r.belowMin ? false : r.rmMult == null ? null : r.rmMult === 100 ? true : r.rmMult > 0 ? null : false, 'RM usage'], [STO_W.buy, r.belowMin ? false : r.buyMult == null ? null : r.buyMult >= 75, 'Purchasing']])}</td></tr>`; }).join('')}
+    <tr class="total"><td>Total</td><td></td><td></td><td></td><td>${rs(o.max)}</td><td></td><td></td><td></td><td></td><td></td><td class="dt">${rs(o.earned)}</td></tr></tbody></table></div>
+    <p><b>Payable: ${o.payable != null ? 'Rs ' + full(o.payable) : '—'}</b> <span class="note">(rounded down to Rs ${full(o.cfg.round)}; approval in stage 4). RM usage: at or below budget 100%; up to ${o.cfg.st.tol} point above ${o.cfg.st.mid}%; more than that nothing.</span></p></div>`).join('');
+  return cards || `<div class="card"><p>No storekeepers assigned to branches in this view. A director adds them under Settings.</p></div>`;
+}
+// Settings: the people, the branches each looks after, their %, and minimum sales per branch.
+function incPeopleCfgHtml(ym) {
+  const c = incCfgOf(ym).cfg, d = incDis(incCanCfg), units = CFG().units.filter(incEligible), sh = { acc: incShareCheck(ym, 'acc'), sto: incShareCheck(ym, 'sto') };
+  const person = (p, i) => `<div class="item" style="margin-bottom:8px"><div class="btns"><b>${INC_ROLE[p.role]}</b><input class="txt" id="incpp-${p.id}-name" data-ch="inc-person" data-pid="${p.id}" data-f="name" value="${esc(p.name)}" placeholder="Name" ${d}>
+      <button class="btn sm danger" data-act="inc-person-del" data-pid="${p.id}" ${incCanCfg() ? '' : 'disabled'}>Remove</button></div>
+    <table style="margin-top:6px"><thead><tr><th class="l">Branch</th><th>Incentive % of the branch's sales</th><th>Share (if several people)</th><th></th></tr></thead><tbody>
+    ${(p.asg || []).map((a, j) => `<tr><td class="l"><select id="incpa-${p.id}-${j}-uid" data-ch="inc-asg" data-pid="${p.id}" data-i="${j}" data-f="uid" ${d}>${units.map(u => `<option value="${u.id}"${u.id === a.uid ? ' selected' : ''}>${esc(u.name)}</option>`).join('')}</select>${Math.abs((sh[p.role][a.uid] || 0) - 100) > 1e-6 ? `<br><span class="pill bad">shares here add to ${sh[p.role][a.uid]}%</span>` : ''}</td>
+      <td><input class="num" style="width:90px" id="incpa-${p.id}-${j}-pct" data-ch="inc-asg" data-pid="${p.id}" data-i="${j}" data-f="pct" value="${isNum(a.pct) ? a.pct : ''}" data-pct="0,100" ${d}></td><td><input class="num" style="width:90px" id="incpa-${p.id}-${j}-share" data-ch="inc-asg" data-pid="${p.id}" data-i="${j}" data-f="share" value="${isNum(a.share) ? a.share : 100}" data-pct="0,100" ${d}></td>
+      <td><button class="btn sm" data-act="inc-asg-del" data-pid="${p.id}" data-i="${j}" ${incCanCfg() ? '' : 'disabled'}>✕</button></td></tr>`).join('')}</tbody></table>
+    <button class="btn sm" data-act="inc-asg-add" data-pid="${p.id}" ${incCanCfg() ? '' : 'disabled'}>+ Branch</button></div>`;
+  const minRow = u => `<tr><td>${esc(u.name)}</td><td><input class="num" id="incmin-acc-${u.id}" data-ch="inc-min" data-g="acc" data-uid="${u.id}" value="${isNum((c.acc[u.id] || {}).min) ? c.acc[u.id].min : ''}" ${d}></td><td><input class="num" id="incmin-store-${u.id}" data-ch="inc-min" data-g="store" data-uid="${u.id}" value="${isNum((c.store[u.id] || {}).min) ? c.store[u.id].min : ''}" ${d}></td></tr>`;
+  const gin = (path, v, pc = true) => `<input class="num" id="incg-${path.replace(/\./g, '-')}" data-ch="inc-cfg" data-path="${path}" value="${isNum(v) ? v : ''}" ${pc ? 'data-pct="0,100"' : ''} ${d}>`;
+  return `<h3>Accountants and storekeepers</h3><p class="note">Each person, the branches they look after and their incentive % of each branch's actual sales. If two people share a branch in the same role, give each a share so that they add up to 100%.</p>
+    <div class="grid2"><div>${c.people.filter(p => p.role === 'acc').map(person).join('')}<button class="btn sm" data-act="inc-person-add" data-role="acc" ${incCanCfg() ? '' : 'disabled'}>+ Add an accountant</button></div>
+    <div>${c.people.filter(p => p.role === 'sto').map(person).join('')}<button class="btn sm" data-act="inc-person-add" data-role="sto" ${incCanCfg() ? '' : 'disabled'}>+ Add a storekeeper</button></div></div>
+    <h3>Storekeeper rules</h3><div class="form"><label class="fld"><span>RM usage: part payment up to (percentage points above budget)</span>${gin('st.tol', c.st.tol, false)}</label><label class="fld"><span>RM usage: part payment (% of the RM part)</span>${gin('st.mid', c.st.mid)}</label>
+      ${['ex', 'g', 'a', 'b'].map(k => `<label class="fld"><span>Purchasing ${INC_RATE[k]} pays (%)</span>${gin('buy.' + k, c.buy[k])}</label>`).join('')}</div>
+    <h3>Minimum qualifying sales for accountants and storekeepers (by branch)</h3><div class="tw"><table class="zebra"><thead><tr><th>Branch</th><th>Accountant (Rs)</th><th>Storekeeper (Rs)</th></tr></thead><tbody>${units.filter(u => openIn(u, ym)).map(minRow).join('')}</tbody></table></div>`;
+}
+// Staff presentation (individual report) for one accountant or storekeeper.
+function incPersonDoc(o, ym) {
+  const isA = o.role === 'acc', money = v => v == null || !isFinite(v) ? '—' : 'Rs ' + full(v);
+  const rows = o.rows.map(r => isA ? `<tr><td>${esc(r.u.name)}</td><td>${money(r.F.sales)}</td><td>${money(r.max)}</td><td>${ok3(r.F.depOk)}<br><small>${money(r.F.depA)} / target ${money(r.F.depReq)}</small></td><td>${ok3(r.F.cosOk)}<br><small>${p2(r.F.cosA)} / target ${p2(r.F.cosB)}</small></td><td>${ok3(r.F.csOk)}<br><small>${p2(r.F.csA)} / limit ${p2(r.F.csQual)}</small></td><td><b>${r.belowMin ? 'Nil' : money(r.earned)}</b></td></tr>
+      <tr><td colspan="7">${segBar([[ACC_W.dep, r.belowMin ? false : r.F.depOk, 'Deposits'], [ACC_W.cos, r.belowMin ? false : r.F.cosOk, 'Cost of sales'], [ACC_W.cs, r.belowMin ? false : r.F.csOk, 'Creditors']])}</td></tr>`
+    : `<tr><td>${esc(r.u.name)}</td><td>${money(r.F.sales)}</td><td>${money(r.max)}</td><td>${p2(r.F.rmA)}<br><small>target ${p2(r.F.rmB)} (${r.F.rmPts != null ? (r.F.rmPts >= 0 ? '+' : '−') + Math.abs(r.F.rmPts).toFixed(2) + ' pts' : '—'})</small></td><td>${money(r.rmPart)}</td><td>${assDone(r.ass) ? INC_RATE[r.ass.r.buy] + (r.ass.adj ? ' (adjusted)' : '') : 'Not assessed yet'}<br><small>${money(r.buyPart)}</small></td><td><b>${r.belowMin ? 'Nil' : money(r.earned)}</b></td></tr>
+      <tr><td colspan="7">${segBar([[STO_W.rm, r.belowMin ? false : r.rmMult == null ? null : r.rmMult === 100 ? true : r.rmMult > 0 ? null : false, 'RM usage'], [STO_W.buy, r.belowMin ? false : r.buyMult == null ? null : r.buyMult >= 75, 'Purchasing']])}</td></tr>`).join('');
+  return `<div class="pres"><div class="pres-top"><div class="pres-brand">SALGADO</div><div class="pres-t">${isA ? 'ACCOUNTANT INCENTIVE' : 'STOREKEEPER INCENTIVE'}</div>
+    <div class="pres-sub">${esc(o.p.name)} · ${new Date(+ym.slice(0, 4), +ym.slice(5, 7) - 1, 1).toLocaleString('en-GB', { month: 'long', year: 'numeric' })}</div></div>
+    <div class="pres-k"><div><span>Branches</span><b>${o.rows.length}</b></div><div><span>Maximum possible</span><b>${money(o.max)}</b></div><div><span>Earned</span><b>${money(o.earned)}</b></div><div><span>Payable</span><b>${o.payable != null ? money(o.payable) : '—'}</b>${isA ? `<small>${o.repDone ? (o.release ? (o.exc ? 'released by exception' : 'reporting OK') : 'withheld: reporting') : 'reporting not checked'}</small>` : ''}</div></div>
+    <table class="pres-tab" style="margin-top:14px"><thead><tr><th>Branch</th><th>Sales</th><th>Maximum</th>${isA ? '<th>Deposits 50%</th><th>Cost of sales 25%</th><th>Creditors ÷ stock 25%</th>' : '<th>RM usage</th><th>RM part 75%</th><th>Purchasing 25%</th>'}<th>Earned</th></tr></thead><tbody>${rows}</tbody></table>
+    ${isA ? `<h2 class="pres-h2">Reporting</h2><table class="pres-tab">${INC_REP.map(c => `<tr><td style="text-align:left">${c.name}</td><td>${o.rep && o.rep.r && o.rep.r[c.id] ? INC_RATE[o.rep.r[c.id]] : '—'}</td></tr>`).join('')}</table>` : ''}
+    <div class="pres-foot"><b>How it works.</b> ${isA ? 'Maximum = branch sales × your %. Each target met earns its part in full: deposits 50%, cost of sales 25%, creditors to stock 25% (at or below the budget ratio, and never above 120%). All three reporting deadlines must be met before payment.' : `Maximum = branch sales × your %. Raw material usage (75%): at or below budget pays in full, up to ${o.cfg.st.tol} point above pays ${o.cfg.st.mid}%, more pays nothing. Purchasing (25%): Excellent ${o.cfg.buy.ex}%, Good ${o.cfg.buy.g}%, Average ${o.cfg.buy.a}%, Bad ${o.cfg.buy.b}%.`} Sales must be above each branch's minimum. Amounts are subject to management approval.</div></div>`;
 }
 'use strict';
 /* =====================================================================
