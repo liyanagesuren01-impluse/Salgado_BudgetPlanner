@@ -198,6 +198,15 @@ input:disabled, select:disabled { background: var(--surface-2); color: var(--mut
 @keyframes pulse { 50% { opacity: .75; } }
 .btn.warnbtn { background: #fff4d6; border-color: #e0a800; }
 .savestate { white-space: nowrap; }
+.pctw { position: relative; display: inline-block; }
+.pctw > input { padding-right: 22px; }
+.pctw::after { content: '%'; position: absolute; right: 8px; top: 50%; transform: translateY(-50%); color: var(--muted); font-size: 12px; pointer-events: none; }
+/* Staff incentives */
+.incg { color: var(--good); font-weight: 600; } .incb { color: var(--bad); font-weight: 600; }
+.incbar { height: 14px; background: var(--surface-2); border-radius: 4px; overflow: hidden; } .incbar span { display: block; height: 100%; background: var(--good); }
+tr.sel > td { box-shadow: inset 0 0 0 9999px rgba(46,125,50,.08); }
+.linkbtn { background: none; border: 0; padding: 0; color: var(--brown, #6b3e1d); text-decoration: underline; cursor: pointer; font: inherit; text-align: left; }
+.card h3 { font-size: 14px; margin: 14px 0 6px; }
 </style></head><body><div id="app"></div><script>
 'use strict';
 /* =====================================================================
@@ -616,7 +625,7 @@ function ratioRows(L, opts = {}) {
   const r = (k, label, v) => { const base = shareBase(L, k); R.push({ k, label, v: base ? v / base : null }); };
   if (!L) return R;
   r('rm', 'Raw material cost', L.rm);
-  if (!opts.rest) Object.keys({ ...L.salesC, ...(L.supC || {}) }).filter(c => L.salesC[c] || (L.supC || {})[c]).forEach(c => { if ((L.trC || {})[c]) r('trC.' + c, '  Purchases · ' + catById(c).name + ' (of its sales)', L.trC[c]); if ((L.rmC || {})[c]) r('rmC.' + c, '  RM · ' + catById(c).name + ((L.supC || {})[c] ? ' (of all it makes)' : ''), L.rmC[c]); });
+  Object.keys({ ...L.salesC, ...(L.supC || {}) }).filter(c => L.salesC[c] || (L.supC || {})[c]).forEach(c => { if ((L.trC || {})[c]) r('trC.' + c, '  Purchases · ' + catById(c).name + ' (of its sales)', L.trC[c]); if ((L.rmC || {})[c]) r('rmC.' + c, '  RM · ' + catById(c).name + ((L.supC || {})[c] ? ' (of all it makes)' : ''), L.rmC[c]); });
   if (L.tr) r('tr', 'Purchases from main branch', L.tr);
   r('gp', 'Gross profit', L.gp); if (!opts.rest) r('wastage', 'Wastage (of own sales)', L.wastage); r('gaspack', 'Gas & packing', L.gaspack); r('branchExp', 'Branch expenses', L.branchExp);
   r('gc', 'Gross contribution', L.gc); r('prod', 'Production staff', L.prod);
@@ -656,14 +665,14 @@ const isRestRegion = rid => { const r = regionById(rid); return !!r && r.kind ==
 const typeCats = t => (CFG().sections.find(s => s.id === t) || { cats: [] }).cats || [];
 const smallKey = id => 'sm:' + id;
 const mainsIn = rid => unitsIn(rid).filter(u => u.type === 'main');
-const canBuy = u => !isRest(u) && u.type !== 'main';          // large branches, outlets and franchises can buy from a main branch
+const canBuy = u => !isRest(u);          // any bakery branch can buy from a main branch (a main branch from another main branch)
 const isOutletType = u => u.type === 'outlet' || u.type === 'franchise';
 const ownType = (u, c, b = baseOf(u)) => Object.keys(b.prod || {}).find(t => typeCats(t).includes(c)) || null;
 function srcOf(u, c, b = baseOf(u)) {
   if (isRest(u)) return { how: 'own', key: 'kitchen' };
   const s = (b.src || {})[c];
   if (s) {
-    if (s.startsWith('u:') && canBuy(u)) { const X = unitById(s.slice(2)); if (X && X.type === 'main' && X.regionId === u.regionId) return { how: 'main', from: X.id }; }
+    if (s.startsWith('u:') && canBuy(u)) { const X = unitById(s.slice(2)); if (X && X.type === 'main' && X.id !== u.id && X.regionId === u.regionId && supplierMakes(X, c)) return { how: 'main', from: X.id }; }
     if (s.startsWith('sm:')) { const k = (b.small || []).find(x => smallKey(x.id) === s); if (k) return { how: 'small', key: s }; }
     if (s === 'own' && ownType(u, c, b)) return { how: 'own', key: ownType(u, c, b) };
     if (s === 'out') return { how: 'out' };
@@ -671,10 +680,13 @@ function srcOf(u, c, b = baseOf(u)) {
   // Not chosen yet: a small kitchen that makes it, then the branch's own production, then (outlets) the region's main branch, else bought outside.
   const sm = (b.small || []).find(x => (x.cats || []).includes(c)); if (sm) return { how: 'small', key: smallKey(sm.id) };
   if (ownType(u, c, b)) return { how: 'own', key: ownType(u, c, b) };
-  if (isOutletType(u)) { const X = unitById(u.supplier) && unitById(u.supplier).type === 'main' ? unitById(u.supplier) : mainsIn(u.regionId)[0]; if (X) return { how: 'main', from: X.id }; }
+  if (isOutletType(u)) { const pref = unitById(u.supplier), X = pref && pref.type === 'main' && supplierMakes(pref, c) ? pref : mainsIn(u.regionId).find(m => supplierMakes(m, c)); if (X) return { how: 'main', from: X.id }; }
   return { how: 'out' };
 }
 const isSupplied = (u, c) => srcOf(u, c).how === 'main';
+// A main branch can supply a category only if it makes it itself (its own production or a kitchen), not if it buys it in:
+// goods never pass through two main branches, and two branches can't supply each other the same thing.
+function supplierMakes(X, c) { const bx = Store.get('base:' + X.id) || {}, s = (bx.src || {})[c]; if (s && (s.startsWith('u:') || s === 'out')) return false; return !!makerKey(X, c, { prod: bx.prod || {}, small: bx.small || [] }); }
 // Discount on goods from a main branch: the outlet's own % if set, otherwise the region's % for the category. null = not set yet.
 function discOf(u, c) {
   const b = baseOf(u); if (isNum(b.disc[c])) return +b.disc[c];
@@ -748,12 +760,12 @@ function basePct(u) {
     BASE_LINES.forEach(k => { o[k] = S ? b[k] / S : 0; });
     o.gaspack = usesPackPct(u) ? (S ? packGasRs(u, b.sales, b) / S : 0) : (S + SV ? b.gaspack / (S + SV) : 0);
     o.rm = {};
-    if (isRest(u)) { const r = S && isNum(b.rm._all) ? num(b.rm._all) / S * 100 : defaultRmPct(u); u.cats.forEach(c => { o.rm[c] = r; }); o.rm._all = r; }
+    if (isRest(u) && isNum(b.rm._all) && !u.cats.some(c => isNum(b.rm[c]))) { const r = S ? num(b.rm._all) / S * 100 : defaultRmPct(u); u.cats.forEach(c => { o.rm[c] = r; }); } // older records: one cost of sales
     else costCats(u).forEach(c => { const v = num(b.sales[c]) + num(sup[c]); o.rm[c] = v && isNum(b.rm[c]) ? num(b.rm[c]) / v * 100 : defaultRmPct(u, c); });
     return o;
   });
 }
-function defaultRmPct(u, c) { const B = CFG().bench; if (isRest(u)) return num(B.restaurant.rm) || 50; return isNum(B.bakery.rm[c]) ? +B.bakery.rm[c] : 50; }
+function defaultRmPct(u, c) { const B = CFG().bench; if (isRest(u)) { const r = (B.restaurant.rmC || {})[c]; return isNum(r) ? +r : num(B.restaurant.rm) || 50; } return isNum(B.bakery.rm[c]) ? +B.bakery.rm[c] : 50; }
 function baseRegion(rid) { const b = Store.get('baseR:' + rid) || {}; return Object.fromEntries(REG_LINES.map(k => [k, num(b[k])])); }
 function baseRegionPct(rid) {
   return Engine.m('brp:' + rid, () => {
@@ -769,7 +781,7 @@ function baseRegionPL(rid) {
     setSupply(us, out, false);
     for (const u of us) {
       const b = baseOf(u), L = out[u.id], S0 = sum(u.cats.map(c => num(b.sales[c])));
-      if (isRest(u)) u.cats.forEach(c => { L.rmC[c] = S0 ? num(b.rm._all) * L.salesC[c] / S0 : 0; });
+      if (isRest(u) && isNum(b.rm._all) && !u.cats.some(c => isNum(b.rm[c]))) u.cats.forEach(c => { L.rmC[c] = S0 ? num(b.rm._all) * L.salesC[c] / S0 : 0; });
       else costCats(u).forEach(c => { if (!isSupplied(u, c)) L.rmC[c] = num(b.rm[c]); });
       ['wastage', 'gaspack', 'branchExp', 'ss', 'oh', 'bm', 'chef', 'fin'].forEach(k => { L[k] = b[k]; }); if (isRest(u)) L.wastage = 0;
       if (usesPackPct(u)) L.gaspack = packGasRs(u, L.salesC, b);
@@ -814,7 +826,7 @@ function priceInfl(rid, ym) { const p = planRegRec(rid)[ym] || {}; return { pric
 const factorOf = (obj, c) => (1 + num(obj._all) / 100) * (1 + (c ? num(obj[c]) : 0) / 100);
 // This month's price / inflation factors for one unit and category. Typed sales and RM % are stored before these, so a later price or inflation change still moves them.
 const salesFactor = (u, ym, c) => factorOf(priceInfl(u.regionId, ym).price, c);
-const rmFactor = (u, ym, c) => { const pf = priceInfl(u.regionId, ym); return isRest(u) ? factorOf(pf.infl) / factorOf(pf.price) : factorOf(pf.infl, c) / factorOf(pf.price, c); };
+const rmFactor = (u, ym, c) => { const pf = priceInfl(u.regionId, ym); return factorOf(pf.infl, c) / factorOf(pf.price, c); };
 // Effective inputs for one unit-month: sales and RM% default to the previous month (actual if entered), moved by any price / inflation change this month; cost levers carry forward.
 function planInputs(u, ym) {
   return Engine.m(`pi:${u.id}:${ym}`, () => {
@@ -823,7 +835,7 @@ function planInputs(u, ym) {
     let prevS = null, prevR = null, prevFrom = 'base';
     const act = (!u.opens || u.opens < ym) ? actualUnit(u, prevYm) : null;
     if (act && act.hasSales) { prevS = act.v.sales || {}; prevR = {};
-      if (isRest(u)) { const S = sum(u.cats.map(c => num(prevS[c]))), r = S && isNum((act.v.rm || {})._all) ? num(act.v.rm._all) / S * 100 : null; u.cats.forEach(c => { prevR[c] = r; }); }
+      if (isRest(u) && !u.cats.some(c => isNum((act.v.rm || {})[c]))) { const S = sum(u.cats.map(c => num(prevS[c]))), r = S && isNum((act.v.rm || {})._all) ? num(act.v.rm._all) / S * 100 : null; u.cats.forEach(c => { prevR[c] = r; }); }
       else { const AL = regionActual(u.regionId, prevYm).out[u.id]; costCats(u).forEach(c => { const v = AL ? (AL.salesC[c] || 0) + ((AL.supC || {})[c] || 0) : 0, x = (act.v.rm || {})[c]; prevR[c] = v && isNum(x) && !isSupplied(u, c) ? num(x) / v * 100 : null; }); }
       prevFrom = 'actual'; }
     let prevPI = null;
@@ -831,15 +843,14 @@ function planInputs(u, ym) {
     if (!prevS) { if (prevPI) { prevS = prevPI.salesC; prevR = prevPI.rmPct; prevFrom = 'plan'; } else { prevS = b.sales; prevR = bp.rm; } }
     const o = { salesC: {}, rmPct: {}, adj: {}, heads: {}, salary: {}, staff: {}, capex: num(p.capex), maint: num(p.maint), ovr: {}, prevFrom, prevS, prevR };
     for (const c of costCats(u)) {
-      const pc = factorOf(pf.price, c), ic = isRest(u) ? factorOf(pf.infl) : factorOf(pf.infl, c);
+      const pc = factorOf(pf.price, c), ic = factorOf(pf.infl, c);
       if (u.cats.includes(c)) { o.salesC[c] = (isNum((p.sales || {})[c]) ? +p.sales[c] : num(prevS[c])) * pc; if (isNum((p.sales || {})[c])) o.ovr['sales.' + c] = true; }
       const pr = isNum(prevR[c]) ? +prevR[c] : (prevPI && isNum(prevPI.rmPct[c]) ? prevPI.rmPct[c] : bp.rm[c]);
-      const rk = isRest(u) ? '_all' : c;
-      const moved = (isNum(pr) ? +pr : bp.rm[c]) * (isRest(u) ? factorOf(pf.infl) / factorOf(pf.price) : ic / pc);
-      o.rmPct[c] = isNum((p.rmPct || {})[rk]) ? +p.rmPct[rk] * (isRest(u) ? factorOf(pf.infl) / factorOf(pf.price) : ic / pc) : moved;
+      const rk = isNum((p.rmPct || {})[c]) || !isRest(u) ? c : '_all'; // older restaurant plans had one cost of sales
+      const moved = (isNum(pr) ? +pr : bp.rm[c]) * ic / pc;
+      o.rmPct[c] = isNum((p.rmPct || {})[rk]) ? +p.rmPct[rk] * ic / pc : moved;
       if (isNum((p.rmPct || {})[rk])) o.ovr['rm.' + rk] = true;
     }
-    if (isRest(u)) o.rmPct._all = u.cats.length ? o.rmPct[u.cats[0]] : bp.rm._all;
     for (const k of BASE_LINES) { o.adj[k] = isNum((p.adj || {})[k]) ? +p.adj[k] : prevPI ? prevPI.adj[k] : 0; if (isNum((p.adj || {})[k])) o.ovr['adj.' + k] = true; }
     // Fixed costs in rupees a month, carried forward until changed with a lever.
     o.fix = {}; for (const k of FIX_LINES) { o.fix[k] = isNum((p.fix || {})[k]) ? +p.fix[k] : prevPI ? prevPI.fix[k] : num(b[k]); if (isNum((p.fix || {})[k])) o.ovr['fix.' + k] = true; }
@@ -942,12 +953,12 @@ function regionActual(rid, ym) {
     for (const u of us) {
       const a = actualUnit(u, ym); if (!a) { meta[u.id] = { src: 'none' }; continue; }
       const v = a.v, L = blankL(), missing = [], wk = a.src === 'weekly';
-      if (isRest(u)) { const S = sum(u.cats.map(c => num((v.sales || {})[c]))), R = num((v.rm || {})._all); u.cats.forEach(c => { L.salesC[c] = num((v.sales || {})[c]); L.rmC[c] = S ? R * L.salesC[c] / S : 0; }); if (S && !isNum((v.rm || {})._all)) missing.push('Cost of sales'); }
+      if (isRest(u) && isNum((v.rm || {})._all) && !u.cats.some(c => isNum((v.rm || {})[c]))) { const S = sum(u.cats.map(c => num((v.sales || {})[c]))), R = num(v.rm._all); u.cats.forEach(c => { L.salesC[c] = num((v.sales || {})[c]); L.rmC[c] = S ? R * L.salesC[c] / S : 0; }); } // older entries: one total
       else costCats(u).forEach(c => {
         if (u.cats.includes(c)) L.salesC[c] = num((v.sales || {})[c]);
         const sp = isSupplied(u, c), x = sp ? (v.tr || {})[c] : (v.rm || {})[c];
         if (sp) L.trC[c] = num(x); else L.rmC[c] = num(x);
-        if (L.salesC[c] && !isNum(x)) missing.push((sp ? 'Purchases from ' + ((unitById(srcOf(u, c).from) || {}).name || 'main branch') + ' · ' : 'RM · ') + catById(c).name);
+        if (L.salesC[c] && !isNum(x)) missing.push((sp ? 'Purchases from ' + ((unitById(srcOf(u, c).from) || {}).name || 'main branch') + ' · ' : isRest(u) ? 'Cost of sales · ' : 'RM · ') + catById(c).name);
       });
       VAR_LINES.forEach(k => { if (k === 'wastage' && isRest(u)) return; L[k] = num(v[k]); if (!isNum(v[k])) missing.push(lineLabel(k)); });
       if (wk) {
@@ -991,12 +1002,12 @@ function regionBench(rid, ym, src = 'actual') {
     for (const u of us) {
       const L = out[u.id], AL = srcOut[u.id], S = sum(Object.values(L.salesC)), SV = sum(Object.values(L.supC || {}));
       if (isRest(u)) {
-        const R = B.restaurant; u.cats.forEach(c => { L.rmC[c] = L.salesC[c] * num(R.rm) / 100; });
+        const R = B.restaurant; u.cats.forEach(c => { L.rmC[c] = L.salesC[c] * defaultRmPct(u, c) / 100; });
         L.gaspack = S * num(R.gaspack) / 100; L.branchExp = S * num(R.branchExp) / 100; L.ss = S * num(R.ss) / 100; L.oh = S * num(R.oh) / 100;
         L.wastage = 0; REG_LINES.forEach(k => { L[k] = AL[k]; });
       } else {
         const K = B.bakery, O = B.outlet, outlet = isOutletType(u);
-        costCats(u).forEach(c => { if (isSupplied(u, c)) return; const r = outlet && isNum(O.rm[c]) ? +O.rm[c] : isNum(K.rm[c]) ? +K.rm[c] : 50; L.rmC[c] = ((L.salesC[c] || 0) + ((L.supC || {})[c] || 0)) * r / 100; });
+        costCats(u).forEach(c => { if (isSupplied(u, c)) return; const r = isNum(K.rm[c]) ? +K.rm[c] : 50; L.rmC[c] = ((L.salesC[c] || 0) + ((L.supC || {})[c] || 0)) * r / 100; });
         if (outlet) { L.wastage = S * num(O.wastage) / 100; L.gaspack = S * num(O.gaspack) / 100; L.branchExp = S * num(O.delivery) / 100; L.ss = S * num(O.staff) / 100; L.oh = S * num(O.oh) / 100; L.bm = S * num(O.mgr) / 100; }
         else { L.wastage = S * num(K.wastage) / 100; L.gaspack = (S + SV) * num(K.gaspack) / 100; L.branchExp = S * num(K.branchExp) / 100; L.ss = S * num(K.ss) / 100; L.oh = S * num(K.oh) / 100; L.bm = S * num(K.bm) / 100; }
       }
@@ -1025,7 +1036,7 @@ const budgetOrPlan = () => 'bp';
 const bpLabel = ms => ms.every(inBudget) ? 'Budget' : ms.some(inBudget) ? 'Budget / plan' : 'Plan';
 const currentBudget = () => { const c = CFG(); return c && c.budgetId ? Store.get('budget:' + c.budgetId) : null; };
 function snapshotBudget(name, ms = months()) {
-  const c = CFG(), data = {}, extras = { staff: [], capex: [], openings: [] };
+  const c = CFG(), data = {}, extras = { staff: [], capex: [], openings: [], hc: {} };
   for (const ym of ms) for (const r of c.regions) {
     const P = regionPlan(r.id, ym);
     for (const [id, L] of Object.entries(P)) { (data[id] = data[id] || {})[ym] = L; }
@@ -1033,6 +1044,7 @@ function snapshotBudget(name, ms = months()) {
   for (const u of c.units) for (const ym of ms) {
     if (!openIn(u, ym)) continue;
     const pi = planInputs(u, ym), prev = monthDiff(c.plan.start, ym) > 0 && openIn(u, ymAdd(ym, -1)) ? planInputs(u, ymAdd(ym, -1)) : null, b0 = prodCostsBase(u);
+    (extras.hc[u.id] = extras.hc[u.id] || {})[ym] = Object.fromEntries(Object.entries(pi.staff).map(([g, x]) => [g, { sen: x.sen, jun: x.jun }])); // budgeted people (for incentives)
     for (const [g, x] of Object.entries(pi.staff)) { const d = x.add.sen + x.add.jun; if (x.add.sen || x.add.jun) extras.staff.push({ unit: u.id, ym, sec: g, secName: staffName(g), change: d, sen: x.add.sen, jun: x.add.jun }); }
     if (pi.capex || pi.maint) extras.capex.push({ unit: u.id, ym, capex: pi.capex, maint: pi.maint });
     if (u.opens === ym) extras.openings.push({ unit: u.id, ym });
@@ -1210,7 +1222,7 @@ function perPicker(key, label) {
       : `<label class="note">to <select id="per-${key}-to" data-ch="per" data-key="${key}" data-f="to">${opts(p.to)}</select></label>`}</div>`;
 }
 const TABS = [['overview', 'Overview'], ['planner', 'Monthly planner'], ['decisions', 'Decisions & actions'], ['budgets', 'Budgets'], ['actuals', 'Actuals'], ['variance', 'Variance analysis'], ['ranking', 'Branch ranking'],
-  ['incentives', 'Incentives & bonuses', 'Phase 2'], ['incscen', 'Scenarios for incentives', 'Phase 2'], ['taskeff', 'Task efficiency', 'Phase 2'], ['vat', 'VAT readiness', 'later']];
+  ['incentives', 'Staff incentives'], ['taskeff', 'Task efficiency', 'Phase 2'], ['vat', 'VAT readiness', 'later']];
 const SETUP = [['users', 'Users and roles'], ['history', 'History of changes'], ['structure', 'Group structure'], ['split', 'Regional cost distribution'], ['disc', 'Transfer discounts'], ['tax', 'Tax'], ['bench', 'Benchmark ratios & categories'], ['base', 'Base figures (today)'], ['settings', 'Settings, backup & PIN']];
 
 // Who may do what. Online (shared database): each person signs in with their own account, and their role comes from
@@ -1282,7 +1294,7 @@ function staffLever(u, pi, g) {
   const payIn = gr => x.add[gr] > 0 ? `<label class="note" style="display:block;margin-top:3px">Pay of each new ${gr === 'sen' ? 'senior' : 'junior'} <input class="num" style="width:110px" id="hcpay-${gr}-${g}" data-ch="hcpay" data-g="${g}" data-gr="${gr}" value="${Math.round(isNum(x.pay[gr]) ? x.pay[gr] : x.avg0)}"></label>` : '';
   return `<div class="lv" style="display:block"><div class="nm">${esc(staffName(g))}<small>${x.sen} senior · ${x.jun} junior · ${money(x.cost)} a month · average ${full(x.avg)}${x.fromActual ? ' · from last month\'s actuals' : ''}${x.cost && !(x.sen + x.jun - x.add.sen - x.add.jun) ? '<br><b class="neg">No senior/junior count in Base figures yet, so the average pay is unknown: enter it there first.</b>' : ''}</small></div>
     <div style="margin-top:4px"><div>${st('sen', 'Senior')}</div><div style="margin-top:3px">${st('jun', 'Junior')}</div>${payIn('sen')}${payIn('jun')}
-    <label class="note" style="display:block;margin-top:3px">Increment % <input class="num" style="width:70px" id="hcinc-${g}" data-ch="hcinc" data-g="${g}" value="${x.inc || ''}" placeholder="0"></label></div></div>`;
+    <label class="note" style="display:block;margin-top:3px">Increment % <input class="num" style="width:70px" id="hcinc-${g}" data-ch="hcinc" data-g="${g}" data-pct="-50,100" value="${x.inc || ''}" placeholder="0"></label></div></div>`;
 }
 const payRow = (label, id, rs, attrs, note) => `<div class="lv"><div class="nm">${esc(label)}<small>${money(rs)} a month${note ? ' · ' + note : ''}</small></div><div class="pay">${stepper(id, Math.round(rs), 5000, attrs)}</div></div>`;
 
@@ -1305,7 +1317,7 @@ function render() {
   }
   app.innerHTML = headerHtml() + body + (ui.menu ? menuHtml() : '');
   const mainEl = $('#main'); if (mainEl && !ui.setup) mainEl.insertAdjacentHTML('afterbegin', exportBar());
-  formatNumberInputs(); lockInputs(); stickyHeads();
+  formatNumberInputs(); decoratePct(); lockInputs(); stickyHeads();
   const asideEl = $('aside.levers'); if (asideEl) asideEl.scrollTop = asideTop;
   document.querySelectorAll('#main .tw').forEach((e, i) => { if (twPos[i]) { e.scrollLeft = twPos[i][0]; e.scrollTop = twPos[i][1]; } });
   if (focusId) { const el = document.getElementById(focusId); if (el) { el.focus({ preventScroll: true }); if (sel && el.setSelectionRange) try { el.setSelectionRange(sel[0], sel[1]); } catch (e) { /* ignore */ } } }
@@ -1328,6 +1340,9 @@ function lockInputs() {
   const m = $('#main'); if (m && !m.querySelector('.ro-note')) m.insertAdjacentHTML('afterbegin', `<div class="callout ro-note">View only: your role (${esc(ROLE_NAME[myRole()] || 'none')}) can't change ${ui.tab === 'actuals' ? 'actual figures' : ui.tab === 'decisions' ? 'Decisions & actions' : 'the plan'}.</div>`);
 }
 // Thousand separators in number boxes (10000000 shows as 10,000,000). Typing is unchanged; commas are ignored when saving.
+function decoratePct() {
+  document.querySelectorAll('#app input[data-pct]').forEach(i => { if (i.parentElement.classList.contains('pctw')) return; const w = document.createElement('span'); w.className = 'pctw'; i.replaceWith(w); w.appendChild(i); });
+}
 function formatNumberInputs() {
   document.querySelectorAll('#app input.num').forEach(i => { const v = i.value.replace(/,/g, ''); if (/^-?\d{4,}(\.\d+)?$/.test(v)) { const [a, b] = v.split('.'); i.value = (+a).toLocaleString('en-US') + (b ? '.' + b : ''); } });
 }
@@ -1430,11 +1445,15 @@ function metaNotes(scope, ymOrMonths) {
 const daySeg = () => seg('daily', ui.daily, [[false, 'Per month'], [true, 'Per day']]);
 const perDay = (L, days) => L && ui.daily ? scaleL(L, 1 / days) : L;
 const seg = (act, cur, opts) => `<div class="seg" role="group">${opts.map(([v, l]) => `<button data-act="${act}" data-v="${v}" aria-pressed="${String(cur) === String(v)}">${esc(l)}</button>`).join('')}</div>`;
-function stepper(id, value, step, attrs) { return `<span class="stepper"><button data-act="step" data-d="-${step}" ${attrs} aria-label="Less">−</button><input class="num" id="${id}" value="${value}" ${attrs.replace('data-act="step"', '')} data-ch="stepval"><button data-act="step" data-d="${step}" ${attrs} aria-label="More">+</button></span>`; }
+// Percentage limits: "lo,hi" on a box (data-pct). The box shows a % sign; values outside are refused with a message.
+const PCT_RANGE = { price: '-50,100', infl: '-50,100', adj: '-100,100', radj: '-100,100', wirm: '-100,100' };
+const pctFor = attrs => { const k = (attrs.match(/data-kind="([^"]+)"/) || [])[1], key = (attrs.match(/data-k="([^"]+)"/) || [])[1];
+  if (k === 'wi') return key === 'salesPct' ? '-50,100' : '-100,100'; return PCT_RANGE[k] || ''; };
+function stepper(id, value, step, attrs) { const pr = pctFor(attrs); if (pr) attrs += ` data-pct="${pr}"`; return `<span class="stepper"><button data-act="step" data-d="-${step}" ${attrs} aria-label="Less">−</button><input class="num" id="${id}" value="${value}" ${attrs.replace('data-act="step"', '')} data-ch="stepval"><button data-act="step" data-d="${step}" ${attrs} aria-label="More">+</button></span>`; }
 
 // ---------- Overview ----------
 const VIEWS = {};
-VIEWS.placeholder = { main: () => `<div class="card"><h2>${esc((TABS.find(t => t[0] === ui.tab) || ['', ''])[1])}</h2><p>${ui.tab === 'vat' ? 'VAT readiness will be added later, as agreed.' : 'This screen comes in Phase 2 (incentives, incentive scenarios and task efficiency).'}</p></div>` };
+VIEWS.placeholder = { main: () => `<div class="card"><h2>${esc((TABS.find(t => t[0] === ui.tab) || ['', ''])[1])}</h2><p>${ui.tab === 'vat' ? 'VAT readiness will be added later, as agreed.' : 'This screen comes in Phase 2 (task efficiency).'}</p></div>` };
 const overviewMonths = () => { const b = currentBudget(); return b ? b.months : months(); };
 function overviewData() {
   const sc = ui.scope, ms = overviewMonths();
@@ -1580,7 +1599,7 @@ function todayLeversHtml(u) {
   if (!L) return '<p class="note">No base figures yet.</p>';
   return `<div style="margin:8px 0">${daySeg()}</div>
     <p class="note">Today's figures (base). Change them under Set-up › Base figures, with the PIN.</p>
-    <div class="lv-h">Product categories</div>${isRest(u) ? `<p class="note">One cost of sales for the restaurant: ${pct(L.sales ? L.rm / L.sales : null)} of sales.</p>` : ''}${u.cats.map(c => `<div class="lv"><div class="nm">${esc(catById(c).name)}<small>${m(num(b.sales[c]))}${isRest(u) ? '' : isSupplied(u, c) ? ` · from ${esc(unitById(srcOf(u, c).from).name)}, discount ${discOf(u, c) == null ? '<b class="neg">not set</b>' : discOf(u, c) + '%'}` : ` · RM ${pct(basePct(u).rm[c] / 100)}`}</small></div><button class="btn sm danger" data-act="cat-remove" data-k="${c}" title="Remove this category from ${esc(u.name)}">✕</button></div>`).join('')}
+    <div class="lv-h">Product categories</div>${u.cats.map(c => `<div class="lv"><div class="nm">${esc(catById(c).name)}<small>${m(num(b.sales[c]))}${isSupplied(u, c) ? ` · from ${esc(unitById(srcOf(u, c).from).name)}, discount ${discOf(u, c) == null ? '<b class="neg">not set</b>' : discOf(u, c) + '%'}` : ` · RM ${pct(basePct(u).rm[c] / 100)}`}</small></div><button class="btn sm danger" data-act="cat-remove" data-k="${c}" title="Remove this category from ${esc(u.name)}">✕</button></div>`).join('')}
     <div class="lv-h">Costs</div>${['wastage', 'gaspack', 'branchExp'].map(k => `<div class="lv"><div class="nm">${esc(lineLabel(k))}</div><div class="val">${m(L[k])}</div></div>`).join('')}
     <div class="lv"><div class="nm"><b>Gross contribution</b></div><div class="val">${m(L.gc)}</div></div>
     ${Object.entries(L.prodS).map(([s, v]) => `<div class="lv"><div class="nm">Production · ${esc(secById(s).name)}<small>${(() => { const x = prodCostsBase(u)[s]; return x ? `${x.sen} senior · ${x.jun} junior · average ${full(x.salary)}` : ''; })()}</small></div><div class="val">${m(v)}</div></div>`).join('')}
@@ -1599,9 +1618,9 @@ function priceLeversHtml(rid, ym) {
   return `<div class="lv-h">Prices & raw material · ${esc(regionById(rid).name)} (whole region)</div>
     <p class="note">A change set in ${monthLabel(ym)} stays in the following months. Since the plan start: selling prices ${spct(ri.priceIdx - 1)}, raw material ${spct(ri.inflIdx - 1)}.</p>
     <div class="lv"><div class="nm">Selling price change<small>% this month, all categories · raw material cost stays the same</small></div>${st('price', '_all')}</div>
-    <div class="lv"><div class="nm">Raw material inflation<small>% this month${rest ? '' : ', all categories'} · selling prices stay the same</small></div>${st('infl', '_all')}</div>
+    <div class="lv"><div class="nm">${rest ? 'Cost of sales inflation' : 'Raw material inflation'}<small>% this month, all categories · selling prices stay the same</small></div>${st('infl', '_all')}</div>
     <details data-pifold ${ui.piOpen ? 'open' : ''}><summary class="note" style="cursor:pointer;margin:6px 0">By category${nCat ? ` (${nCat} set)` : ''}</summary>
-      ${cats.map(c => `<div class="lv"><div class="nm">${esc(catById(c).name)}<small>price %${rest ? '' : ' · inflation %'}</small></div><div>${st('price', c)}${rest ? '' : '<br>' + st('infl', c)}</div></div>`).join('')}</details>`;
+      ${cats.map(c => `<div class="lv"><div class="nm">${esc(catById(c).name)}<small>price % · ${rest ? 'cost of sales' : 'raw material'} inflation %</small></div><div>${st('price', c)}<br>${st('infl', c)}</div></div>`).join('')}</details>`;
 }
 function regionalLeversHtml(rid, ym) {
   const ri = regionPlanInputs(rid, ym), br = baseRegion(rid);
@@ -1623,13 +1642,13 @@ function openingCard(sc, ym) {
   if (!regs.length) return `<div class="card"><h2>New outlet opening in ${monthLabel(ym)}</h2>${list}<p class="note">New outlets go into bakery regions.</p></div>`;
   if (!ui.no) return `<div class="card"><h2>New outlet opening in ${monthLabel(ym)}</h2>${list}<div class="btns" style="margin-top:8px"><button class="btn primary" data-act="no-start">+ Plan a new outlet or branch</button></div></div>`;
   const n = ui.no; if (!regs.some(r => r.id === n.rid)) n.rid = regs[0].id;
-  const fIn = (path, v, attrs = '') => `<input class="num" id="no-${path.replace(/\./g, '-')}" data-ch="no" data-f="${path}" value="${isNum(v) ? v : ''}" ${attrs}>`;
+  const fIn = (path, v, attrs = '') => `<input class="num" id="no-${path.replace(/\./g, '-')}" data-ch="no" data-f="${path}" value="${isNum(v) ? v : ''}" ${/^(pack|wastage|kitchens\.\d+\.gas|disc\.|rm\.)/.test(path) ? 'data-pct="0,100"' : ''} ${attrs}>`;
   const mains = mainsIn(n.rid), kit = n.kitchens || [];
-  const opts = [...kit.map(k => ['sm:' + k.id, 'Kitchen · ' + (k.name || 'unnamed')]), ...mains.map(m => ['u:' + m.id, 'From ' + m.name]), ['out', 'Bought outside']];
-  const srcV = cat => n.src[cat] || (mains[0] ? 'u:' + mains[0].id : 'out');
+  const optsFor = cat => [...kit.map(k => ['sm:' + k.id, 'Kitchen · ' + (k.name || 'unnamed')]), ...mains.filter(m => supplierMakes(m, cat)).map(m => ['u:' + m.id, 'From ' + m.name]), ['out', 'Bought outside']];
+  const srcV = cat => n.src[cat] || ((mains.find(m => supplierMakes(m, cat)) || {}).id ? 'u:' + mains.find(m => supplierMakes(m, cat)).id : 'out');
   const regD = cat => ((c.disc || {})[n.rid] || {})[cat];
   const rows = n.cats.map(k => { const v = srcV(k), fromMain = v.startsWith('u:');
-    return `<tr><td>${esc(catById(k).name)}</td><td>${fIn('sales.' + k, n.sales[k])}</td><td class="l"><select id="no-src-${k}" data-ch="no" data-f="src.${k}" data-type="txt">${opts.map(([o, l]) => `<option value="${o}"${o === v ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></td>
+    return `<tr><td>${esc(catById(k).name)}</td><td>${fIn('sales.' + k, n.sales[k])}</td><td class="l"><select id="no-src-${k}" data-ch="no" data-f="src.${k}" data-type="txt">${optsFor(k).map(([o, l]) => `<option value="${o}"${o === v ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></td>
       <td>${fromMain ? fIn('disc.' + k, n.disc[k], `placeholder="${isNum(regD(k)) ? regD(k) : 'not set'}" style="max-width:90px" title="Discount % off the selling price (empty = the region's %)"`) + ' <span class="note">% discount</span>' : fIn('rm.' + k, n.rm[k], 'style="max-width:90px"') + ` <span class="note">% ${v === 'out' ? 'cost' : 'raw material'}</span>`}</td></tr>`; }).join('');
   const kits = kit.map((k, i) => `<div class="item" style="margin-bottom:6px"><div class="form"><label class="fld"><span>Kitchen name</span><input class="txt" id="no-k${i}-name" data-ch="no" data-f="kitchens.${i}.name" data-type="txt" value="${esc(k.name || '')}"></label>
     <label class="fld"><span>Type (benchmark)</span><select id="no-k${i}-type" data-ch="no" data-f="kitchens.${i}.type" data-type="txt">${c.sections.map(t => `<option value="${t.id}"${k.type === t.id ? ' selected' : ''}>${esc(t.name)}</option>`).join('')}</select></label>
@@ -1655,18 +1674,17 @@ function salesTableCard(us, ym) {
   const cell = (u, pi, c) => {
     if (!costCats(u).includes(c)) return '<td class="note">—</td><td></td>';
     const os = pi.ovr['sales.' + c], or = pi.ovr['rm.' + c];
-    const gpIn = () => `<td><div class="cellpair"><input class="num${or ? ' ovr' : ''}" style="min-width:58px;width:64px" id="pm-${u.id}-${c}" data-ch="pmargin" data-uid="${u.id}" data-k="${c}" value="${(100 - pi.rmPct[c]).toFixed(1)}" aria-label="${esc(u.name)} ${esc(catById(c).name)} gross profit %" title="Gross profit % on everything made in this category">${or ? `<button class="reset" data-act="preset" data-uid="${u.id}" data-f="rmPct" data-k="${c}" title="Back to the default">↺</button>` : ''}</div></td>`;
+    const gpIn = () => `<td><div class="cellpair"><input class="num${or ? ' ovr' : ''}" style="min-width:58px;width:64px" id="pm-${u.id}-${c}" data-ch="pmargin" data-uid="${u.id}" data-k="${c}" value="${(100 - pi.rmPct[c]).toFixed(1)}" data-pct="0,100" aria-label="${esc(u.name)} ${esc(catById(c).name)} gross profit %" title="Gross profit % on everything made in this category">${or ? `<button class="reset" data-act="preset" data-uid="${u.id}" data-f="rmPct" data-k="${c}" title="Back to the default">↺</button>` : ''}</div></td>`;
     if (!u.cats.includes(c)) return `<td class="note" title="Not sold here; made for its outlets">supplies outlets</td>${gpIn()}`;
     if (isSupplied(u, c)) { const d = discOf(u, c); var gpCell = `<td class="${d == null ? 'neg' : 'note'}" title="Bought from ${esc(unitById(srcOf(u, c).from).name)} at the selling price less this discount">${d == null ? 'discount not set' : 'disc. ' + d + '%'}</td>`; }
     const tick = f => { const d = decs[`dec:chg:${u.id}:${ym}:${f}`]; return d ? `<label class="tick" title="Make this change a task"><input type="checkbox" data-ch="dectick" data-key="dec:chg:${u.id}:${ym}:${f}" ${d.status === 'tasked' ? 'checked' : ''}>task</label>` : ''; };
     return `<td><div class="cellpair"><input class="num${os ? ' ovr' : ''}" id="ps-${u.id}-${c}" data-ch="psales" data-uid="${u.id}" data-k="${c}" value="${Math.round(pi.salesC[c] / (ui.daily ? dim(ym) : 1))}" aria-label="${esc(u.name)} ${esc(catById(c).name)} sales">${os ? `<button class="reset" data-act="preset" data-uid="${u.id}" data-f="sales" data-k="${c}" title="Back to the default">↺</button>` : ''}${tick('sales.' + c)}</div></td>
-      ${isRest(u) ? '<td class="note">one margin ↓</td>' : gpCell || gpIn().replace('</div></td>', tick('rm.' + c) + '</div></td>')}`;
+      ${gpCell || gpIn().replace('</div></td>', tick('rm.' + c) + '</div></td>')}`;
   };
   return `<div class="card"><header><h2>Sales by outlet · ${monthLabel(ym)}${ui.daily ? ' · per day' : ''}</h2><span class="note">Default: last month's actual if entered, otherwise last month's plan. Changed figures turn amber; tick "task" to follow one up.</span></header>
     <div class="tw"><table><thead><tr><th rowspan="2">Category</th>${us.map(u => `<th colspan="2" class="l">${esc(u.name)}</th>`).join('')}</tr><tr>${us.map(() => `<th>Sales (Rs${ui.daily ? ' a day' : ''})</th><th>GP %</th>`).join('')}</tr></thead><tbody>
     ${cats.map(c => `<tr><td>${esc(catById(c).name)}</td>${us.map((u, i) => cell(u, pis[i], c)).join('')}</tr>`).join('')}
     <tr class="total"><td>Total</td>${us.map((u, i) => { const S = sum(u.cats.map(c => pis[i].salesC[c])), R = sum(u.cats.map(c => pis[i].salesC[c] * pis[i].rmPct[c] / 100)), pi = pis[i];
-      if (isRest(u)) { const or = pi.ovr['rm._all'], d = decs[`dec:chg:${u.id}:${ym}:rm._all`]; return `<td data-v="${S}">${money(S / (ui.daily ? dim(ym) : 1))}</td><td><div class="cellpair"><input class="num${or ? ' ovr' : ''}" style="min-width:58px;width:64px" id="pm-${u.id}-_all" data-ch="pmargin" data-uid="${u.id}" data-k="_all" value="${(100 - pi.rmPct._all).toFixed(1)}" aria-label="${esc(u.name)} gross profit %">${or ? `<button class="reset" data-act="preset" data-uid="${u.id}" data-f="rmPct" data-k="_all" title="Back to the default">↺</button>` : ''}${d ? `<label class="tick"><input type="checkbox" data-ch="dectick" data-key="dec:chg:${u.id}:${ym}:rm._all" ${d.status === 'tasked' ? 'checked' : ''}>task</label>` : ''}</div></td>`; }
       const Lu = PU(u), rv = Lu ? getV(Lu, 'rev') : 0; return `<td data-v="${S}">${money(S / (ui.daily ? dim(ym) : 1))}</td><td title="Gross profit on sales${Lu && Lu.osales ? ' incl. outlet sales' : ''}">${rv ? pct(Lu.gp / rv) : '—'}</td>`; }).join('')}</tr></tbody></table></div>
     ${us.some(u => u.type === 'main' && suppliedCats(u).length) ? '<p class="note">Main branch: a category\'s GP % is 100 − its raw material % of everything made in that category (own sales + the outlets\' selling value of what it sends them). The total is gross profit ÷ (sales + outlet sales).</p>' : ''}
     ${us.some(u => (PU(u) || {}).osales) ? `<p class="note">Outlet sales (goods sold to outlets after their discount): ${us.filter(u => (PU(u) || {}).osales).map(u => `${esc(u.name)} ${money(PU(u).osales)}`).join(' · ')}.</p>` : ''}
@@ -1923,9 +1941,8 @@ function entryCard(t) {
   if (t.kind === 'unit') {
     const u = t.u;
     if (isRest(u)) {
-      rows += `<tr class="head"><td colspan="${isMonth ? 5 : 4}">Sales by category, and one cost of sales</td></tr>`;
-      u.cats.forEach(c => { rows += row(catById(c).name + ' · sales', 'sales', c, bud ? bud.salesC[c] || 0 : null); });
-      rows += row('Cost of sales (all categories)', 'rm', '_all', bud ? bud.rm : null);
+      rows += `<tr class="head"><td colspan="${isMonth ? 5 : 4}">Sales and cost of sales by category</td></tr>`;
+      u.cats.forEach(c => { rows += row(catById(c).name + ' · sales', 'sales', c, bud ? bud.salesC[c] || 0 : null) + row(catById(c).name + ' · cost of sales', 'rm', c, bud ? (bud.rmC || {})[c] || 0 : null); });
     } else {
       rows += `<tr class="head"><td colspan="${isMonth ? 5 : 4}">Sales and raw material cost by category</td></tr>`;
       costCats(u).forEach(c => {
@@ -2064,12 +2081,14 @@ function lockBar(base) {
 }
 const dis = () => isUnlocked() ? '' : 'disabled';
 const disB = () => isOps() ? '' : 'disabled'; // base figures: operations head and directors
-const cfgNum = (path, val, attrs = '') => `<input class="num" id="cf-${path.replace(/\./g, '-')}" data-ch="cfg" data-path="${path}" data-type="num" value="${isNum(val) ? val : ''}" ${dis()} ${attrs}>`;
+const cfgPct = path => /^(bench\.|split\.|disc\.|tax\.(corp|ssclRate|ssclShare|vatRate)$|alerts\.|cats\.\d+\.inputVat$)/.test(path) ? 'data-pct="0,100"' : '';
+const cfgNum = (path, val, attrs = '') => `<input class="num" id="cf-${path.replace(/\./g, '-')}" data-ch="cfg" data-path="${path}" data-type="num" value="${isNum(val) ? val : ''}" ${cfgPct(path)} ${dis()} ${attrs}>`;
 const cfgTxt = (path, val, attrs = '') => `<input class="txt" id="cf-${path.replace(/\./g, '-')}" data-ch="cfg" data-path="${path}" data-type="txt" value="${esc(val ?? '')}" ${dis()} ${attrs}>`;
 function setupHtml() {
   const f = SETUP_VIEWS[ui.setup]; return f ? f() : '';
 }
-const baseIn = (key, path, v) => `<input class="num" id="bs-${key.replace(/[^a-z0-9]/gi, '')}-${path.replace(/\./g, '-')}" data-ch="base" data-key="${key}" data-path="${path}" value="${isNum(v) ? v : ''}" ${disB()}>`;
+const basePctAttr = path => /^(pack|small\.\d+\.gas|disc\.)/.test(path) ? 'data-pct="0,100"' : '';
+const baseIn = (key, path, v) => `<input class="num" id="bs-${key.replace(/[^a-z0-9]/gi, '')}-${path.replace(/\./g, '-')}" data-ch="base" data-key="${key}" data-path="${path}" value="${isNum(v) ? v : ''}" ${basePctAttr(path)} ${disB()}>`;
 // Tick and untick categories freely; nothing is saved until "Save categories".
 function catPicker(u) {
   const open = ui.catOpen === u.id, pend = (ui.catEdit || {})[u.id], cur = pend || new Set(u.cats), kind = isRest(u) ? 'restaurant' : 'bakery';
@@ -2079,28 +2098,28 @@ function catPicker(u) {
     <div class="btns" style="margin-top:6px"><button class="btn sm primary" data-act="cats-confirm" data-uid="${u.id}" ${dis()}>Save categories</button><button class="btn sm" data-act="cats-cancel" data-uid="${u.id}">Cancel</button></div></div>`;
 }
 // Base figures, bakeries: where each category comes from, with its sales and cost; the production units a branch runs; its small kitchens.
-function srcOptions(u, b) {
+function srcOptions(u, b, c) {
   const o = [];
   Object.keys(b.prod || {}).length && o.push(['own', 'Own production']);
   (b.small || []).forEach(k => o.push([smallKey(k.id), 'Kitchen · ' + (k.name || 'unnamed')]));
-  if (canBuy(u)) mainsIn(u.regionId).filter(m => m.id !== u.id).forEach(m => o.push(['u:' + m.id, 'From ' + m.name]));
+  if (canBuy(u)) mainsIn(u.regionId).filter(m => m.id !== u.id && supplierMakes(m, c)).forEach(m => o.push(['u:' + m.id, 'From ' + m.name]));
   o.push(['out', 'Bought outside']);
   return o;
 }
 const srcValue = (u, c, b) => { const s = srcOf(u, c, b); return s.how === 'main' ? 'u:' + s.from : s.how === 'small' ? s.key : s.how; };
 function sourcesHtml(u, b) {
-  const key = 'base:' + u.id, opts = srcOptions(u, b), sup = u.type === 'main' ? baseSupC(u) : {}, cats = costCats(u);
+  const key = 'base:' + u.id, sup = u.type === 'main' ? baseSupC(u) : {}, cats = costCats(u);
   const rows = cats.map(c => {
     const sells = u.cats.includes(c), s = srcOf(u, c, b), sv = srcValue(u, c, b), S = num(b.sales[c]), V = S + num(sup[c]);
-    const sel = sells ? `<select style="min-width:170px" id="src-${c}" data-ch="base-src" data-uid="${u.id}" data-k="${c}" ${disB()} aria-label="Source of ${esc(catById(c).name)}">${opts.map(([v, l]) => `<option value="${v}"${v === sv ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select>` : '<span class="note">Made for outlets only</span>';
+    const sel = sells ? `<select style="min-width:170px" id="src-${c}" data-ch="base-src" data-uid="${u.id}" data-k="${c}" ${disB()} aria-label="Source of ${esc(catById(c).name)}">${srcOptions(u, b, c).map(([v, l]) => `<option value="${v}"${v === sv ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select>` : '<span class="note">Made for others only</span>';
     if (s.how === 'main') { const rd = ((CFG().disc || {})[u.regionId] || {})[c], d = discOf(u, c);
-      return `<tr><td>${esc(catById(c).name)}</td><td class="l">${sel}</td><td>${baseIn(key, 'sales.' + c, b.sales[c])}</td><td><input class="num" style="max-width:90px" id="bs-disc-${c}" data-ch="base" data-key="${key}" data-path="disc.${c}" value="${isNum(b.disc[c]) ? b.disc[c] : ''}" placeholder="${isNum(rd) ? rd : 'not set'}" ${disB()} title="Empty = the region's discount"> <span class="note">% discount</span></td><td class="${d == null ? 'neg' : ''}">${d == null ? 'set a discount' : 'cost ' + pct((100 - d) / 100)}</td></tr>`; }
+      return `<tr><td>${esc(catById(c).name)}</td><td class="l">${sel}</td><td>${baseIn(key, 'sales.' + c, b.sales[c])}</td><td><input class="num" style="max-width:90px" id="bs-disc-${c}" data-ch="base" data-key="${key}" data-path="disc.${c}" data-pct="0,100" value="${isNum(b.disc[c]) ? b.disc[c] : ''}" placeholder="${isNum(rd) ? rd : 'not set'}" ${disB()} title="Empty = the region's discount"> <span class="note">% discount</span></td><td class="${d == null ? 'neg' : ''}">${d == null ? 'set a discount' : 'cost ' + pct((100 - d) / 100)}</td></tr>`; }
     return `<tr><td>${esc(catById(c).name)}</td><td class="l">${sel}</td><td>${sells ? baseIn(key, 'sales.' + c, b.sales[c]) : `<span class="note" title="Outlets' sales of its goods">outlets ${money(sup[c])}</span>`}</td><td title="${s.how === 'out' ? 'Cost of what it buys' : 'Raw material cost'} (Rs a month)">${baseIn(key, 'rm.' + c, b.rm[c])}</td><td style="white-space:nowrap">${V ? pct(num(b.rm[c]) / V) + (num(sup[c]) ? ` <span class="note" title="Of its own sales plus the outlets' sales of its goods (${money(sup[c])})">of all made</span>` : '') : '—'}</td></tr>`;
   }).join('');
   const T = sum(u.cats.map(c => num(b.sales[c])));
   return `<div class="tw"><table><thead><tr><th>Category</th><th class="l">Comes from</th><th>Sales (Rs a month)</th><th>Raw material or cost (Rs a month) · or discount %</th><th>%</th></tr></thead><tbody>${rows}
     <tr class="total"><td>Total sales</td><td></td><td>${money(T)}</td><td></td><td></td></tr></tbody></table></div>
-    <p class="note">${canBuy(u) ? 'From a main branch: bought at the selling price less the discount (empty = the region\'s %, Set-up › Transfer discounts), so no raw material % is needed. ' : ''}${u.type === 'main' && Object.keys(sup).length ? 'A main branch\'s raw material is for everything it makes, including the goods it sends to outlets; the % is worked out on its own sales plus the outlets\' sales of those goods. ' : ''}Bought outside: enter the cost of what it buys.</p>`;
+    <p class="note">${canBuy(u) ? 'From a main branch (only main branches that make the category themselves are offered): bought at the selling price less the discount (empty = the region\'s %, Set-up › Transfer discounts), so no raw material % is needed. ' : ''}${u.type === 'main' && Object.keys(sup).length ? 'A main branch\'s raw material is for everything it makes, including the goods it sends to outlets; the % is worked out on its own sales plus the outlets\' sales of those goods. ' : ''}Bought outside: enter the cost of what it buys.</p>`;
 }
 // Staff inputs: senior and junior headcount and total monthly cost; the average is worked out.
 const staffCells = (key, path, x) => { const s = staffOf(x); return `<td>${baseIn(key, path + '.sen', s.sen)}</td><td>${baseIn(key, path + '.jun', s.jun)}</td><td>${baseIn(key, path + '.cost', s.cost)}</td><td>${full(avgPay(s))}</td>`; };
@@ -2208,8 +2227,8 @@ const SETUP_VIEWS = {
         <div class="btns" style="margin-top:8px"><button class="btn primary" data-act="user-add">Add</button></div>` : ''}
       <p class="note" style="margin-top:10px"><b>Adding someone:</b> first create their account in Supabase (Authentication › Users › Add user, or Invite), then add the same email here with a role. Someone with an account but no role here can sign in but sees nothing. Removing someone here stops their access straight away; delete the account in Supabase too.</p>
       <table class="zebra" style="max-width:860px;margin-top:8px"><thead><tr><th class="l">Role</th><th class="l">Can change</th></tr></thead><tbody>
-        <tr><td class="l">Director</td><td class="l">Everything, including Set-up and users</td></tr><tr><td class="l">Operations head</td><td class="l">Base figures, monthly planner, budgets, actuals (and reopening submitted months), Decisions & actions, incentives</td></tr>
-        <tr><td class="l">Accountant</td><td class="l">Actual figures (until a month is submitted)</td></tr><tr><td class="l">HR executive</td><td class="l">Incentives</td></tr></tbody></table>
+        <tr><td class="l">Director</td><td class="l">Everything, including Set-up, users and incentive settings</td></tr><tr><td class="l">Operations head</td><td class="l">Base figures, monthly planner, budgets, actuals (and reopening submitted months), Decisions & actions, incentive assessments</td></tr>
+        <tr><td class="l">Accountant</td><td class="l">Actual figures (until a month is submitted)</td></tr><tr><td class="l">HR executive</td><td class="l">Views incentives (staff lists and payment reports come in a later stage)</td></tr></tbody></table>
       <p class="note">Everyone with a role can see all screens and figures. Manager and regional manager pay is folded into overheads and back office on every screen, print and Excel file, unless a director or the operations head switches "Show manager pay" on for their own screen.</p></div>`;
   },
   structure() {
@@ -2259,12 +2278,12 @@ const SETUP_VIEWS = {
     const salesBase = sid => { const l = catsOfSection(sid).map(k => k.name); return l.length ? l.join(' + ') : 'no categories yet'; };
     return `<div class="card"><h2>Benchmark ratios & product categories</h2>${lockBar()}<p class="note">Two separate parts: bakeries (with their branches, outlets and regional costs) and restaurants. Budgets aim towards these targets; variance analysis compares actuals with them.</p></div>
       <h2 style="color:var(--brown);margin:18px 0 8px">1 · Bakeries, their branches and outlets</h2>
-      <div class="card"><h2>Bakery product categories</h2><div class="tw"><table class="zebra"><thead><tr><th>Category</th><th class="l">Made by (types)</th><th>VAT exempt</th><th>Input VAT %</th><th>RM % · bakeries</th><th>RM / transfer cost % · outlets</th><th></th></tr></thead><tbody>
+      <div class="card"><h2>Bakery product categories</h2><div class="tw"><table class="zebra"><thead><tr><th>Category</th><th class="l">Made by (types)</th><th>VAT exempt</th><th>Input VAT %</th><th>RM % · prod. ctr</th><th></th></tr></thead><tbody>
         ${bak.map(k => { const i = idx(k); return `<tr><td>${cfgTxt(`cats.${i}.name`, k.name)}</td><td class="l note" style="white-space:normal">${madeBy(k).length ? esc(madeBy(k).join(', ')) : 'bought in / resale'}</td>
           <td><input type="checkbox" data-ch="cfg" data-path="cats.${i}.vatExempt" data-type="bool" ${k.vatExempt ? 'checked' : ''} ${dis()} aria-label="VAT exempt"></td><td>${pIn(`cats.${i}.inputVat`, k.inputVat)}</td>
-          <td>${pIn(`bench.bakery.rm.${k.id}`, B.bakery.rm[k.id])}</td><td>${cfgNum(`bench.outlet.rm.${k.id}`, B.outlet.rm[k.id], `placeholder="${isNum(B.bakery.rm[k.id]) ? B.bakery.rm[k.id] : ''}" style="max-width:110px"`)}</td>
+          <td>${pIn(`bench.bakery.rm.${k.id}`, B.bakery.rm[k.id])}</td>
           <td><button class="btn sm danger" data-act="cat-del" data-i="${i}" ${dis()}>Delete</button></td></tr>`; }).join('')}</tbody></table></div>
-        <p class="note">Outlets: for goods bought from the branch at a transfer price, this is the transfer cost %. Left empty, outlets use the bakery figure (plus the outlet's transfer margin).</p><div class="btns" style="margin-top:6px"><input class="txt" id="nc-name" placeholder="New bakery category" ${dis()}><button class="btn" data-act="cat-add" data-kind="bakery" ${dis()}>+ Add category</button></div></div>
+        <p class="note">RM % · prod. ctr: the raw material benchmark for everything a production centre makes, wherever it is sold; outlets' own kitchens and bought-in items use it too. Goods bought from a main branch are priced by the transfer discount.</p><div class="btns" style="margin-top:6px"><input class="txt" id="nc-name" placeholder="New bakery category" ${dis()}><button class="btn" data-act="cat-add" data-kind="bakery" ${dis()}>+ Add category</button></div></div>
       <div class="card"><h2>Production unit types and what each one makes</h2><p class="note">Types only: what a production unit with this name makes. Different types may make the same category. Which branches run which types, and their people and pay, are entered under Base figures. Each tick is saved straight away.</p>
         <div class="grid2">${secs.map((sc, i) => `<div class="item"><div class="btns" style="justify-content:space-between">${cfgTxt(`sections.${i}.name`, sc.name, 'style="font-weight:600"')}<button class="btn sm danger" data-act="sec-del" data-i="${i}" ${dis()}>Delete</button></div>
           <div class="lv-h">Makes</div><div>${bak.map(k => `<label class="tick" style="display:inline-flex;color:var(--ink);font-size:13px;margin:2px 10px 2px 0"><input type="checkbox" data-ch="type-cat" data-sec="${sc.id}" data-k="${k.id}" ${(sc.cats || []).includes(k.id) ? 'checked' : ''} ${dis()}> ${esc(k.name)}</label>`).join('')}</div></div>`).join('')}</div>
@@ -2275,17 +2294,17 @@ const SETUP_VIEWS = {
         <div class="lv-h">Regional costs (% of regional sales)</div><div class="form">${REG_LINES.filter(k => k !== 'rmSal' || payOn()).map(k => `<label class="fld"><span>${esc(lineLabel(k))}</span>${pIn(`bench.bakery.${k}`, B.bakery[k])}</label>`).join('')}</div></div>
       <div class="card"><h2>Outlets</h2><div class="form">${[['wastage', 'Wastage'], ['gaspack', 'Gas & packing'], ['delivery', 'Delivery cost (in branch expenses)'], ['mgr', 'Outlet manager'], ['staff', 'Staff (sales & service)'], ['oh', 'Outlet overheads']].filter(([k]) => k !== 'mgr' || payOn()).map(([k, l]) => `<label class="fld"><span>${l} (% of sales)</span>${pIn(`bench.outlet.${k}`, B.outlet[k])}</label>`).join('')}</div><p class="note">Outlets use the production-staff ratios above for the items they sell.</p></div></div>
       <h2 style="color:var(--brown);margin:18px 0 8px">2 · Restaurants</h2>
-      <div class="grid2"><div class="card"><h2>Restaurant product categories</h2><p class="note">Used only by restaurants. Restaurants have one production centre and one cost of sales %, applied to total sales.</p>
-        <div class="tw"><table class="zebra"><thead><tr><th>Category</th><th>VAT exempt</th><th>Input VAT %</th><th></th></tr></thead><tbody>${rest.map(k => { const i = idx(k); return `<tr><td>${cfgTxt(`cats.${i}.name`, k.name)}</td><td><input type="checkbox" data-ch="cfg" data-path="cats.${i}.vatExempt" data-type="bool" ${k.vatExempt ? 'checked' : ''} ${dis()} aria-label="VAT exempt"></td><td>${pIn(`cats.${i}.inputVat`, k.inputVat)}</td><td><button class="btn sm danger" data-act="cat-del" data-i="${i}" ${dis()}>Delete</button></td></tr>`; }).join('')}</tbody></table></div>
+      <div class="grid2"><div class="card"><h2>Restaurant product categories</h2><p class="note">Used only by restaurants. Restaurants have one production centre (the kitchen); the cost of sales benchmark is set per category.</p>
+        <div class="tw"><table class="zebra"><thead><tr><th>Category</th><th>VAT exempt</th><th>Input VAT %</th><th>Cost of sales %</th><th></th></tr></thead><tbody>${rest.map(k => { const i = idx(k); return `<tr><td>${cfgTxt(`cats.${i}.name`, k.name)}</td><td><input type="checkbox" data-ch="cfg" data-path="cats.${i}.vatExempt" data-type="bool" ${k.vatExempt ? 'checked' : ''} ${dis()} aria-label="VAT exempt"></td><td>${pIn(`cats.${i}.inputVat`, k.inputVat)}</td><td>${cfgNum(`bench.restaurant.rmC.${k.id}`, (B.restaurant.rmC || {})[k.id], `placeholder="${num(B.restaurant.rm) || 50}" style="max-width:110px"`)}</td><td><button class="btn sm danger" data-act="cat-del" data-i="${i}" ${dis()}>Delete</button></td></tr>`; }).join('')}</tbody></table></div>
         <div class="btns" style="margin-top:6px"><input class="txt" id="ncr-name" placeholder="New restaurant category" ${dis()}><button class="btn" data-act="cat-add" data-kind="restaurant" ${dis()}>+ Add category</button></div></div>
-      <div class="card"><h2>Restaurant ratios</h2><div class="form">${[['rm', 'Cost of sales'], ['gaspack', 'Gas & packing'], ['branchExp', 'Branch expenses'], ['prod', 'Production staff (kitchen, incl. chef)'], ['ss', 'Sales & service staff'], ['oh', 'Branch overheads']].map(([k, l]) => `<label class="fld"><span>${l} (% of sales)</span>${pIn(`bench.restaurant.${k}`, B.restaurant[k])}</label>`).join('')}</div><p class="note">Wastage, branch manager and back office have no restaurant benchmark: their actuals are used.</p></div></div>
+      <div class="card"><h2>Restaurant ratios</h2><div class="form">${[['gaspack', 'Gas & packing'], ['branchExp', 'Branch expenses'], ['prod', 'Production staff (kitchen, incl. chef)'], ['ss', 'Sales & service staff'], ['oh', 'Branch overheads']].map(([k, l]) => `<label class="fld"><span>${l} (% of sales)</span>${pIn(`bench.restaurant.${k}`, B.restaurant[k])}</label>`).join('')}</div><p class="note">Wastage, branch manager and back office have no restaurant benchmark: their actuals are used.</p></div></div>
       <div class="card"><h2>Alert levels (both parts)</h2><div class="form" style="max-width:600px"><label class="fld"><span>Watch beyond (% off)</span>${pIn('alerts.amber', c.alerts.amber)}</label><label class="fld"><span>Act beyond (% off)</span>${pIn('alerts.red', c.alerts.red)}</label></div></div>`;
   },
   base() {
     const c = CFG(), sel = ui.baseSel || (c.units[0] ? 'u:' + c.units[0].id : c.regions[0] ? 'r:' + c.regions[0].id : '');
     const opts = c.regions.map(r => `<optgroup label="${esc(r.name)}">${r.kind !== 'restaurants' ? `<option value="r:${r.id}"${sel === 'r:' + r.id ? ' selected' : ''}>${esc(r.name)} · regional costs</option>` : ''}${unitsIn(r.id).map(u => `<option value="u:${u.id}"${sel === 'u:' + u.id ? ' selected' : ''}>${esc(u.name)}</option>`).join('')}</optgroup>`).join('');
     let body = '<p class="note">Add regions and branches under Group structure first.</p>';
-    const bIn = (key, path, v) => `<input class="num" id="bs-${path.replace(/\./g, '-')}" data-ch="base" data-key="${key}" data-path="${path}" value="${isNum(v) ? v : ''}" ${disB()}>`;
+    const bIn = (key, path, v) => `<input class="num" id="bs-${path.replace(/\./g, '-')}" data-ch="base" data-key="${key}" data-path="${path}" value="${isNum(v) ? v : ''}" ${basePctAttr(path)} ${disB()}>`;
     if (sel.startsWith('r:')) {
       const rid = sel.slice(2), b = Store.get('baseR:' + rid) || {};
       body = `<p class="note">The region's monthly costs today, shared out by the regional cost distribution.</p><div class="form">${REG_LINES.filter(k => k !== 'rmSal' || payOn()).map(k => `<label class="fld"><span>${esc(lineLabel(k))} (Rs a month)</span>${bIn('baseR:' + rid, k, b[k])}</label>`).join('')}</div>${payOn() ? '' : '<p class="note">The regional manager salary is hidden: switch on "Show manager pay" to see or change it.</p>'}`;
@@ -2293,10 +2312,9 @@ const SETUP_VIEWS = {
       const u = unitById(sel.slice(2)); if (u) {
         const b = Store.get('base:' + u.id) || {}, S = sum(u.cats.map(k => num((b.sales || {})[k]))), prod = b.prod || {};
         body = `<p class="note">${esc(u.name)}: a normal month today, in rupees. Future months in the planner start from these.</p>
-          <div class="${isRest(u) ? 'grid2' : ''}"><div class="tw">${isRest(u) ? `<table><thead><tr><th>Category</th><th>Sales (Rs a month)</th></tr></thead><tbody>
-            ${u.cats.map(k => `<tr><td>${esc(catById(k).name)}</td><td>${bIn('base:' + u.id, 'sales.' + k, (b.sales || {})[k])}</td></tr>`).join('')}
-            <tr class="total"><td>Total sales</td><td>${money(S)}</td></tr><tr><td>Cost of sales (all categories, Rs)</td><td>${bIn('base:' + u.id, 'rm._all', (b.rm || {})._all)}</td></tr>
-            <tr><td>Cost of sales %</td><td>${S && isNum((b.rm || {})._all) ? pct(num(b.rm._all) / S) : '—'}</td></tr></tbody></table>`
+          <div class="${isRest(u) ? 'grid2' : ''}"><div class="tw">${isRest(u) ? `<table><thead><tr><th>Category</th><th>Sales (Rs a month)</th><th>Cost of sales (Rs a month)</th><th>%</th></tr></thead><tbody>
+            ${u.cats.map(k => { const sv = num((b.sales || {})[k]), r = (b.rm || {})[k]; return `<tr><td>${esc(catById(k).name)}</td><td>${bIn('base:' + u.id, 'sales.' + k, (b.sales || {})[k])}</td><td>${bIn('base:' + u.id, 'rm.' + k, r)}</td><td>${sv && isNum(r) ? pct(num(r) / sv) : '—'}</td></tr>`; }).join('')}
+            <tr class="total"><td>Total</td><td>${money(S)}</td><td>${money(sum(u.cats.map(k => num((b.rm || {})[k]))))}</td><td>${S ? pct(sum(u.cats.map(k => num((b.rm || {})[k]))) / S) : '—'}</td></tr></tbody></table>`
             : sourcesHtml(u, { ...baseOf(u), ...b, sales: b.sales || {}, rm: b.rm || {}, disc: b.disc || {}, small: b.small || [], prod: b.prod || {} })}
             <p class="note">Categories sold are set under Group structure.</p></div>${isRest(u) ? '' : '<div class="lv-h" style="margin-top:14px">Costs</div>'}
           <div><div class="form">${isOutletType(u) ? `<label class="fld"><span>Packing % (on all it doesn't make in a kitchen)</span>${bIn('base:' + u.id, 'pack', b.pack)}<span class="hint">${isNum(b.pack) ? 'Gas & packing today: ' + money(packGasRs(u, b.sales || {})) : 'Empty: uses the gas & packing rupees below'}</span></label>` : ''}${[...(isRest(u) ? [] : ['wastage']), ...(usesPackPct(u) ? [] : ['gaspack']), 'branchExp', 'ss', 'oh', ...(payOn() ? ['bm'] : []), ...(isRest(u) ? ['chef', ...REG_LINES.filter(k => k !== 'rmSal' || payOn())] : []), 'fin'].map(k => `<label class="fld"><span>${esc(lineLabel(k).replace('of which ', ''))}${k === 'fin' ? ' (e.g. loan interest)' : ''} (Rs a month)</span>${bIn('base:' + u.id, k, b[k])}<span class="hint">${S && isNum(b[k]) ? pct(num(b[k]) / S) + ' of sales' : ''}</span></label>`).join('')}</div>
@@ -2390,6 +2408,558 @@ function doExport0(kind) {
   if (kind === 'pdf') toast('In the print window, choose "Save as PDF" as the printer.');
   printDocs([{ title, meta: periodText(), html: cleanMain() }]);
 }
+/* =====================================================================
+   Staff incentives · Phase 1, stage 1: production and sales staff
+   One engine for the management screens, assessments, (later) presentations, dashboards and payments.
+   Records:  inc:cfg:<ym>                 settings for a month (carried forward to later months until changed)
+             inc:ass:<ym>:<unit>:<what>   an assessment; what = p.<production unit> (quality) or s (sales outlet)
+   ===================================================================== */
+const INC_SALES_CRIT = [['bill', 'Billing accuracy and cash handling'], ['cust', 'Customer service'], ['hyg', 'Outlet hygiene and cleanliness'], ['waste', 'Wastage management'], ['range', 'Required product range in the display cabinets']].map(([id, name]) => ({ id, name }));
+const INC_QCRIT = [['taste', 'Taste and flavour'], ['look', 'Product appearance'], ['cons', 'Product consistency'], ['weight', 'Weight and portion accuracy'], ['recipe', 'Recipe and production standard compliance'], ['fresh', 'Product freshness'], ['phyg', 'Personal hygiene'], ['clean', 'Production area cleanliness'], ['ingr', 'Ingredient handling and storage'], ['label', 'Product labelling and date marking']].map(([id, name]) => ({ id, name }));
+const INC_RATE = { g: 'Good', a: 'Average', b: 'Bad' };
+const INC_QPTS = { g: 1, a: 0.5, b: 0 };      // quality: Good 100%, Average 50%, Bad 0 of each criterion
+const INC_SPTS = { g: 20, a: 10, b: 0 };      // sales outlet: Good 20, Average 10, Bad 0 points (5 criteria = 100)
+const INC_ST = { sim: ['Simulation', ''], setup: ['Not set up', 'warn'], pdata: ['Pending data', 'warn'], prov: ['Provisional', 'warn'], pass: ['Pending assessment', 'warn'], review: ['Management review', 'bad'], pappr: ['Pending approval', 'good'] };
+const incPill = st => `<span class="pill ${INC_ST[st][1]}">${INC_ST[st][0]}</span>`;
+const ASS_ST = { none: ['Not started', ''], started: ['In progress', 'warn'], done: ['Completed', 'good'], reviewed: ['Reviewed', 'good'] };
+
+function incDefaults() { return { senWt: 1.5, round: 100, q: { hi: 80, lo: 75, mid: 50 }, eff: { within: 100, above: 50 }, ops: { hi: 80, lo: 70, top: 100, mid: 75, low: 50 }, qcrit: {}, prod: {}, sales: {} }; }
+// The settings in force for a month: its own record, or the latest earlier one (carried forward).
+function incCfgOf(ym) {
+  return Engine.m('icfg:' + ym, () => {
+    const from = Store.keys('inc:cfg:').map(k => k.slice(8)).filter(m => m <= ym).sort().pop() || null;
+    const d = incDefaults(), r = from ? Store.get('inc:cfg:' + from) || {} : {};
+    const cfg = { ...d, ...clone(r), q: { ...d.q, ...(r.q || {}) }, eff: { ...d.eff, ...(r.eff || {}) }, ops: { ...d.ops, ...(r.ops || {}) } };
+    ['qcrit', 'prod', 'sales'].forEach(k => { cfg[k] = cfg[k] || {}; });
+    return { cfg, from, own: from === ym };
+  });
+}
+async function incSetCfg(ym, mut) { const c = clone(incCfgOf(ym).cfg); mut(c); await Store.set('inc:cfg:' + ym, c); }
+
+// ---------- Who takes part ----------
+// Every production unit and small kitchen of a branch (a restaurant's kitchen as one unit, with its chef), and every
+// branch / outlet's sales team. Franchises are left out: their staff are not on the Salgado payroll.
+const incEligible = u => u.type !== 'franchise';
+const incGroups = (u, key) => isRest(u) ? Object.keys(prodCostsBase(u)) : [key];
+function incDepts(scope, ym) {
+  return scopeUnits(scope).filter(u => incEligible(u) && openIn(u, ym)).flatMap(u => {
+    const ks = Object.keys(prodCostsBase(u));
+    if (isRest(u)) return ks.length || num(baseOf(u).chef) ? [{ u, key: 'kitchen' }] : [];
+    return ks.map(key => ({ u, key }));
+  });
+}
+const incOutlets = (scope, ym) => scopeUnits(scope).filter(u => incEligible(u) && openIn(u, ym));
+const incDeptName = (u, key) => key === 'kitchen' ? 'Kitchen (incl. chef)' : String(key).startsWith('sm:') ? (((baseOf(u).small || []).find(s => smallKey(s.id) === key) || {}).name || 'Small kitchen') : secById(key).name;
+const incDeptType = (u, key) => key === 'kitchen' ? 'kitchen' : String(key).startsWith('sm:') ? (((baseOf(u).small || []).find(s => smallKey(s.id) === key) || {}).type || '') : key;
+const incTypeName = t => t === 'kitchen' ? 'Restaurant kitchens' : secById(t).name;
+const incQCrit = (cfg, type) => (cfg.qcrit[type] && cfg.qcrit[type].length ? cfg.qcrit[type] : INC_QCRIT);
+
+// ---------- Figures from the existing budget and actuals ----------
+// The budget is the approved budget for the month. Without one, simulations use the plan (labelled); actual incentives wait.
+const incBudL = (u, ym) => inBudget(ym) ? { L: unitL(u, ym, 'budget'), src: 'budget' } : { L: unitL(u, ym, 'plan'), src: 'plan' };
+// A production unit's sales are everything it makes, sold at its branch and at the outlets it supplies (selling value, no transfers).
+function incDeptFig(u, key, L) {
+  if (!L) return null;
+  if (key === 'kitchen') return { sales: (L.secSales || {}).kitchen || 0, cost: sum(Object.values(L.prodS || {})) + (L.chef || 0) };
+  return { sales: (L.secSales || {})[key] || 0, cost: (L.prodS || {})[key] || 0 };
+}
+// Senior / junior people: budget = the approved budget's month (or the plan); actual = month-end headcount entered with the month's actuals.
+function incBudHC(u, ym, groups) {
+  const b = currentBudget(), hc = inBudget(ym) && b.extras && b.extras.hc && (b.extras.hc[u.id] || {})[ym];
+  let sen = 0, jun = 0, any = false;
+  for (const g of groups) { const x = hc && hc[g] ? hc[g] : (planInputs(u, ym).staff || {})[g]; if (x) { sen += num(x.sen); jun += num(x.jun); any = true; } }
+  return any ? { sen, jun } : null;
+}
+function incActHC(u, ym, groups) {
+  const r = Store.get(`act:${u.id}:m:${ym}`), v = (r && r.v) || {};
+  let sen = 0, jun = 0;
+  for (const g of groups) { const a = (v.hcs || {})[g], b = (v.hcj || {})[g]; if (!isNum(a) && !isNum(b)) return null; sen += num(a); jun += num(b); }
+  return { sen, jun };
+}
+
+// ---------- The formulas (pure: used by every screen and by the tests) ----------
+const r2 = v => Math.round(v * 100) / 100;
+const incQualMult = (score, q) => { const s = r2(score); return s > q.hi ? 100 : s >= q.lo ? num(q.mid) : 0; };
+const incOpsMult = (score, o) => { const s = r2(score); return s > o.hi ? num(o.top) : s >= o.lo ? num(o.mid) : num(o.low); };
+// Production: permitted cost = sales × budget staff cost ratio; saving = permitted − actual cost (never below 0); × sharing %; × quality.
+function incProdFormula({ sales, cost, ratio, min, share, qMult }) {
+  const o = { belowMin: sales <= min, permitted: sales * ratio };
+  o.saving = Math.max(0, o.permitted - cost);
+  o.gross = o.belowMin ? 0 : o.saving * share / 100;
+  o.pool = qMult == null ? null : o.gross * qMult / 100;
+  return o;
+}
+// Sales: commission % on sales above the month's budget; × staff cost efficiency; × operational assessment.
+function incSalesFormula({ sales, ss, bSales, bSS, min, comm, opsMult, eff }) {
+  const o = { belowMin: sales <= min, incr: Math.max(0, sales - bSales) };
+  o.aRatio = sales ? ss / sales : null; o.bRatio = bSales ? bSS / bSales : null;
+  o.within = o.aRatio != null && o.bRatio != null && o.aRatio <= o.bRatio + 1e-12;
+  o.effMult = o.within ? num(eff.within) : num(eff.above);
+  o.gross = o.belowMin ? 0 : o.incr * comm / 100;
+  o.pool = opsMult == null ? null : o.gross * o.effMult / 100 * opsMult / 100;
+  return o;
+}
+// Pool shared by weight: junior 1, senior 1.5. Amounts per person are rounded down (to Rs 100) so payments never exceed the pool;
+// what's left over stays in the pool and is shown.
+function incSplit(pool, hc, cfg) {
+  if (pool == null || !hc) return null;
+  const wt = num(cfg.senWt) || 1.5, W = hc.jun + hc.sen * wt;
+  if (!(W > 0)) return { none: true, W: 0 };
+  const R = num(cfg.round) || 1, xj = pool / W, xs = xj * wt;
+  const jun = Math.floor(xj / R + 1e-9) * R, sen = Math.floor(xs / R + 1e-9) * R, paid = jun * hc.jun + sen * hc.sen;
+  return { W, xj, xs, jun, sen, paid, left: pool - paid, hc };
+}
+
+// ---------- Assessments ----------
+const incAssKey = (ym, uid, what) => `inc:ass:${ym}:${uid}:${what}`;
+const incAss = (ym, uid, what) => Store.get(incAssKey(ym, uid, what));
+const assStatus = a => !a ? 'none' : a.status === 'reviewed' ? 'reviewed' : a.status === 'done' ? 'done' : 'started';
+function incScore(a, crit, pts, max) {
+  const r = (a && a.r) || {}, rated = crit.filter(c => r[c.id]).length;
+  return { rated, n: crit.length, score: crit.length ? sum(crit.map(c => pts[r[c.id]] || 0)) / (crit.length * max) * 100 : null };
+}
+const assCrit = (a, cur) => (a && a.crit && (a.status === 'done' || a.status === 'reviewed')) ? a.crit : cur;
+const assDone = a => !!a && (a.status === 'done' || a.status === 'reviewed');
+
+// ---------- Actual status of a branch's figures for the month ----------
+function incActualState(u, ym) {
+  const RA = regionActual(u.regionId, ym), m = RA.meta[u.id] || { src: 'none' }, rec = Store.get(`act:${u.id}:m:${ym}`);
+  return { RA, m, L: RA.out[u.id] || null, submitted: !!(rec && rec.submitted) };
+}
+
+// ---------- One production unit ----------
+function incProd(u, key, ym, mode = 'actual') {
+  const { cfg } = incCfgOf(ym), pc = cfg.prod[u.id + '|' + key] || {}, groups = incGroups(u, key);
+  const B = incBudL(u, ym), b = incDeptFig(u, key, B.L);
+  const o = { kind: 'prod', u, key, id: u.id + '|' + key, name: incDeptName(u, key), type: incDeptType(u, key), cfg, pc, bsrc: B.src, b, notes: [] };
+  o.min = isNum(pc.min) ? +pc.min : null; o.share = isNum(pc.share) ? +pc.share : null; o.proj = isNum(pc.proj) ? +pc.proj : null;
+  o.bRatio = b && b.sales > 0 ? b.cost / b.sales : null;
+  o.bHC = incBudHC(u, ym, groups);
+  o.slabs = (pc.slabs && pc.slabs.length ? pc.slabs : null);
+  o.setup = o.min != null && o.share != null;
+  if (mode === 'sim') { o.status = 'sim'; return o; }
+  const A = incActualState(u, ym);
+  o.asrc = A.m.src; o.a = A.L ? incDeptFig(u, key, A.L) : null; o.aRatio = o.a && o.a.sales > 0 ? o.a.cost / o.a.sales : null;
+  o.aHC = incActHC(u, ym, groups);
+  const ass = incAss(ym, u.id, 'p.' + key), crit = assCrit(ass, incQCrit(cfg, o.type)), Q = incScore(ass, crit, INC_QPTS, 1);
+  o.ass = ass; o.assSt = assStatus(ass); o.qScore = assDone(ass) ? Q.score : null; o.qMult = o.qScore != null ? incQualMult(o.qScore, cfg.q) : null; o.dq = ass && ass.dq;
+  // Outlets that sell this unit's goods but haven't sent their actuals: its sales would be understated.
+  o.waiting = unitsIn(u.regionId).filter(w => w.id !== u.id && openIn(w, ym) && w.cats.some(c => { const x = coverage(w)[c]; return x && x.pid === u.id && x.key === key; }) && (A.RA.meta[w.id] || {}).src === 'none').map(w => w.name);
+  if (o.a && o.bRatio != null && o.setup) {
+    const f = incProdFormula({ sales: o.a.sales, cost: o.a.cost, ratio: o.bRatio, min: o.min, share: o.share, qMult: o.dq ? 0 : o.qMult });
+    Object.assign(o, f);
+    if (o.gross === 0 && o.pool == null) o.pool = 0; // nothing earned: no need to wait for the assessment
+    if (o.dq) { o.pool = 0; o.notes.push(`Disqualified: ${o.dq.reason}`); }
+    if (o.belowMin) o.notes.push('Sales did not exceed the minimum qualifying sales: no incentive.');
+    else if (o.saving <= 0) o.notes.push('Staff cost was not below the permitted cost: no saving, no incentive.');
+  }
+  o.split = o.pool != null ? incSplit(o.pool, o.aHC, cfg) : null;
+  incStatus(o, A, ym, 'quality');
+  return o;
+}
+// ---------- One sales outlet (a branch's sales and service team; waiters in a restaurant) ----------
+function incSales(u, ym, mode = 'actual') {
+  const { cfg } = incCfgOf(ym), sc = cfg.sales[u.id] || {};
+  const B = incBudL(u, ym), BL = B.L;
+  const o = { kind: 'sales', u, id: u.id, name: 'Sales team', cfg, pc: sc, bsrc: B.src, notes: [] };
+  o.b = BL ? { sales: BL.sales, ss: BL.ss, wastage: BL.wastage } : null;
+  o.min = isNum(sc.min) ? +sc.min : null; o.comm = isNum(sc.comm) ? +sc.comm : null;
+  o.bRatio = o.b && o.b.sales > 0 ? o.b.ss / o.b.sales : null;
+  o.bHC = incBudHC(u, ym, ['ss']);
+  o.slabs = sc.slabs && sc.slabs.length ? sc.slabs : null;
+  o.setup = o.min != null && o.comm != null;
+  if (mode === 'sim') { o.status = 'sim'; return o; }
+  const A = incActualState(u, ym);
+  o.asrc = A.m.src; o.a = A.L ? { sales: A.L.sales, ss: A.L.ss, wastage: A.L.wastage } : null;
+  o.aRatio = o.a && o.a.sales > 0 ? o.a.ss / o.a.sales : null;
+  o.aHC = incActHC(u, ym, ['ss']);
+  const ass = incAss(ym, u.id, 's'), crit = assCrit(ass, INC_SALES_CRIT), S = incScore(ass, crit, INC_SPTS, 20);
+  o.ass = ass; o.assSt = assStatus(ass); o.opsScore = assDone(ass) ? S.score : null; o.opsMult = o.opsScore != null ? incOpsMult(o.opsScore, cfg.ops) : null; o.dq = ass && ass.dq;
+  if (o.a && o.b && o.bRatio != null && o.setup) {
+    const f = incSalesFormula({ sales: o.a.sales, ss: o.a.ss, bSales: o.b.sales, bSS: o.b.ss, min: o.min, comm: o.comm, opsMult: o.dq ? 0 : o.opsMult, eff: cfg.eff });
+    Object.assign(o, f);
+    if (o.gross === 0 && o.pool == null) o.pool = 0;
+    if (o.dq) { o.pool = 0; o.notes.push(`Disqualified: ${o.dq.reason}`); }
+    if (o.belowMin) o.notes.push('Sales did not exceed the minimum qualifying sales: no incentive.');
+    else if (o.incr <= 0) o.notes.push('Sales did not exceed the monthly budget: no commission.');
+  }
+  o.split = o.pool != null ? incSplit(o.pool, o.aHC, cfg) : null;
+  incStatus(o, A, ym, 'outlet');
+  return o;
+}
+// Status: the first thing still missing decides it. Missing figures are never treated as zero or as satisfactory.
+function incStatus(o, A, ym, assName) {
+  o.why = []; const set = (s, why) => { if (!o.status) o.status = s; if (why) o.why.push(why); };
+  if (!o.setup) set('setup', `Minimum qualifying sales and the ${o.kind === 'prod' ? 'sharing' : 'commission'} % are not set for this month.`);
+  if (!inBudget(ym)) set('pdata', 'There is no approved budget for this month.');
+  else if (o.bRatio == null) set('pdata', 'The budget has no sales for this ' + (o.kind === 'prod' ? 'production unit.' : 'outlet.'));
+  if (A.m.src === 'none') set('pdata', 'Actual figures for the month are not in yet.');
+  else if (A.m.incomplete) set('pdata', 'The month\'s actual figures are incomplete: ' + (A.m.missing || []).slice(0, 3).join(', ') + ((A.m.missing || []).length > 3 ? '…' : '') + '.');
+  if (o.kind === 'prod' && o.waiting && o.waiting.length) set('pdata', 'Waiting for the actuals of outlets selling its goods: ' + o.waiting.join(', ') + '.');
+  if (A.m.src === 'weekly') set('prov', 'Estimate from weekly figures; staff costs are the budget\'s until the month is entered.');
+  else if (A.m.src === 'month' && !A.submitted) set('prov', 'The month\'s actuals are entered but not submitted yet.');
+  if (o.gross > 0 && !o.dq && !assDone(o.ass)) set('pass', `The ${assName} assessment is ${o.ass ? 'not completed' : 'not started'}.`);
+  if (o.pool > 0 && !o.aHC) set('pdata', 'The month-end headcount (senior / junior) is not entered with the actuals.');
+  if (o.pool > 0 && o.split && o.split.none) set('review', 'No staff recorded: the pool cannot be shared. Management review.');
+  if (!o.status) o.status = 'pappr';
+}
+
+// ---------- Simulation: what the team earns at a sales level (budget figures, full qualification) ----------
+function incSimProd(o, sales) {
+  if (o.bRatio == null || !o.setup) return null;
+  const cost = o.proj != null ? o.proj : o.b.cost;
+  const f = incProdFormula({ sales, cost, ratio: o.bRatio, min: o.min, share: o.share, qMult: 100 });
+  return { sales, ...f, cost, split: incSplit(f.pool, o.bHC, o.cfg) };
+}
+function incSimSales(o, sales) {
+  if (o.bRatio == null || !o.setup) return null;
+  const f = incSalesFormula({ sales, ss: o.b.ss, bSales: o.b.sales, bSS: o.b.ss, min: o.min, comm: o.comm, opsMult: num(o.cfg.ops.top), eff: o.cfg.eff });
+  return { sales, ...f, split: incSplit(f.pool, o.bHC, o.cfg) };
+}
+// Sales levels shown to staff: management's slabs, or by default budget +10% … +50% (rounded to Rs 10,000).
+function incSlabs(o) {
+  if (o.slabs) return o.slabs.map(Number).filter(x => x > 0).sort((a, b) => a - b);
+  const B = o.kind === 'prod' ? (o.b ? o.b.sales : 0) : (o.b ? o.b.sales : 0); if (!B) return [];
+  return [1, 1.1, 1.2, 1.3, 1.4, 1.5].map(f => Math.round(B * f / 10000) * 10000);
+}
+/* =====================================================================
+   Staff incentives · screens (management calculations, simulation, assessments, settings) and their actions
+   ===================================================================== */
+const incWho = () => Store.session && Store.session.user ? Store.session.user : (ui.role ? ROLE_NAME[ui.role] + ' (this computer)' : 'this computer');
+const incCanCfg = () => !online() || isUnlocked();   // directors set parameters (demo mode asks for the PIN when saving)
+const incCanAss = () => !online() || isOps();        // operations head (and directors) assess
+const incDis = f => f() ? '' : 'disabled title="View only for your role"';
+const gb = (v, good) => v == null ? '' : good ? 'incg' : 'incb';
+const rs = v => v == null || !isFinite(v) ? '—' : full(v);
+const pctOrDash = v => v == null ? '—' : pct(v);
+const scoreTxt = v => v == null ? '—' : (Math.round(v * 10) / 10) + '%';
+
+VIEWS.incentives = { main: () => incMainHtml() };
+function incMainHtml() {
+  const ym = ui.ym, tab = ui.incTab || 'prod', mode = ui.incMode || 'actual', C = incCfgOf(ym), b = currentBudget();
+  const cfgNote = C.from ? (C.own ? `Settings for ${monthLabel(ym)}.` : `Settings carried forward from ${monthLabel(C.from)} (any change saves them for ${monthLabel(ym)} only).`) : 'No incentive settings yet. A director sets the minimum qualifying sales and the percentages under Settings.';
+  const budNote = inBudget(ym) ? `Budget: ${esc(b.name)}.` : '<b>No approved budget covers this month</b>: actual incentives wait for one; simulations use the plan.';
+  let body = '';
+  if (tab === 'prod') body = mode === 'sim' ? incProdSimHtml(ym) : incProdHtml(ym);
+  else if (tab === 'sales') body = mode === 'sim' ? incSalesSimHtml(ym) : incSalesHtml(ym);
+  else if (tab === 'ass') body = incAssHtml(ym);
+  else body = incCfgHtml(ym);
+  return `<div class="card"><header><h2>Staff incentives · ${esc(scopeName(ui.scope))} · ${monthLabel(ym)}</h2>${tab === 'prod' || tab === 'sales' ? seg('inc-mode', mode, [['actual', 'Actual earned'], ['sim', 'Budget & simulation']]) : ''}</header>
+    <div class="btns">${seg('inc-tab', tab, [['prod', 'Production staff'], ['sales', 'Sales staff'], ['ass', 'Assessments'], ['cfg', 'Settings']])}</div>
+    <p class="note" style="margin-top:8px">${cfgNote} ${budNote} Change the month at the top, and the region or branch with the menu.</p></div>${body}`;
+}
+const incTotals = (list, f) => { const xs = list.map(f).filter(v => v != null && isFinite(v)); return xs.length ? sum(xs) : null; };
+const incPerPerson = o => o.split && !o.split.none ? [rs(o.split.jun), rs(o.split.sen)] : ['—', '—'];
+
+// ---------- Production staff: actual ----------
+function incProdHtml(ym) {
+  const list = incDepts(ui.scope, ym).map(x => incProd(x.u, x.key, ym));
+  if (!list.length) return '<div class="card"><p>No production units in this view. Production units come from Set-up › Base figures (franchises are not included).</p></div>';
+  const T = f => incTotals(list, f), tb = T(o => o.b && o.b.sales), tbc = T(o => o.b && o.b.cost), ta = T(o => o.a && o.a.sales), tac = T(o => o.a && o.a.cost);
+  const rows = list.map(o => { const [j, s] = incPerPerson(o); return `<tr${ui.incSel === o.id ? ' class="sel"' : ''}><td><button class="linkbtn" data-act="inc-sel" data-id="${esc(o.id)}">${esc(o.u.name)} · ${esc(o.name)}</button></td>
+    <td>${rs(o.b && o.b.sales)}</td><td>${rs(o.a && o.a.sales)}</td><td>${rs(o.min)}</td><td class="${o.a && o.b ? gb(1, o.a.sales >= o.b.sales) : ''}">${o.a && o.b ? rs(o.a.sales - o.b.sales) : '—'}</td>
+    <td>${rs(o.b && o.b.cost)}</td><td>${rs(o.a && o.a.cost)}</td><td>${pctOrDash(o.bRatio)}</td><td class="${o.aRatio != null && o.bRatio != null ? gb(1, o.aRatio <= o.bRatio) : ''}">${pctOrDash(o.aRatio)}</td>
+    <td>${rs(o.permitted)}</td><td class="${o.saving > 0 ? 'incg' : ''}">${rs(o.saving)}</td><td>${o.share != null ? o.share + '%' : '—'}</td><td>${rs(o.gross)}</td>
+    <td>${o.dq ? '<span class="pill bad">Disqualified</span>' : scoreTxt(o.qScore)}</td><td>${o.qMult != null ? o.qMult + '%' : '—'}</td><td class="dt">${rs(o.pool)}</td><td>${j}</td><td>${s}</td><td>${incPill(o.status)}</td></tr>`; }).join('');
+  const sel = list.find(o => o.id === ui.incSel);
+  return `<div class="card"><h2>Production staff · actual earned</h2>
+    <p class="note">Each production unit on its own: its sales are everything it makes, at its branch and the outlets it supplies (selling value; transfers are not counted twice). Permitted staff cost = actual sales × the budget's staff cost ratio. The team shares the saving below that. Click a unit for the working.</p>
+    <div class="tw"><table class="zebra"><thead><tr><th>Production unit</th><th>Budget sales</th><th>Actual sales</th><th>Minimum sales</th><th>Sales vs budget</th><th>Budget staff cost</th><th>Actual staff cost</th><th>Budget ratio</th><th>Actual ratio</th><th>Permitted cost</th><th>Saving</th><th>Share</th><th>Gross incentive</th><th>Quality</th><th>Pays</th><th>Team incentive</th><th>Per junior</th><th>Per senior</th><th>Status</th></tr></thead>
+    <tbody>${rows}<tr class="total"><td>Total (${list.length} units)</td><td>${rs(tb)}</td><td>${rs(ta)}</td><td></td><td>${rs(T(o => o.a && o.b ? o.a.sales - o.b.sales : null))}</td><td>${rs(tbc)}</td><td>${rs(tac)}</td><td>${tb ? pct(tbc / tb) : '—'}</td><td>${ta ? pct(tac / ta) : '—'}</td><td>${rs(T(o => o.permitted))}</td><td>${rs(T(o => o.saving))}</td><td></td><td>${rs(T(o => o.gross))}</td><td></td><td></td><td class="dt">${rs(T(o => o.pool))}</td><td></td><td></td><td></td></tr></tbody></table></div>
+    ${incStatusSummary(list)}</div>${sel ? incProdDetail(sel, ym) : ''}`;
+}
+function incStatusSummary(list) {
+  const c = {}; list.forEach(o => { c[o.status] = (c[o.status] || 0) + 1; });
+  return `<p class="note" style="margin-top:8px">${Object.keys(INC_ST).filter(k => c[k]).map(k => `${incPill(k)} ${c[k]}`).join(' ')} · Amounts per person are rounded down to Rs ${full(incCfgOf(ui.ym).cfg.round)}; what's left stays in the pool.</p>`;
+}
+function incSplitText(o, sp) {
+  if (!sp) return o.aHC || o.kind === 'sim' ? '' : 'Month-end headcount not entered yet.';
+  if (sp.none) return 'No staff recorded: cannot be shared.';
+  const wt = num(o.cfg.senWt) || 1.5;
+  return `${sp.hc.jun} junior × 1 + ${sp.hc.sen} senior × ${wt} = ${+sp.W.toFixed(2)} shares → Rs ${full(sp.xj)} a junior, Rs ${full(sp.xs)} a senior; paid (rounded down) Rs ${full(sp.jun)} and Rs ${full(sp.sen)} = Rs ${full(sp.paid)}${sp.left >= 1 ? `; Rs ${full(sp.left)} left in the pool` : ''}.`;
+}
+function incWhyHtml(o) {
+  const xs = [...(o.why || []), ...(o.notes || [])];
+  return xs.length ? `<div class="callout${o.status === 'pappr' ? '' : ' warn'}">${incPill(o.status)} ${xs.map(esc).join(' ')}</div>` : `<div class="callout">${incPill(o.status)} Ready for approval.</div>`;
+}
+function incProdDetail(o, ym) {
+  const step = (t, v) => `<tr><td class="l" style="white-space:normal">${t}</td><td class="dt">${v}</td></tr>`;
+  const qLine = o.dq ? `Disqualified by ${esc(o.dq.by)}: ${esc(o.dq.reason)}` : o.qScore != null ? `Quality ${scoreTxt(o.qScore)} → pays ${o.qMult}% (above ${o.cfg.q.hi}%: 100%; ${o.cfg.q.lo}–${o.cfg.q.hi}%: ${o.cfg.q.mid}%; below ${o.cfg.q.lo}%: nil)` : 'Quality assessment not completed';
+  const work = o.a && o.bRatio != null && o.setup ? `<table>${step('Budget staff cost ratio = budget staff cost ÷ budget sales', `${rs(o.b.cost)} ÷ ${rs(o.b.sales)} = ${pct(o.bRatio, 2)}`)}
+    ${step('Permitted staff cost = actual sales × budget ratio', `${rs(o.a.sales)} × ${pct(o.bRatio, 2)} = ${rs(o.permitted)}`)}
+    ${step('Saving = permitted − actual staff cost (not below 0)', `${rs(o.permitted)} − ${rs(o.a.cost)} = ${rs(o.saving)}`)}
+    ${step(`Gross incentive = saving × ${o.share}%${o.belowMin ? ' · nil: sales not above the minimum of Rs ' + full(o.min) : ''}`, rs(o.gross))}
+    ${step(qLine, o.pool != null ? rs(o.pool) : '—')}
+    ${step('Shared out', esc(incSplitText(o, o.split)) || '—')}</table>` : '<p class="note">The working appears once the settings, the budget and the month\'s actuals are in.</p>';
+  return `<div class="card"><header><h2>${esc(o.u.name)} · ${esc(o.name)} · ${monthLabel(ym)}</h2><button class="btn sm" data-act="inc-sel" data-id="">Close</button></header>
+    ${incWhyHtml(o)}<div class="kpis" style="border:0;margin:8px 0">
+    <div class="kpi"><div class="lab">Actual sales</div><div class="v">${money(o.a && o.a.sales)}</div><div class="sub">budget ${money(o.b && o.b.sales)} · minimum ${money(o.min)}</div></div>
+    <div class="kpi"><div class="lab">Staff cost to sales</div><div class="v ${o.aRatio != null && o.bRatio != null && o.aRatio > o.bRatio ? 'neg' : ''}">${pctOrDash(o.aRatio)}</div><div class="sub">budget ${pctOrDash(o.bRatio)}</div></div>
+    <div class="kpi"><div class="lab">Team incentive</div><div class="v">${money(o.pool)}</div><div class="sub">saving ${money(o.saving)} · gross ${money(o.gross)}</div></div>
+    <div class="kpi"><div class="lab">Per junior · per senior</div><div class="v">${incPerPerson(o).join(' · ')}</div><div class="sub">${o.aHC ? `${o.aHC.jun} junior, ${o.aHC.sen} senior at month end` : 'headcount not entered'}</div></div></div>
+    <h3>How it is worked out</h3>${work}${incSimCard(incProd(o.u, o.key, ym, 'sim'))}${incPcForm(o, ym)}</div>`;
+}
+// ---------- Simulation tables (budget figures, full qualification) ----------
+function incSimRows(o) {
+  const f = o.kind === 'prod' ? incSimProd : incSimSales, levels = incSlabs(o), what = num((ui.incWhat || {})[o.id]);
+  const rows = [...levels.map(v => [v, false]), ...(what > 0 ? [[what, true]] : [])].map(([v, own]) => ({ own, r: f(o, v) })).filter(x => x.r);
+  const max = Math.max(1, ...rows.map(x => x.r.pool || 0));
+  return rows.map(({ own, r }) => `<tr${own ? ' class="sel"' : ''}><td>${rs(r.sales)}${own ? ' <span class="note">(your figure)</span>' : ''}</td><td>${r.belowMin ? 'Nil (minimum not passed)' : r.pool > 0 ? rs(r.pool) : 'Nil'}</td><td>${r.split && !r.split.none && r.pool > 0 ? rs(r.split.jun) : '—'}</td><td>${r.split && !r.split.none && r.pool > 0 ? rs(r.split.sen) : '—'}</td>
+    <td class="l" style="min-width:180px"><div class="incbar"><span style="width:${Math.max(0, (r.pool || 0) / max * 100)}%"></span></div></td></tr>`).join('');
+}
+function incSimCard(o) {
+  if (!o.setup) return '<h3>What the team could earn</h3><p class="note">Set the minimum qualifying sales and the percentage first.</p>';
+  if (o.bRatio == null) return '<h3>What the team could earn</h3><p class="note">The budget has no sales for this unit this month.</p>';
+  const bit = o.kind === 'prod' ? `staff cost ${o.proj != null ? 'as projected (Rs ' + full(o.proj) + ')' : 'at budget (Rs ' + full(o.b.cost) + ')'}, budget ratio ${pct(o.bRatio, 2)}, full quality` : `sales staff cost at budget, a full operational assessment (pays ${o.cfg.ops.top}%)`;
+  return `<h3>What the team could earn ${o.bsrc === 'plan' ? '<span class="pill warn">on the plan: no approved budget</span>' : ''}</h3>
+    <p class="note">Estimated, at different monthly sales: ${bit}; ${o.bHC ? `${o.bHC.jun} junior and ${o.bHC.sen} senior (budget)` : 'budget headcount not known'}. Minimum qualifying sales Rs ${full(o.min)}.${o.slabs ? '' : ' Sales levels: budget to +50% (set your own under Settings).'}</p>
+    <div class="tw"><table><thead><tr><th>Monthly sales</th><th>Team incentive</th><th>Per junior</th><th>Per senior</th><th></th></tr></thead><tbody>${incSimRows(o)}</tbody></table></div>
+    <label class="note">What if sales were Rs <input class="num" style="width:130px" id="inc-what-${esc(o.id).replace(/[^a-z0-9]/gi, '')}" data-ch="inc-what" data-id="${esc(o.id)}" value="${(ui.incWhat || {})[o.id] || ''}"> (not saved)</label>`;
+}
+// Settings of one unit / outlet, shown with its working (directors).
+function incPcForm(o, ym) {
+  const isP = o.kind === 'prod', ch = isP ? 'inc-pc' : 'inc-sc', pc = o.pc || {}, d = incDis(incCanCfg), idk = esc(o.id).replace(/[^a-z0-9]/gi, '');
+  const inp = (f, v, extra = '') => `<input class="num" id="incf-${idk}-${f}" data-ch="${ch}" data-id="${esc(o.id)}" data-f="${f}" value="${isNum(v) ? v : ''}" ${extra} ${d}>`;
+  return `<h3>Settings for ${monthLabel(ym)}</h3><div class="form">
+    <label class="fld"><span>Minimum qualifying sales (Rs)</span>${inp('min', pc.min)}</label>
+    <label class="fld"><span>${isP ? 'Sharing % of the saving' : 'Commission % on sales above budget'}</span>${inp(isP ? 'share' : 'comm', isP ? pc.share : pc.comm, 'data-pct="0,100"')}</label>
+    ${isP ? `<label class="fld"><span>Projected staff cost for simulations (Rs, optional)</span>${inp('proj', pc.proj)}<span class="hint">blank = the budget's</span></label>` : ''}
+    <label class="fld"><span>Sales levels shown to staff (Rs, separated by commas)</span><input class="txt" id="incf-${idk}-slabs" data-ch="${ch}" data-id="${esc(o.id)}" data-f="slabs" value="${esc((pc.slabs || []).join(', '))}" ${d}><span class="hint">blank = budget to +50%</span></label></div>`;
+}
+
+// ---------- Production staff: budget & simulation ----------
+function incProdSimHtml(ym) {
+  const list = incDepts(ui.scope, ym).map(x => incProd(x.u, x.key, ym, 'sim'));
+  if (!list.length) return '<div class="card"><p>No production units in this view.</p></div>';
+  const at = (o, f) => { const r = o.b ? incSimProd(o, o.b.sales * f) : null; return r ? `<td>${r.pool > 0 ? rs(r.pool) : 'Nil'}</td><td>${r.split && !r.split.none && r.pool > 0 ? rs(r.split.jun) + ' · ' + rs(r.split.sen) : '—'}</td>` : '<td>—</td><td>—</td>'; };
+  const rows = list.map(o => `<tr${ui.incSel === o.id ? ' class="sel"' : ''}><td><button class="linkbtn" data-act="inc-sel" data-id="${esc(o.id)}">${esc(o.u.name)} · ${esc(o.name)}</button></td><td>${rs(o.b && o.b.sales)}</td><td>${rs(o.b && o.b.cost)}</td><td>${pctOrDash(o.bRatio)}</td><td>${rs(o.proj)}</td><td>${rs(o.min)}</td><td>${o.share != null ? o.share + '%' : '—'}</td><td>${o.bHC ? `${o.bHC.sen} / ${o.bHC.jun}` : '—'}</td>${at(o, 1.1)}${at(o, 1.2)}</tr>`).join('');
+  const sel = list.find(o => o.id === ui.incSel);
+  return `<div class="card"><h2>Production staff · budget & simulation ${incSimBadge(ym)}</h2>
+    <p class="note">At budget sales and budget staff cost there is no saving, so nothing is earned: the team earns when it makes more with the same people. Estimates assume full quality and the budget (or projected) staff cost. Click a unit for its sales levels.</p>
+    <div class="tw"><table class="zebra"><thead><tr><th rowspan="2">Production unit</th><th rowspan="2">Budget sales</th><th rowspan="2">Budget staff cost</th><th rowspan="2">Budget ratio</th><th rowspan="2">Projected cost</th><th rowspan="2">Minimum sales</th><th rowspan="2">Share</th><th rowspan="2">People (senior / junior)</th><th colspan="2">Sales 10% above budget</th><th colspan="2">Sales 20% above budget</th></tr><tr><th>Team</th><th>Junior · senior</th><th>Team</th><th>Junior · senior</th></tr></thead><tbody>${rows}</tbody></table></div></div>
+    ${sel ? `<div class="card"><header><h2>${esc(sel.u.name)} · ${esc(sel.name)} · ${monthLabel(ym)}</h2><button class="btn sm" data-act="inc-sel" data-id="">Close</button></header>${incSimCard(sel)}${incPcForm(sel, ym)}</div>` : ''}`;
+}
+const incSimBadge = ym => `<span class="pill">${inBudget(ym) ? 'Simulation · budget' : 'Simulation · plan (no approved budget)'}</span>`;
+
+// ---------- Sales staff ----------
+function incSalesHtml(ym) {
+  const list = incOutlets(ui.scope, ym).map(u => incSales(u, ym));
+  if (!list.length) return '<div class="card"><p>No branches or outlets in this view (franchises are not included).</p></div>';
+  const T = f => incTotals(list, f), tb = T(o => o.b && o.b.sales), ta = T(o => o.a && o.a.sales);
+  const rows = list.map(o => { const [j, s] = incPerPerson(o); return `<tr${ui.incSel === o.id ? ' class="sel"' : ''}><td><button class="linkbtn" data-act="inc-sel" data-id="${esc(o.id)}">${esc(o.u.name)}</button></td>
+    <td>${rs(o.b && o.b.sales)}</td><td>${rs(o.a && o.a.sales)}</td><td>${rs(o.min)}</td><td class="${o.incr > 0 ? 'incg' : ''}">${rs(o.incr)}</td><td>${o.comm != null ? o.comm + '%' : '—'}</td><td>${rs(o.gross)}</td>
+    <td>${pctOrDash(o.bRatio)}</td><td class="${o.aRatio != null && o.bRatio != null ? gb(1, o.aRatio <= o.bRatio) : ''}">${pctOrDash(o.aRatio)}</td><td>${o.effMult != null && o.a ? o.effMult + '%' : '—'}</td>
+    <td>${o.dq ? '<span class="pill bad">Disqualified</span>' : scoreTxt(o.opsScore)}</td><td>${o.opsMult != null ? o.opsMult + '%' : '—'}</td><td class="dt">${rs(o.pool)}</td><td>${j}</td><td>${s}</td><td>${incPill(o.status)}</td></tr>`; }).join('');
+  const sel = list.find(o => o.id === ui.incSel);
+  return `<div class="card"><h2>Sales staff · actual earned</h2>
+    <p class="note">A team incentive for each branch / outlet (waiters in restaurants): a flat commission on sales above the month's budget, × staff cost efficiency (sales staff cost to sales within budget: ${incCfgOf(ym).cfg.eff.within}%, above: ${incCfgOf(ym).cfg.eff.above}%), × the operational assessment.</p>
+    <div class="tw"><table class="zebra"><thead><tr><th>Branch / outlet</th><th>Budget sales</th><th>Actual sales</th><th>Minimum sales</th><th>Sales above budget</th><th>Commission</th><th>Gross commission</th><th>Budget staff ratio</th><th>Actual staff ratio</th><th>Efficiency pays</th><th>Assessment</th><th>Pays</th><th>Team incentive</th><th>Per junior</th><th>Per senior</th><th>Status</th></tr></thead>
+    <tbody>${rows}<tr class="total"><td>Total (${list.length})</td><td>${rs(tb)}</td><td>${rs(ta)}</td><td></td><td>${rs(T(o => o.incr))}</td><td></td><td>${rs(T(o => o.gross))}</td><td></td><td></td><td></td><td></td><td></td><td class="dt">${rs(T(o => o.pool))}</td><td></td><td></td><td></td></tr></tbody></table></div>
+    ${incStatusSummary(list)}</div>${sel ? incSalesDetail(sel, ym) : ''}`;
+}
+function incSalesDetail(o, ym) {
+  const step = (t, v) => `<tr><td class="l" style="white-space:normal">${t}</td><td class="dt">${v}</td></tr>`, c = o.cfg;
+  const work = o.a && o.b && o.bRatio != null && o.setup ? `<table>${step('Sales above budget = actual − budget (not below 0)', `${rs(o.a.sales)} − ${rs(o.b.sales)} = ${rs(o.incr)}`)}
+    ${step(`Gross commission = sales above budget × ${o.comm}%${o.belowMin ? ' · nil: sales not above the minimum of Rs ' + full(o.min) : ''}`, rs(o.gross))}
+    ${step(`Staff cost efficiency: sales staff cost ${pct(o.aRatio, 2)} of sales against ${pct(o.bRatio, 2)} in the budget → pays`, o.effMult + '%')}
+    ${step(o.dq ? `Disqualified by ${esc(o.dq.by)}: ${esc(o.dq.reason)}` : o.opsScore != null ? `Operational assessment ${scoreTxt(o.opsScore)} → pays (above ${c.ops.hi}: ${c.ops.top}%; ${c.ops.lo}–${c.ops.hi}: ${c.ops.mid}%; below ${c.ops.lo}: ${c.ops.low}%)` : 'Operational assessment not completed', o.opsMult != null ? o.opsMult + '%' : '—')}
+    ${step('Team incentive = gross × efficiency × assessment', o.pool != null ? rs(o.pool) : '—')}
+    ${step('Shared out', esc(incSplitText(o, o.split)) || '—')}</table>` : '<p class="note">The working appears once the settings, the budget and the month\'s actuals are in.</p>';
+  return `<div class="card"><header><h2>${esc(o.u.name)} · sales team · ${monthLabel(ym)}</h2><button class="btn sm" data-act="inc-sel" data-id="">Close</button></header>
+    ${incWhyHtml(o)}<div class="kpis" style="border:0;margin:8px 0">
+    <div class="kpi"><div class="lab">Actual sales</div><div class="v">${money(o.a && o.a.sales)}</div><div class="sub">budget ${money(o.b && o.b.sales)} · ${o.a && o.b && o.b.sales ? pct(o.a.sales / o.b.sales, 0) + ' of budget' : ''}</div></div>
+    <div class="kpi"><div class="lab">Sales above budget</div><div class="v">${money(o.incr)}</div><div class="sub">minimum ${money(o.min)}</div></div>
+    <div class="kpi"><div class="lab">Team incentive</div><div class="v">${money(o.pool)}</div><div class="sub">gross ${money(o.gross)}</div></div>
+    <div class="kpi"><div class="lab">Per junior · per senior</div><div class="v">${incPerPerson(o).join(' · ')}</div><div class="sub">${o.aHC ? `${o.aHC.jun} junior, ${o.aHC.sen} senior at month end` : 'headcount not entered'}</div></div></div>
+    <h3>How it is worked out</h3>${work}${incSimCard(incSales(o.u, ym, 'sim'))}${incPcForm(o, ym)}</div>`;
+}
+function incSalesSimHtml(ym) {
+  const list = incOutlets(ui.scope, ym).map(u => incSales(u, ym, 'sim'));
+  if (!list.length) return '<div class="card"><p>No branches or outlets in this view.</p></div>';
+  const at = (o, f) => { const r = o.b ? incSimSales(o, o.b.sales * f) : null; return r ? `<td>${r.pool > 0 ? rs(r.pool) : 'Nil'}</td><td>${r.split && !r.split.none && r.pool > 0 ? rs(r.split.jun) + ' · ' + rs(r.split.sen) : '—'}</td>` : '<td>—</td><td>—</td>'; };
+  const rows = list.map(o => `<tr${ui.incSel === o.id ? ' class="sel"' : ''}><td><button class="linkbtn" data-act="inc-sel" data-id="${esc(o.id)}">${esc(o.u.name)}</button></td><td>${rs(o.b && o.b.sales)}</td><td>${rs(o.min)}</td><td>${o.comm != null ? o.comm + '%' : '—'}</td><td>${pctOrDash(o.bRatio)}</td><td>${o.bHC ? `${o.bHC.sen} / ${o.bHC.jun}` : '—'}</td>${at(o, 1.1)}${at(o, 1.2)}</tr>`).join('');
+  const sel = list.find(o => o.id === ui.incSel);
+  return `<div class="card"><h2>Sales staff · budget & simulation ${incSimBadge(ym)}</h2>
+    <p class="note">Nothing is earned at budget: commission is paid only on sales above the month's budget. Estimates assume sales staff cost at budget and a full operational assessment.</p>
+    <div class="tw"><table class="zebra"><thead><tr><th rowspan="2">Branch / outlet</th><th rowspan="2">Budget sales</th><th rowspan="2">Minimum sales</th><th rowspan="2">Commission</th><th rowspan="2">Budget staff ratio</th><th rowspan="2">People (senior / junior)</th><th colspan="2">Sales 10% above budget</th><th colspan="2">Sales 20% above budget</th></tr><tr><th>Team</th><th>Junior · senior</th><th>Team</th><th>Junior · senior</th></tr></thead><tbody>${rows}</tbody></table></div></div>
+    ${sel ? `<div class="card"><header><h2>${esc(sel.u.name)} · sales team · ${monthLabel(ym)}</h2><button class="btn sm" data-act="inc-sel" data-id="">Close</button></header>${incSimCard(sel)}${incPcForm(sel, ym)}</div>` : ''}`;
+}
+
+// ---------- Assessment centre ----------
+function incAssItems(ym) {
+  const { cfg } = incCfgOf(ym);
+  const P = incDepts(ui.scope, ym).map(({ u, key }) => { const a = incAss(ym, u.id, 'p.' + key), crit = assCrit(a, incQCrit(cfg, incDeptType(u, key))); return { id: `p|${u.id}|${key}`, what: 'p.' + key, u, key, kind: 'Production quality', name: incDeptName(u, key), a, crit, sc: incScore(a, crit, INC_QPTS, 1) }; });
+  const S = incOutlets(ui.scope, ym).map(u => { const a = incAss(ym, u.id, 's'), crit = assCrit(a, INC_SALES_CRIT); return { id: `s|${u.id}`, what: 's', u, kind: 'Sales outlet operations', name: 'Sales team', a, crit, sc: incScore(a, crit, INC_SPTS, 20) }; });
+  return [...P, ...S];
+}
+function incAssHtml(ym) {
+  const items = incAssItems(ym), f = ui.incAssKind || 'all', shown = items.filter(x => f === 'all' || (f === 'p') === x.id.startsWith('p|'));
+  const cnt = st => items.filter(x => assStatus(x.a) === st).length;
+  const rows = shown.map(x => { const st = assStatus(x.a); return `<tr${ui.incAss === x.id ? ' class="sel"' : ''}><td><button class="linkbtn" data-act="inc-ass-open" data-id="${esc(x.id)}">${esc(x.u.name)} · ${esc(x.name)}</button></td><td class="l">${x.kind}</td><td><span class="pill ${ASS_ST[st][1]}">${ASS_ST[st][0]}</span>${x.a && x.a.dq ? ' <span class="pill bad">Disqualified</span>' : ''}</td><td>${x.sc.rated}/${x.sc.n}</td><td>${assDone(x.a) ? scoreTxt(x.sc.score) : '—'}</td><td class="l">${x.a ? esc(x.a.by || '') : ''}</td><td>${x.a && x.a.at ? fmtDate(x.a.at) : ''}</td></tr>`; }).join('');
+  const sel = items.find(x => x.id === ui.incAss);
+  return `<div class="card"><h2>Assessments · ${monthLabel(ym)}</h2>
+    <p class="note">Completed by the operations head each month. Nothing is pre-filled: an item not rated counts as not assessed, never as Good. Each choice saves straight away (a draft) until you mark it completed. ${cnt('done') + cnt('reviewed')} of ${items.length} completed · ${cnt('started')} in progress · ${cnt('none')} not started.</p>
+    <div class="btns">${seg('inc-ass-kind', f, [['all', 'All'], ['p', 'Production quality'], ['s', 'Sales outlets']])}</div>
+    <div class="tw" style="margin-top:8px"><table class="zebra"><thead><tr><th>Branch · unit</th><th class="l">Assessment</th><th>Status</th><th>Rated</th><th>Score</th><th class="l">Last saved by</th><th>On</th></tr></thead><tbody>${rows || '<tr><td colspan="7">Nothing to assess in this view.</td></tr>'}</tbody></table></div></div>
+    ${sel ? incAssDetail(sel, ym) : ''}`;
+}
+function incAssDetail(x, ym) {
+  const a = x.a || {}, st = assStatus(x.a), locked = st === 'done' || st === 'reviewed', isS = x.what === 's', r = a.r || {}, why = a.why || {}, d = incDis(incCanAss);
+  const rateBtns = c => `<div class="seg" role="group">${['g', 'a', 'b'].map(v => `<button data-act="inc-rate" data-id="${esc(x.id)}" data-c="${c.id}" data-v="${v}" aria-pressed="${r[c.id] === v}" ${locked ? 'disabled' : d}>${INC_RATE[v]}${isS ? ` (${INC_SPTS[v]})` : ''}</button>`).join('')}</div>`;
+  const rows = x.crit.map(c => `<tr><td class="l" style="white-space:normal">${esc(c.name)}${isS && c.id === 'waste' ? incWasteInfo(x.u, ym) : ''}</td><td>${rateBtns(c)}</td>${isS ? `<td class="l">${r[c.id] === 'b' ? `<input class="txt" style="width:260px" id="inc-why-${c.id}" data-ch="inc-why" data-id="${esc(x.id)}" data-c="${c.id}" value="${esc(why[c.id] || '')}" placeholder="Reason (required for Bad)" ${locked ? 'disabled' : d}>` : ''}</td>` : ''}</tr>`).join('');
+  const C = incCfgOf(ym).cfg, sc = x.sc, mult = sc.rated === sc.n && sc.n ? (isS ? incOpsMult(sc.score, C.ops) : incQualMult(sc.score, C.q)) : null;
+  const ctx = isS ? incSalesCtx(x.u, ym) : incProdCtx(x.u, x.key, ym);
+  const btn = (act, label, ok, cls = '') => `<button class="btn ${cls}" data-act="${act}" data-id="${esc(x.id)}" ${ok() ? '' : 'disabled'}>${label}</button>`;
+  return `<div class="card"><header><h2>${esc(x.u.name)} · ${esc(x.name)} · ${x.kind} · ${monthLabel(ym)}</h2><span class="pill ${ASS_ST[st][1]}">${ASS_ST[st][0]}</span></header>
+    ${a.dq ? `<div class="callout bad">Disqualified by ${esc(a.dq.by)} on ${fmtDate(a.dq.at)}: ${esc(a.dq.reason)}. No incentive is paid for this ${isS ? 'outlet' : 'unit'} this month.</div>` : ''}
+    <p class="note">${ctx}</p>
+    <div class="tw"><table><thead><tr><th class="l">Criterion</th><th>Rating</th>${isS ? '<th class="l">Reason</th>' : ''}</tr></thead><tbody>${rows}</tbody></table></div>
+    <p><b>Score: ${sc.score != null && sc.rated ? scoreTxt(sc.score) : '—'}</b> · ${sc.rated} of ${sc.n} rated${mult != null ? ` · pays ${mult}% of the incentive` : ''}${isS ? '' : ` · Good = full points, Average = half, Bad = none`}</p>
+    <label class="fld"><span>Remarks</span><textarea id="inc-rem" data-ch="inc-remarks" data-id="${esc(x.id)}" rows="2" ${locked ? 'disabled' : d}>${esc(a.remarks || '')}</textarea></label>
+    <div class="btns" style="margin-top:8px">
+      ${st === 'started' || st === 'none' ? btn('inc-done', 'Mark completed', incCanAss, 'primary') : ''}
+      ${st === 'done' ? btn('inc-review', 'Mark reviewed (director)', incCanCfg) : ''}
+      ${st === 'done' ? btn('inc-reopen', 'Reopen', incCanAss) : st === 'reviewed' ? btn('inc-reopen', 'Reopen (director)', incCanCfg) : ''}
+      ${a.dq ? btn('inc-undq', 'Remove disqualification (director)', incCanCfg) : btn('inc-dq', isS ? 'Disqualify: verified cash misconduct / expired products (director)' : 'Disqualify: verified critical food safety violation (director)', incCanCfg, 'danger')}</div>
+    ${(a.log || []).length ? `<details style="margin-top:10px"><summary class="note">Record of changes (${a.log.length})</summary><ul class="note">${a.log.slice().reverse().map(l => `<li>${fmtWhen(l.at)} · ${esc(l.by)} · ${esc(l.t)}</li>`).join('')}</ul></details>` : ''}</div>`;
+}
+function incWasteInfo(u, ym) {
+  if (isRest(u)) return '';
+  const A = incActualState(u, ym), B = incBudL(u, ym).L;
+  const a = A.L ? A.L.wastage : null, as = A.L && A.L.sales ? a / A.L.sales : null, b = B ? B.wastage : null, bs = B && B.sales ? b / B.sales : null;
+  return `<br><span class="note">Wastage this month: ${a != null ? `Rs ${full(a)} (${pct(as)} of sales)` : 'not entered'} · budget ${b != null ? `Rs ${full(b)} (${pct(bs)})` : '—'}${as != null && bs != null ? (as <= bs ? ' · <span class="incg">within budget</span>' : ' · <span class="incb">above budget</span>') : ''}</span>`;
+}
+function incProdCtx(u, key, ym) {
+  const A = incActualState(u, ym), a = A.L ? incDeptFig(u, key, A.L) : null, b = incDeptFig(u, key, incBudL(u, ym).L);
+  return `Sales this month ${a ? 'Rs ' + full(a.sales) : 'not in yet'} (budget ${b ? 'Rs ' + full(b.sales) : '—'}) · staff cost to sales ${a && a.sales ? pct(a.cost / a.sales) : '—'} (budget ${b && b.sales ? pct(b.cost / b.sales) : '—'}). Quality pays: above ${incCfgOf(ym).cfg.q.hi}% full, ${incCfgOf(ym).cfg.q.lo}–${incCfgOf(ym).cfg.q.hi}% ${incCfgOf(ym).cfg.q.mid}%, below ${incCfgOf(ym).cfg.q.lo}% nothing.`;
+}
+function incSalesCtx(u, ym) {
+  const A = incActualState(u, ym), B = incBudL(u, ym).L;
+  return `Sales this month ${A.L ? 'Rs ' + full(A.L.sales) : 'not in yet'} (budget ${B ? 'Rs ' + full(B.sales) : '—'}). Five items, 20 points each: Good 20, Average 10, Bad 0. A reason is required for every Bad.`;
+}
+
+// ---------- Settings (directors) ----------
+function incCfgHtml(ym) {
+  const C = incCfgOf(ym), c = C.cfg, d = incDis(incCanCfg);
+  const gin = (path, v, attrs = '') => `<input class="num" id="incg-${path.replace(/\./g, '-')}" data-ch="inc-cfg" data-path="${path}" value="${isNum(v) ? v : ''}" ${attrs} ${d}>`, P = 'data-pct="0,100"';
+  const depts = incDepts(ui.scope, ym), outs = incOutlets(ui.scope, ym);
+  const types = [...new Set(incDepts({ kind: 'group' }, ym).map(x => incDeptType(x.u, x.key)))];
+  const pin = (o, f, v, attrs = '') => `<input class="num" id="incp-${o.replace(/[^a-z0-9]/gi, '')}-${f}" data-ch="${o.includes('|') ? 'inc-pc' : 'inc-sc'}" data-id="${esc(o)}" data-f="${f}" value="${isNum(v) ? v : ''}" ${attrs} ${d}>`;
+  const slab = (o, v) => `<input class="txt" style="width:220px" id="incp-${o.replace(/[^a-z0-9]/gi, '')}-slabs" data-ch="${o.includes('|') ? 'inc-pc' : 'inc-sc'}" data-id="${esc(o)}" data-f="slabs" value="${esc((v || []).join(', '))}" ${d}>`;
+  const prow = ({ u, key }) => { const id = u.id + '|' + key, pc = c.prod[id] || {}, B = incDeptFig(u, key, incBudL(u, ym).L); return `<tr><td>${esc(u.name)} · ${esc(incDeptName(u, key))}</td><td>${rs(B && B.sales)}</td><td>${pin(id, 'min', pc.min)}</td><td>${pin(id, 'share', pc.share, P)}</td><td>${pin(id, 'proj', pc.proj)}</td><td class="l">${slab(id, pc.slabs)}</td></tr>`; };
+  const srow = u => { const sc = c.sales[u.id] || {}, B = incBudL(u, ym).L; return `<tr><td>${esc(u.name)}</td><td>${rs(B && B.sales)}</td><td>${pin(u.id, 'min', sc.min)}</td><td>${pin(u.id, 'comm', sc.comm, P)}</td><td class="l">${slab(u.id, sc.slabs)}</td></tr>`; };
+  return `<div class="card"><header><h2>Incentive settings · ${monthLabel(ym)}</h2>${C.from && !C.own ? '' : `<button class="btn sm" data-act="inc-copyprev" ${incCanCfg() ? '' : 'disabled'}>Copy last month's settings into ${monthLabel(ym)}</button>`}</header>
+    ${online() && !isUnlocked() ? '<div class="callout">View only: directors set incentive parameters.</div>' : ''}
+    <p class="note">Settings apply from this month on, until changed. Changing a carried-forward setting saves a copy for ${monthLabel(ym)} only, so earlier months keep theirs.</p>
+    <h3>Rules</h3><div class="form">
+      <label class="fld"><span>Senior weight (junior = 1)</span>${gin('senWt', c.senWt)}</label>
+      <label class="fld"><span>Round amounts per person down to Rs</span>${gin('round', c.round)}</label>
+      <label class="fld"><span>Quality: full payment above (%)</span>${gin('q.hi', c.q.hi, P)}</label>
+      <label class="fld"><span>Quality: part payment from (%) up to the above</span>${gin('q.lo', c.q.lo, P)}</label>
+      <label class="fld"><span>Quality: part payment (% of incentive)</span>${gin('q.mid', c.q.mid, P)}</label>
+      <label class="fld"><span>Sales staff ratio within budget: pays (%)</span>${gin('eff.within', c.eff.within, P)}</label>
+      <label class="fld"><span>Sales staff ratio above budget: pays (%)</span>${gin('eff.above', c.eff.above, P)}</label>
+      <label class="fld"><span>Outlet assessment: top band above (points)</span>${gin('ops.hi', c.ops.hi, P)}</label>
+      <label class="fld"><span>Outlet assessment: middle band from (points)</span>${gin('ops.lo', c.ops.lo, P)}</label>
+      <label class="fld"><span>Pays: top / middle / lower band (%)</span><span class="btns">${gin('ops.top', c.ops.top, P + ' style="width:70px"')}${gin('ops.mid', c.ops.mid, P + ' style="width:70px"')}${gin('ops.low', c.ops.low, P + ' style="width:70px"')}</span></label></div>
+    <h3>Production units</h3><p class="note">Minimum qualifying sales (Rs) is separate from the budget. Sharing % = the team's share of the staff cost saving. Projected staff cost is only for simulations.</p>
+    <div class="tw"><table class="zebra"><thead><tr><th>Production unit</th><th>Budget sales</th><th>Minimum sales (Rs)</th><th>Sharing %</th><th>Projected staff cost</th><th class="l">Sales levels for staff (Rs)</th></tr></thead><tbody>${depts.map(prow).join('') || '<tr><td colspan="6">None in this view.</td></tr>'}</tbody></table></div>
+    <h3>Sales outlets</h3>
+    <div class="tw"><table class="zebra"><thead><tr><th>Branch / outlet</th><th>Budget sales</th><th>Minimum sales (Rs)</th><th>Commission % above budget</th><th class="l">Sales levels for staff (Rs)</th></tr></thead><tbody>${outs.map(srow).join('') || '<tr><td colspan="5">None in this view.</td></tr>'}</tbody></table></div>
+    <h3>Quality criteria by type of production unit</h3><p class="note">One criterion per line. Each type can have its own (for example tea: temperature, strength, taste, consistency). Completed assessments keep the criteria they were rated on.</p>
+    <div class="form">${types.map(t => `<label class="fld"><span>${esc(incTypeName(t))}</span><textarea id="inc-crit-${esc(t).replace(/[^a-z0-9]/gi, '')}" rows="6" data-ch="inc-crit" data-t="${esc(t)}" ${d}>${esc(incQCrit(c, t).map(x => x.name).join('\n'))}</textarea></label>`).join('')}</div></div>`;
+}
+
+// ---------- Actions ----------
+const incParseId = id => { const [k, uid, ...rest] = String(id).split('|'); return { k, u: unitById(uid), key: rest.join('|'), what: k === 's' ? 's' : 'p.' + rest.join('|') }; };
+async function incAssSave(id, mut, text) {
+  const x = incParseId(id), key = incAssKey(ui.ym, x.u.id, x.what), now = new Date().toISOString();
+  const r = clone(Store.get(key) || { r: {}, why: {}, status: 'started', createdBy: incWho(), createdAt: now });
+  if (mut(r) === false) return false;
+  r.by = incWho(); r.at = now; r.log = [...(r.log || []), { at: now, by: incWho(), t: text }].slice(-150);
+  await Store.set(key, r); return true;
+}
+async function incAct(d) {
+  const go = () => render();
+  switch (d.act) {
+    case 'inc-tab': ui.incTab = d.v; return go();
+    case 'inc-mode': ui.incMode = d.v; return go();
+    case 'inc-sel': ui.incSel = ui.incSel === d.id ? '' : d.id; return go();
+    case 'inc-ass-kind': ui.incAssKind = d.v; return go();
+    case 'inc-ass-open': ui.incAss = ui.incAss === d.id ? '' : d.id; return go();
+    case 'inc-rate': {
+      if (!await needOps('Assessments are done by the operations head.')) return;
+      const a = incAss(ui.ym, incParseId(d.id).u.id, incParseId(d.id).what);
+      if (assDone(a)) { toast('This assessment is completed. Reopen it to change it.'); return go(); }
+      const crit = (incAssItems(ui.ym).find(x => x.id === d.id) || {}).crit || [], cn = (crit.find(c => c.id === d.c) || {}).name || d.c;
+      await incAssSave(d.id, r => { r.r = r.r || {}; r.r[d.c] = d.v; if (d.v !== 'b' && r.why) delete r.why[d.c]; }, `${cn}: ${INC_RATE[d.v]}`); return go();
+    }
+    case 'inc-done': {
+      if (!await needOps('Assessments are done by the operations head.')) return;
+      const x = incAssItems(ui.ym).find(i => i.id === d.id); if (!x) return;
+      const r = (x.a && x.a.r) || {}, why = (x.a && x.a.why) || {}, miss = x.crit.filter(c => !r[c.id]);
+      if (miss.length) { toast(`Rate every item first: ${miss.length} not rated.`); return; }
+      if (x.what === 's') { const nb = x.crit.filter(c => r[c.id] === 'b' && !(why[c.id] || '').trim()); if (nb.length) { toast('Give a reason for every item rated Bad.'); return; } }
+      await incAssSave(d.id, a => { a.status = 'done'; a.crit = x.crit; a.doneBy = incWho(); a.doneAt = new Date().toISOString(); }, `Completed: score ${scoreTxt(x.sc.score)}`);
+      toast('Assessment completed.'); return go();
+    }
+    case 'inc-review': if (!await needUnlock('Reviewing assessments is for directors.')) return; await incAssSave(d.id, a => { if (a.status !== 'done') return false; a.status = 'reviewed'; a.revBy = incWho(); a.revAt = new Date().toISOString(); }, 'Reviewed'); return go();
+    case 'inc-reopen': {
+      const a = incAss(ui.ym, incParseId(d.id).u.id, incParseId(d.id).what);
+      if (a && a.status === 'reviewed' ? !await needUnlock('Only a director can reopen a reviewed assessment.') : !await needOps('Reopening an assessment needs the operations head.')) return;
+      const why = await askText('Why is it being reopened?'); if (why == null || !why.trim()) { toast('A reason is needed.'); return; }
+      await incAssSave(d.id, x => { x.status = 'started'; delete x.crit; }, `Reopened: ${why.trim()}`); return go();
+    }
+    case 'inc-dq': {
+      if (!await needUnlock('Disqualification is a director decision.')) return;
+      const why = await askText('Reason for disqualification (verified finding). It is recorded with your name.'); if (why == null || !why.trim()) { toast('A reason is required.'); return; }
+      await incAssSave(d.id, a => { a.dq = { reason: why.trim(), by: incWho(), at: new Date().toISOString() }; }, `Disqualified: ${why.trim()}`); return go();
+    }
+    case 'inc-undq': {
+      if (!await needUnlock('Disqualification is a director decision.')) return;
+      const why = await askText('Why is the disqualification removed?'); if (why == null || !why.trim()) { toast('A reason is required.'); return; }
+      await incAssSave(d.id, a => { delete a.dq; }, `Disqualification removed: ${why.trim()}`); return go();
+    }
+    case 'inc-copyprev': {
+      if (!await needUnlock('Incentive settings are set by directors.')) return;
+      const prev = incCfgOf(ymAdd(ui.ym, -1)); if (!prev.from) { toast('There are no earlier settings to copy.'); return; }
+      if (!await askConfirm(`Replace the ${monthLabel(ui.ym)} settings with those in force in ${monthLabel(ymAdd(ui.ym, -1))}?`)) return;
+      await Store.set('inc:cfg:' + ui.ym, clone(prev.cfg)); toast('Copied.'); return go();
+    }
+  }
+}
+const incSlug = s => String(s).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'c';
+async function incCh(d, el, val) {
+  const go = () => render(), ym = ui.ym;
+  switch (d.ch) {
+    case 'inc-what': ui.incWhat = { ...(ui.incWhat || {}), [d.id]: val.trim() === '' ? '' : Math.max(0, num(val)) }; return go();
+    case 'inc-cfg': {
+      if (!await needUnlock('Incentive settings are set by directors.')) return go();
+      const v = num(val);
+      if (val.trim() === '' || !isFinite(v) || v < 0) { toast('Enter a number.'); return go(); }
+      if (d.path === 'senWt' && (v < 1 || v > 5)) { toast('The senior weight has to be between 1 and 5.'); return go(); }
+      const c = incCfgOf(ym).cfg, nx = clone(c); setPath(nx, d.path, v);
+      if (nx.q.lo > nx.q.hi || nx.ops.lo > nx.ops.hi) { toast('The lower band can\'t start above the top band.'); return go(); }
+      await incSetCfg(ym, x => setPath(x, d.path, v)); return go();
+    }
+    case 'inc-pc': case 'inc-sc': {
+      if (!await needUnlock('Incentive settings are set by directors.')) return go();
+      const grp = d.ch === 'inc-pc' ? 'prod' : 'sales';
+      let v;
+      if (d.f === 'slabs') { v = val.split(/[,;\s]+/).map(s => num(s)).filter(x => x > 0); if (val.trim() && !v.length) { toast('Enter sales levels like 500000, 600000, 700000.'); return go(); } v = [...new Set(v)].sort((a, b) => a - b); }
+      else { v = val.trim() === '' ? undefined : num(val); if (v !== undefined && (!isFinite(v) || v < 0)) { toast('Enter a number of 0 or more.'); return go(); } }
+      await incSetCfg(ym, c => { const o = c[grp][d.id] = { ...(c[grp][d.id] || {}) }; if (v === undefined || (Array.isArray(v) && !v.length)) delete o[d.f]; else o[d.f] = v; }); return go();
+    }
+    case 'inc-crit': {
+      if (!await needUnlock('Incentive settings are set by directors.')) return go();
+      const names = val.split('\n').map(s => s.trim()).filter(Boolean), seen = new Set();
+      const list = names.map(n => { let id = incSlug(n); while (seen.has(id)) id += '-2'; seen.add(id); return { id, name: n }; });
+      await incSetCfg(ym, c => { if (list.length) c.qcrit[d.t] = list; else delete c.qcrit[d.t]; }); return go();
+    }
+    case 'inc-why': if (!await needOps('Assessments are done by the operations head.')) return go(); await incAssSave(d.id, r => { r.why = r.why || {}; r.why[d.c] = val.trim(); }, 'Reason given for a Bad rating'); return go();
+    case 'inc-remarks': if (!await needOps('Assessments are done by the operations head.')) return go(); await incAssSave(d.id, r => { r.remarks = val; }, 'Remarks changed'); return go();
+  }
+}
 'use strict';
 /* =====================================================================
    Sample data: the figures from the old planner (Badulla + group budget files)
@@ -2464,6 +3034,7 @@ document.addEventListener('click', async e => {
   const d = t.dataset, a = d.act;
   if (a !== 'undo') Undo.begin(undoLabel(t));
   const go = () => render();
+  if (a.startsWith('inc-')) return incAct(d);
   switch (a) {
     case 'showpay': if (payOn()) { ui.showPay = false; } else { ui.showPay = true; ui.showPayUntil = Date.now() + 30 * 60 * 1000; toast('Manager pay shown on your screen for 30 minutes. Prints and Excel files never show it.'); } return go();
     case 'undo': { const lab = await Undo.undo(); toast(lab ? `Undone: ${lab}` : 'Nothing to undo.'); return go(); }
@@ -2499,7 +3070,7 @@ document.addEventListener('click', async e => {
     case 'opening-add': {
       const n = ui.no; if (!n) return; const ym = PYM(), id = newId(), name = (n.name || '').trim() || 'New outlet';
       if (!n.cats.length) return toast('Tick the categories it will sell first.');
-      const mains = mainsIn(n.rid), srcV = c => n.src[c] || (mains[0] ? 'u:' + mains[0].id : 'out');
+      const mains = mainsIn(n.rid), srcV = c => n.src[c] || ((mains.find(m => supplierMakes(m, c)) || {}).id ? 'u:' + mains.find(m => supplierMakes(m, c)).id : 'out');
       const b = { sales: {}, rm: {}, src: {}, disc: {}, prod: {}, small: n.kitchens.map(k => ({ id: k.id, name: k.name || 'Kitchen', type: k.type, sen: num(k.sen), jun: num(k.jun), cost: num(k.cost), gas: num(k.gas), cats: n.cats.filter(c => srcV(c) === 'sm:' + k.id) })), pack: num(n.pack) };
       n.cats.forEach(c => { const v = srcV(c); b.sales[c] = num(n.sales[c]); b.src[c] = v; if (v.startsWith('u:')) { if (isNum(n.disc[c])) b.disc[c] = num(n.disc[c]); } else b.rm[c] = Math.round(num(n.sales[c]) * num(n.rm[c]) / 100); });
       const S = sum(n.cats.map(c => num(n.sales[c])));
@@ -2597,7 +3168,7 @@ document.addEventListener('click', async e => {
       if (!await askConfirm(`Put "${describeKey(x.key)}" back to how it was before ${x.changed_by || 'this change'} changed it on ${fmtWhen(x.changed_at)}? Everything changed in it since then is replaced. The restore is itself kept in the history.`)) return;
       const old = x.old_value !== undefined ? x.old_value : (await (await Store.api(`/rest/v1/kv_history?select=old_value&id=eq.${x.id}`)).json())[0].old_value;
       if (old == null) await Store.del(x.key); else await Store.set(x.key, old); toast('Restored.'); ui.hist.loaded = false; return go(); }
-    case 'sample': if (!await needUnlock('Loading sample data replaces the current set-up.')) return; if (!await askConfirm('Replace everything with the sample data?')) return; { const sd = await sampleData(CFG().pinHash); sd.config.opsHash = CFG().opsHash; await Store.replaceAll(sd); await Store.del('migr:v9'); await migrateV9(); await Store.del('bak:v8'); await saveCfg(c => { c.disc = Object.fromEntries(c.regions.filter(r => r.kind !== 'restaurants').map(r => [r.id, Object.fromEntries(catsOfKind('bakery').map(k => [k.id, 30]))])); }); } toast('Sample data loaded.'); ui.scope = { kind: 'group' }; return go();
+    case 'sample': if (!await needUnlock('Loading sample data replaces the current set-up.')) return; if (!await askConfirm('Replace everything with the sample data?')) return; { const sd = await sampleData(CFG().pinHash); sd.config.opsHash = CFG().opsHash; await Store.replaceAll(sd); await Store.del('migr:v9'); await migrateV9(); await migrateV10(); await Store.del('bak:v8'); await saveCfg(c => { c.disc = Object.fromEntries(c.regions.filter(r => r.kind !== 'restaurants').map(r => [r.id, Object.fromEntries(catsOfKind('bakery').map(k => [k.id, 30]))])); }); } toast('Sample data loaded.'); ui.scope = { kind: 'group' }; return go();
     case 'clear-all': if (!await needUnlock('Clearing all data needs the director PIN.')) return; if (!await askConfirm('Delete ALL data: structure, base figures, plans, budgets, actuals and tasks? Download a backup first.')) return; { const nc = defaultConfig(CFG().pinHash); nc.opsHash = CFG().opsHash; await Store.replaceAll({ config: nc }); } ui.scope = { kind: 'group' }; toast('All data cleared.'); return go();
   }
 });
@@ -2627,7 +3198,7 @@ async function saveEvent(key, mut) {
 async function addOwner(name) { name = (name || '').trim(); if (!name) return ''; const cur = owners(); if (!cur.some(o => o.toLowerCase() === name.toLowerCase())) await Store.set('owners', { list: [...cur, name] }); return cur.find(o => o.toLowerCase() === name.toLowerCase()) || name; }
 async function stepAction(d, delta) {
   const ym = PYM();
-  if (d.kind === 'wi') { const w = ui[d.w]; w[d.k] = Math.round((num(w[d.k]) + delta) * 10) / 10; return render(); }
+  if (d.kind === 'wi') { const w = ui[d.w], lo = d.k === 'salesPct' ? -50 : -100; w[d.k] = Math.min(100, Math.max(lo, Math.round((num(w[d.k]) + delta) * 10) / 10)); return render(); }
   if (d.kind === 'wirm') { const w = ui[d.w]; w.rmPts = w.rmPts || {}; w.rmPts[d.k] = Math.round((num(w.rmPts[d.k]) + delta) * 10) / 10; return render(); }
   if (d.kind === 'radj') { const cur = regionPlanInputs(d.rid, ym).adj[d.k]; return setRegAdj(d.rid, ym, d.k, cur + delta); }
   if (d.kind === 'payr') return setRegPay(d.rid, ym, regionPlanInputs(d.rid, ym).rmSalRs + delta);
@@ -2649,7 +3220,7 @@ async function setFix(u, ym, k, v) {
 async function setRegFix(rid, ym, k, v) { v = Math.max(0, Math.round(v)); await updRec('planR:' + rid, r => { r.m = r.m || {}; r.m[ym] = r.m[ym] || {}; r.m[ym].fix = { ...(r.m[ym].fix || {}), [k]: v }; }, { m: {} }); render(); }
 // Selling price / raw material inflation for a region, set in one month and carried on by the following months.
 async function setPriceInfl(rid, ym, kind, k, v) {
-  v = Math.round(v * 10) / 10;
+  v = Math.round(v * 10) / 10; if (v < -50 || v > 100) { toast('A price or inflation change has to be between −50% and +100%.'); return render(); }
   await updRec('planR:' + rid, r => { r.m = r.m || {}; r.m[ym] = r.m[ym] || {}; r.m[ym][kind] = { ...(r.m[ym][kind] || {}) }; if (v) r.m[ym][kind][k] = v; else delete r.m[ym][kind][k]; }, { m: {} });
   render();
 }
@@ -2666,6 +3237,7 @@ async function setRegPay(rid, ym, v) {
 }
 async function setAdj(u, ym, k, v) {
   v = Math.round(v * 10) / 10; const before = planInputs(u, ym).adj[k], bp = basePct(u);
+  if (bp[k] * 100 + v < 0 || bp[k] * 100 + v > 100) { toast(`That would make ${lineLabel(k).toLowerCase()} ${(bp[k] * 100 + v).toFixed(1)}%. It has to stay between 0% and 100%.`); return render(); }
   await updPlan(u, ym, p => { p.adj = p.adj || {}; p.adj[k] = v; });
   await logChange(u, ym, 'adj.' + k, lineLabel(k) + ' (% of sales)', pct(bp[k] + before / 100), pct(bp[k] + v / 100)); render();
 }
@@ -2683,8 +3255,14 @@ async function setStaff(u, ym, g, f, v) {
 // ---------- Changes (inputs) ----------
 document.addEventListener('change', async e => {
   const el = e.target, d = el.dataset, ch = d.ch; if (!ch) return;
+  if (d.pct && el.value.trim() !== '') { // percentage boxes: refuse impossible values
+    const [lo, hi] = d.pct.split(',').map(Number), v = num(el.value);
+    if (!isFinite(v) || v < lo || v > hi || /[^\d.,\-\s%]/.test(el.value)) { toast(`Enter a percentage between ${lo} and ${hi}.`); return render(); }
+    el.value = String(v);
+  }
   Undo.begin(undoLabel(el));
   const val = el.value;
+  if (ch.startsWith('inc-')) return incCh(d, el, val);
   switch (ch) {
     case 'ym': ui.ym = val; ui.per.var = null; ui.per.wi = null; return render();
     case 'planym': ui.planToday = val === 'today'; if (val !== 'today') { ui.ym = val; ui.per.var = null; ui.per.wi = null; } return render();
@@ -2751,6 +3329,7 @@ document.addEventListener('change', async e => {
     case 'cfg': {
       if (!isUnlocked()) { toast('Unlock with the PIN first.'); return render(); }
       let v = d.type === 'num' ? (val.trim() === '' ? undefined : num(val)) : d.type === 'bool' ? el.checked : val;
+      if (/^split\.(large|small)$/.test(d.path) && isNum(v)) { const sp = { ...(CFG().split || {}), [d.path.slice(6)]: v }; if (num(sp.large) < num(sp.small)) { toast("A large branch's % can't be lower than a small branch's %."); return render(); } }
       if (d.type === 'month' && !/^\d{4}-\d{2}$/.test(v)) return render();
       await saveCfg(c => setPath(c, d.path, v)); return render();
     }
@@ -2766,6 +3345,10 @@ document.addEventListener('change', async e => {
     }
     case 'base-src': {
       if (!isOps()) return render();
+      { const u = unitById(d.uid), X = val.startsWith('u:') ? unitById(val.slice(2)) : null;
+        if (X && !supplierMakes(X, d.k)) { toast(`${X.name} doesn't make ${catById(d.k).name} itself, so it can't supply it.`); return render(); }
+        if (u.type === 'main' && (val.startsWith('u:') || val === 'out')) { const buyers = unitsIn(u.regionId).filter(w => w.id !== u.id && w.cats.includes(d.k) && (((Store.get('base:' + w.id) || {}).src || {})[d.k] === 'u:' + u.id || (!((Store.get('base:' + w.id) || {}).src || {})[d.k] && srcOf(w, d.k).from === u.id)));
+          if (buyers.length) { toast(`${buyers.map(w => w.name).join(', ')} get${buyers.length === 1 ? 's' : ''} ${catById(d.k).name} from ${u.name}. Change where ${buyers.length === 1 ? 'it gets' : 'they get'} it first.`); return render(); } } }
       await updRec('base:' + d.uid, b => { b.src = b.src || {}; b.src[d.k] = val; (b.small || []).forEach(x => { x.cats = (x.cats || []).filter(c => c !== d.k); if (val === 'sm:' + x.id) x.cats.push(d.k); }); });
       return render();
     }
@@ -2881,16 +3464,44 @@ async function migrateV9() {
     return true;
   } finally { Undo.off = false; }
 }
+// ---------- One-time conversion to version 10: restaurant cost of sales by category ----------
+// Each restaurant's single cost of sales is split over its categories in proportion to sales (same %, so totals don't change);
+// a planned single margin becomes the same margin for each category; the benchmark becomes a per-category %.
+async function migrateV10() {
+  const c0 = CFG(); if (!c0 || num(c0.ver) >= 10 || num(c0.ver) < 9) return false;
+  Undo.off = true;
+  try {
+    for (const u of c0.units.filter(isRest)) {
+      const b = Store.get('base:' + u.id);
+      if (b && b.rm && isNum(b.rm._all) && !u.cats.some(k => isNum(b.rm[k]))) {
+        const nb = clone(b), S = sum(u.cats.map(k => num((b.sales || {})[k])));
+        u.cats.forEach(k => { nb.rm[k] = S ? Math.round(num(b.rm._all) * num((b.sales || {})[k]) / S) : 0; }); delete nb.rm._all;
+        await Store.set('base:' + u.id, nb);
+      }
+      const p = Store.get('plan:' + u.id);
+      if (p && p.m && Object.values(p.m).some(x => x && x.rmPct && isNum(x.rmPct._all))) {
+        const np = clone(p); Object.values(np.m).forEach(x => { if (x && x.rmPct && isNum(x.rmPct._all)) { u.cats.forEach(k => { if (!isNum(x.rmPct[k])) x.rmPct[k] = x.rmPct._all; }); delete x.rmPct._all; } });
+        await Store.set('plan:' + u.id, np);
+      }
+    }
+    const c = clone(CFG()); c.bench.restaurant.rmC = c.bench.restaurant.rmC || {};
+    c.cats.filter(k => k.kind === 'restaurant').forEach(k => { if (!isNum(c.bench.restaurant.rmC[k.id])) c.bench.restaurant.rmC[k.id] = num(c.bench.restaurant.rm) || 50; });
+    c.ver = 10; await Store.set('config', c);
+    return true;
+  } finally { Undo.off = false; }
+}
 async function ensureConfig() {
   Undo.off = true;
   try {
     if (online() && !isUnlocked()) { // only directors write set-up or update stored data to a new version; others just read
       if (CFG()) { const c = clone(CFG()); if (upgradeConfig(c)) { Store.data.config = c; Store.bump(); } }
-      if (!CFG() || num(CFG().ver) < 9) toast('A director needs to open the planner once to set it up or bring the data up to date.');
+      if (!CFG() || num(CFG().ver) < 10) toast('A director needs to open the planner once to set it up or bring the data up to date.');
       return;
     }
-    if (!CFG()) await Store.set('config', { ...defaultConfig(await sha256(PIN_SALT + DEFAULT_PIN)), ver: 9 });
-    if (await migrateV9()) toast('Your data was converted to the new version. A full copy of the old data is kept; see Set-up › Settings for the before/after check.');
+    if (!CFG()) await Store.set('config', { ...defaultConfig(await sha256(PIN_SALT + DEFAULT_PIN)), ver: 10 });
+    const m9 = await migrateV9(), m10 = await migrateV10();
+    if (m9) toast('Your data was converted to the new version. A full copy of the old data is kept; see Set-up › Settings for the before/after check.');
+    else if (m10) toast('Restaurant cost of sales is now kept per category (split in proportion to sales, so totals are unchanged).');
     const c = clone(CFG()); let ch = upgradeConfig(c);
     if (!c.opsHash) { c.opsHash = await sha256(PIN_SALT + DEFAULT_OPS); ch = true; }
     if (ch) await Store.set('config', c);
