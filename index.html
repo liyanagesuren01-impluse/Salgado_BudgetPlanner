@@ -273,7 +273,7 @@ section[id^="ovs"] { scroll-margin-top: 150px; }
   .ovpdf * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 }
 .opsu { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px 12px; } .opsu .tick { font-size: 13px; }
-</style></head><body><div id="app"></div><script>
+</style><script src="config.js"></script></head><body><div id="app"></div><script>
 'use strict';
 /* =====================================================================
    Salgado Budget Planner · core: settings, storage and the P&L engine
@@ -281,8 +281,11 @@ section[id^="ovs"] { scroll-margin-top: 150px; }
 
 // ---------- Connection settings: filled in when the planner is hosted (Supabase) ----------
 // Leave both empty for demo mode (this computer only).
-const SUPABASE_URL = 'https://fsvdtgzkzjngykdetwah.supabase.co';       // e.g. https://abcdefgh.supabase.co
-const SUPABASE_KEY = 'sb_publishable_iUePfwGqClXW6k2ETtIGdQ_kwaWio_F';  // Supabase: Settings > API Keys > Publishable key (sb_publishable_…)
+// The shared database: read from config.js (a small file kept next to index.html on GitHub, so replacing index.html never
+// wipes it). The two lines below are used only when config.js is missing.
+let SUPABASE_URL = 'https://fsvdtgzkzjngykdetwah.supabase.co';       // e.g. https://abcdefgh.supabase.co
+let SUPABASE_KEY = 'sb_publishable_iUePfwGqClXW6k2ETtIGdQ_kwaWio_F';  // Supabase: Settings > API Keys > Publishable key (sb_publishable_…)
+if (typeof window !== 'undefined' && window.SALGADO_CONFIG) { SUPABASE_URL = String(window.SALGADO_CONFIG.url || SUPABASE_URL).trim().replace(/\/+$/, ''); SUPABASE_KEY = String(window.SALGADO_CONFIG.key || SUPABASE_KEY).trim(); }
 const LOGIN_DOMAIN = 'salgado-planner.app'; // login name "FMbudgetplanner" = fmbudgetplanner@salgado-planner.app in Supabase
 
 // ---------- Small helpers ----------
@@ -381,6 +384,12 @@ const Store = {
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(j.error_description || j.msg || j.message || 'Sign-in failed');
     this.saveSession({ access_token: j.access_token, refresh_token: j.refresh_token, expires_at: Date.now() + (j.expires_in || 3600) * 1000, user: (j.user && j.user.email) || body.email || '' });
+  },
+  // "Forgot password": Supabase emails a link that comes back to this page (the address must be allowed in Supabase › Authentication › URL Configuration).
+  async recover(email) {
+    const back = location.origin + location.pathname;
+    const r = await fetch(`${SUPABASE_URL}/auth/v1/recover?redirect_to=${encodeURIComponent(back)}`, { method: 'POST', headers: { apikey: SUPABASE_KEY, 'Content-Type': 'application/json' }, body: JSON.stringify({ email }) });
+    if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error(r.status === 429 ? 'Too many emails just now: wait a while and try again.' : j.msg || j.error_description || j.message || 'Could not send the link.'); }
   },
   login(user, pass) { const email = user.includes('@') ? user.trim() : `${user.trim().toLowerCase()}@${LOGIN_DOMAIN}`; return this.auth({ email, password: pass }, 'password'); },
   // The signed-in person's role (director / ops / accountant / hr), from the database's users table.
@@ -1339,22 +1348,26 @@ function perPicker(key, label) {
 }
 const TABS = [['overview', 'Overview'], ['planner', 'Monthly planner'], ['decisions', 'Decisions & actions'], ['budgets', 'Budgets'], ['actuals', 'Actuals'], ['variance', 'Variance analysis'], ['ranking', 'Branch ranking'],
   ['incentives', 'Staff incentives'], ['taskeff', 'Task efficiency', 'Phase 2'], ['vat', 'VAT readiness']];
-const SETUP = [['users', 'Users and roles'], ['history', 'History of changes'], ['structure', 'Group structure'], ['split', 'Regional cost distribution'], ['disc', 'Transfer discounts'], ['tax', 'Tax'], ['bench', 'Benchmark ratios & categories'], ['base', 'Base figures (today)'], ['settings', 'Settings, backup & PIN']];
+const SETUP = [['logins', 'Logins & passwords'], ['users', 'Users and roles'], ['history', 'History of changes'], ['structure', 'Group structure'], ['split', 'Regional cost distribution'], ['disc', 'Transfer discounts'], ['tax', 'Tax'], ['bench', 'Benchmark ratios & categories'], ['base', 'Base figures (today)'], ['settings', 'Settings, backup & PIN']];
 
 // Who may do what. Online (shared database): each person signs in with their own account, and their role comes from
 // the database, which also enforces it. Demo mode (this computer only): the director PIN and operations head password.
-const ROLE_NAME = { director: 'Director', ops: 'Operations head', accountant: 'Accountant', hr: 'HR executive' };
+// Role keys as stored in Supabase: 'director' = the super admin (kept so existing set-ups need no change), 'exec' = Director.
+const ROLE_NAME = { director: 'Super admin', exec: 'Director', ops: 'Operations head', accountant: 'Accountant', hr: 'HR executive', marketing: 'Marketing' };
 // "online" = roles in force: connected to the shared database AND its users table exists. Until the roles script has been run,
 // the shared database keeps the old behaviour (director PIN / operations head password).
 const online = () => Store.mode === 'remote' && !(Store.session && Store.session.legacy);
 const myRole = () => online() ? ((Store.session && Store.session.role) || null) : (Date.now() < ui.unlockUntil ? ui.role : null);
-const isUnlocked = () => myRole() === 'director';                       // directors: everything, incl. Set-up and users
-const isOps = () => myRole() === 'director' || myRole() === 'ops';      // + base figures, planner, budgets, tasks, reopening months
+const isUnlocked = () => myRole() === 'director';                       // super admin: everything, incl. Set-up, settings, logins
+const isOps = () => ['director', 'ops', 'exec'].includes(myRole());     // planner, scenarios, tasks, assessments, data entry
+const isApprover = () => ['director', 'ops'].includes(myRole());       // approving budgets and incentives, reopening submitted months
+const isBaseEd = () => ['director', 'ops'].includes(myRole());         // base figures and sales history (Set-up): never the Director role
+const isMarketing = () => online() && myRole() === 'marketing';         // view only; no Set-up, no incentives
 const can = {
   plan: () => online() ? isOps() : true,
-  actuals: () => online() ? ['director', 'ops', 'accountant'].includes(myRole()) : true,
+  actuals: () => online() ? ['director', 'ops', 'exec', 'accountant'].includes(myRole()) : true,
   decide: () => online() ? isOps() : true,
-  incent: () => online() ? ['director', 'ops', 'hr'].includes(myRole()) : true,
+  incent: () => online() ? ['director', 'ops', 'exec', 'hr'].includes(myRole()) : true,
 };
 const noRight = what => { toast(`Your role (${ROLE_NAME[myRole()] || 'none'}) can't ${what}.`); return false; };
 function askPin(reason, level = 'director') {
@@ -1394,8 +1407,10 @@ function askBox(msg, withText, def) {
 }
 const askConfirm = msg => askBox(msg, false);
 const askText = (msg, def) => askBox(msg, true, def);
-async function needUnlock(reason) { return isUnlocked() || (online() ? noRight('do this (directors only)') : askPin(reason, 'director')); }
-async function needOps(reason) { return isOps() || (online() ? noRight('do this (operations head or directors only)') : askPin(reason, 'ops')); }
+async function needUnlock(reason) { return isUnlocked() || (online() ? noRight('do this (super admin only)') : askPin(reason, 'director')); }
+async function needOps(reason) { return isOps() || (online() ? noRight('do this (operations head, directors or super admin only)') : askPin(reason, 'ops')); }
+async function needApprove(reason) { return isApprover() || (online() ? noRight('do this (approvals: super admin and operations head only)') : askPin(reason, 'ops')); }
+async function needBase(reason) { return isBaseEd() || (online() ? noRight('do this (super admin and operations head only)') : askPin(reason, 'ops')); }
 // Branch manager and regional manager pay: shown separately only to a director.
 // Folded for everyone; a director can choose to show them separately.
 // Manager and regional manager pay: always inside overheads / back office on screens, prints and Excel, unless a director or the
@@ -1417,7 +1432,7 @@ const payRow = (label, id, rs, attrs, note) => `<div class="lv"><div class="nm">
 // ---------- Rendering ----------
 function render() {
   const app = $('#app'); if (!app) return;
-  if (Store.mode === 'remote' && !Store.session) { app.innerHTML = loginHtml(); return; }
+  if (Store.mode === 'remote' && (!Store.session || ui.recovering)) { app.innerHTML = loginHtml(); return; }
   if (Store.mode === 'remote' && Store.session.roleChecked && !Store.session.role && !Store.session.legacy) { app.innerHTML = noRoleHtml(); return; }
   if (!CFG()) { app.innerHTML = '<p style="padding:20px">Loading…</p>'; return; }
   const ms = months(), selM = selectableMonths(); if (!ui.ym || !selM.includes(ui.ym)) ui.ym = ms.includes(thisYm()) ? thisYm() : ms[0];
@@ -1426,6 +1441,8 @@ function render() {
   const act = document.activeElement, focusId = act && act.id, sel = act && act.selectionStart != null ? [act.selectionStart, act.selectionEnd] : null;
   const y = window.scrollY, asideTop = ($('aside.levers') || {}).scrollTop || 0;
   const twPos = [...document.querySelectorAll('#main .tw')].map(e => [e.scrollLeft, e.scrollTop]);
+  if (isMarketing()) { if (ui.setup) ui.setup = null; if (ui.tab === 'incentives') ui.tab = 'overview'; } // Marketing: no Set-up, no incentives
+  if (ui.setup === 'logins' && !(online() && isUnlocked())) ui.setup = 'users';
   let body;
   if (ui.setup) body = `<main class="shell full"><section>${setupHtml()}</section></main>`;
   else {
@@ -1482,10 +1499,16 @@ function noRoleHtml() {
     <p class="note">Ask a director to add you under Set-up › Users, then sign in again.</p><div class="btns"><button class="btn" data-act="signout">Sign out</button></div></div></div>`;
 }
 function loginHtml() {
+  if (ui.recovering) return `<div class="login"><div class="card"><h1>Set a new password</h1><p class="note">Signed in from the reset link as ${esc(Store.session ? Store.session.user : '')}. Choose a new password (at least 8 characters).</p>
+    <form id="newpw-form"><label>New password<input class="txt" type="password" id="np-1" autocomplete="new-password"></label><label>Again<input class="txt" type="password" id="np-2" autocomplete="new-password"></label>
+    <p class="note" id="np-err" style="color:var(--bad)"></p><button class="btn primary" type="submit">Save and continue</button></form></div></div>`;
+  if (ui.forgot) return `<div class="login"><div class="card"><h1>Forgot password</h1><p class="note">Enter your email address. If it has a sign-in, a link to set a new password is emailed to it. (Login names without an email can't receive this: ask the super admin to set a new password.)</p>
+    <form id="forgot-form"><label>Email<input class="txt" id="fg-email" type="email" autocomplete="username" value="${esc(ui.forgotEmail || '')}"></label>
+    <p class="note" id="fg-msg"></p><div class="btns"><button class="btn primary" type="submit">Send the link</button><button class="btn" type="button" data-act="forgot-back">Back to sign in</button></div></form></div></div>`;
   return `<div class="login"><div class="card"><h1>Salgado Budget Planner</h1><p class="note">Sign in with your own email address and password.</p>
     <form id="login-form"><label>Email<input class="txt" id="lg-user" autocomplete="username" inputmode="email"></label>
     <label>Password<input class="txt" type="password" id="lg-pass" autocomplete="current-password"></label>
-    <p class="note" id="lg-err" style="color:var(--bad)"></p><button class="btn primary" type="submit">Sign in</button></form></div></div>`;
+    <p class="note" id="lg-err" style="color:var(--bad)"></p><div class="btns"><button class="btn primary" type="submit">Sign in</button><button class="btn linkbtn" type="button" data-act="forgot">Forgot password?</button></div></form></div></div>`;
 }
 
 function headerHtml() {
@@ -1496,7 +1519,7 @@ function headerHtml() {
     <button class="menu-btn" data-act="menu" aria-expanded="${ui.menu}">☰ ${esc(title)} ▾</button>
     ${ui.setup ? '<button class="btn" data-act="leave-setup">← Back to the planner</button>' : `<label class="note">Month <select id="hdr-ym" data-ch="ym">${ms.map(m => `<option value="${m}"${m === ui.ym ? ' selected' : ''}>${monthLabel(m)}</option>`).join('')}</select></label>`}
     <span class="sync">${sync}<button class="btn sm" data-act="undo" ${Undo.size() ? '' : 'disabled'} title="${esc(Undo.label())}">↶ Undo</button>${canSeePay() ? `<button class="btn sm${payOn() ? ' warnbtn' : ''}" data-act="showpay" title="Branch manager and regional manager salaries shown separately on your screen only (never in prints or Excel); switches off by itself after 30 minutes">${payOn() ? '👁 Manager pay shown · hide' : '👁 Show manager pay'}</button>` : ''}${online() ? `<span class="pill" title="${esc((Store.session || {}).user || '')}">${esc(ROLE_NAME[myRole()] || 'No role')}</span><button class="btn sm" data-act="signout">Sign out</button>` : `<button class="lockbtn${isOps() ? ' open' : ''}" data-act="${isOps() ? 'lock' : 'unlock'}">${isOps() ? `🔓 ${ui.role === 'director' ? 'Director' : 'Operations head'} · lock now` : '🔒 Locked'}</button>`}</span></div>
-    ${ui.setup ? '' : kpiHtml() + `<nav class="tabs" role="tablist">${TABS.map(([id, l, later]) => `<button role="tab" data-act="tab" data-id="${id}" aria-selected="${ui.tab === id}">${esc(l)}${later ? `<span class="later">${later}</span>` : ''}</button>`).join('')}</nav>`}</header>`;
+    ${ui.setup ? '' : kpiHtml() + `<nav class="tabs" role="tablist">${TABS.filter(([id]) => !(isMarketing() && id === 'incentives')).map(([id, l, later]) => `<button role="tab" data-act="tab" data-id="${id}" aria-selected="${ui.tab === id}">${esc(l)}${later ? `<span class="later">${later}</span>` : ''}</button>`).join('')}</nav>`}</header>`;
 }
 // Save state in the header. Unsaved changes are shown in red until the database confirms them.
 function syncHtml() {
@@ -1526,7 +1549,7 @@ function menuHtml() {
     <h4>View</h4>${GROUPS.map(([id, l]) => `<button class="${ui.scope.kind === 'group' && (ui.scope.id || null) === id ? 'cur' : ''}" data-act="scope" data-kind="group"${id ? ` data-id="${id}"` : ''}>${l}</button>`).join('')}
     <h4>Regions</h4>${bak.length ? bak.map(regBtn).join('') : '<p class="note" style="padding:0 10px;color:#cfe8dc">No regions yet: add them under Set-up › Group structure.</p>'}
     <h4>Restaurants</h4>${rest.length ? rest.map(regBtn).join('') : '<p class="note" style="padding:0 10px;color:#cfe8dc">No restaurant cluster yet.</p>'}
-    <details ${ui.setupOpen || ui.setup ? 'open' : ''} data-setupfold><summary>Set-up</summary>${SETUP.map(([id, l]) => `<button class="l2${ui.setup === id ? ' cur' : ''}" data-act="setup" data-id="${id}">${esc(l)}</button>`).join('')}</details></div>${side}`;
+    ${isMarketing() ? '' : `<details ${ui.setupOpen || ui.setup ? 'open' : ''} data-setupfold><summary>Set-up</summary>${SETUP.filter(([id]) => id !== 'logins' || (online() && isUnlocked())).map(([id, l]) => `<button class="l2${ui.setup === id ? ' cur' : ''}" data-act="setup" data-id="${id}">${esc(l)}</button>`).join('')}</details>`}</div>${side}`;
 }
 
 // ---------- Shared pieces ----------
@@ -1959,7 +1982,7 @@ VIEWS.budgets = {
     const Ls = ms.map(m => scopeL(sc, m, kindOf(m))), T = sumL(Ls.filter(Boolean));
     const mixed = b && ms.some(m => !inB(m)), same = b && ms.length === b.months.length && ms.every(inB);
     const head = `<div class="card"><header><div><h2>${same ? 'Budget' : b && !mixed ? 'Budget' : b && ms.some(inB) ? 'Budget and plan' : 'Plan'} · ${perLabel('bud')}</h2><p class="note">${b ? `Approved budget: <b>${esc(b.name)}</b> (${monthLabel(b.months[0])} – ${monthLabel(b.months[b.months.length - 1])}), approved ${fmtDate(b.approvedAt)}${b.approvedBy ? ' by ' + esc(b.approvedBy) : ''}, locked. ` : 'No approved budget yet: below is the Monthly plan for the chosen months. '}${esc(scopeName(sc))}.</p></div>
-      <div class="btns">${online() && !isOps() ? '<span class="note">Budgets are approved by the operations head or a director.</span>' : same ? '<button class="btn" data-act="approve">Approve a new budget</button>' : `<button class="btn primary" data-act="approve">${b ? 'Replace the budget with the plan for ' : 'Approve the plan as the budget for '}${perLabel('bud')}</button>`}</div></header>
+      <div class="btns">${online() && !isApprover() ? '<span class="note">Budgets are approved by the super admin or the operations head.</span>' : same ? '<button class="btn" data-act="approve">Approve a new budget</button>' : `<button class="btn primary" data-act="approve">${b ? 'Replace the budget with the plan for ' : 'Approve the plan as the budget for '}${perLabel('bud')}</button>`}</div></header>
       ${mixed ? `<div class="callout warn">Months outside the approved budget (${ms.filter(m => !inB(m)).map(monthLabel).join(', ')}) show the plan.</div>` : ''}
       <p class="note">Branch manager pay is inside branch overheads, regional manager pay inside back office staff, chef pay inside production staff.</p></div>`;
     const table = `<div class="card"><header><h2>${b && !mixed ? 'Budget' : b ? 'Budget and plan' : 'Plan'} · ${perLabel('bud')}${ui.daily ? ' · per day' : ''}</h2>${daySeg()}</header>${monthlyTable(Ls, T, { staff: true, rest: scopeAllRest(sc), months: ms })}</div>`;
@@ -2193,13 +2216,13 @@ VIEWS.ranking = {
    Salgado Budget Planner · set-up screens
    ===================================================================== */
 function lockBar(base) {
-  const ok = base ? isOps() : isUnlocked();
+  const ok = base ? isBaseEd() : isUnlocked();
   if (online()) return ok ? `<div class="callout">Changes here are saved straight away (${esc(ROLE_NAME[myRole()])}).</div>` : `<div class="callout">View only: ${base ? 'the operations head and directors' : 'directors'} change these.</div>`;
   return ok ? '<div class="callout warn">Unlocked: changes here are saved straight away. Lock again with the button at the top when you are done.</div>'
     : `<div class="callout">These settings are locked. <button class="btn sm primary" data-act="unlock" data-level="${base ? 'ops' : 'director'}">Unlock with the ${base ? 'operations head password or director PIN' : 'director PIN'}</button></div>`;
 }
 const dis = () => isUnlocked() ? '' : 'disabled';
-const disB = () => isOps() ? '' : 'disabled'; // base figures: operations head and directors
+const disB = () => isBaseEd() ? '' : 'disabled'; // base figures: operations head and super admin
 const cfgPct = path => /^(bench\.|split\.|disc\.|tax\.(corp|ssclRate|ssclShare|vatRate)$|alerts\.|cats\.\d+\.inputVat$)/.test(path) ? 'data-pct="0,100"' : '';
 const cfgNum = (path, val, attrs = '') => `<input class="num" id="cf-${path.replace(/\./g, '-')}" data-ch="cfg" data-path="${path}" data-type="num" value="${isNum(val) ? val : ''}" ${cfgPct(path)} ${dis()} ${attrs}>`;
 const cfgTxt = (path, val, attrs = '') => `<input class="txt" id="cf-${path.replace(/\./g, '-')}" data-ch="cfg" data-path="${path}" data-type="txt" value="${esc(val ?? '')}" ${dis()} ${attrs}>`;
@@ -2269,6 +2292,36 @@ function conversionReport() {
     <div class="btns" style="margin-top:8px"><button class="btn" data-act="dl-old">Download the old data (backup file)</button></div></div>`;
 }
 // Users and roles (online only). People sign in with their own Supabase account; a director gives each one a role here.
+// Logins (Supabase Edge Function "admin-users"; super admin only).
+async function loginsCall(body) {
+  const r = await fetch(SUPABASE_URL + '/functions/v1/admin-users', { method: 'POST', headers: Store.hdr(), body: JSON.stringify(body) }).catch(() => null);
+  if (!r) throw new Error('Could not reach the "admin-users" function in Supabase.');
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || j.error) throw new Error(r.status === 404 ? 'The "admin-users" Edge Function is not in Supabase yet.' : j.error || j.message || j.msg || `Error ${r.status}`);
+  return j;
+}
+async function loginsLoad() {
+  const L = ui.logins = ui.logins || {}; L.busy = true;
+  try { await Store.ensureFresh(); const [j] = await Promise.all([loginsCall({ action: 'list' }), ui.usersLoaded ? null : loadUsersQuiet()]); L.users = j.users || []; L.err = null; }
+  catch (e) { L.err = e.message; }
+  L.loaded = true; L.busy = false; render();
+}
+async function loadUsersQuiet() { try { const r = await Store.api('/rest/v1/app_users?select=email,role,name&order=role,email'); ui.users = await r.json(); ui.usersLoaded = true; } catch (e) { /* the list still shows */ } }
+async function loginsAct(d) {
+  if (!isUnlocked()) return noRight('manage logins');
+  const done = msg => { toast(msg); ui.logins = { loaded: false }; ui.usersLoaded = false; render(); };
+  try {
+    if (d.act === 'lg-reload') { ui.logins = {}; return render(); }
+    if (d.act === 'lg-pw') { const pw = ($('#lgpw-' + d.i) || {}).value || ''; if (pw.length < 8) return toast('At least 8 characters.'); await loginsCall({ action: 'password', email: d.email, password: pw }); return done(`Password set for ${d.email}. Tell them the new password.`); }
+    if (d.act === 'lg-del') { if (!await askConfirm(`Remove the login ${d.email}? They can no longer sign in; nothing they entered is deleted.`)) return; await loginsCall({ action: 'delete', email: d.email }); return done('Login removed.'); }
+    if (d.act === 'lg-create') {
+      let e = $('#lgn-email').value.trim().toLowerCase(); const name = $('#lgn-name').value.trim(), role = $('#lgn-role').value, pw = $('#lgn-pw').value;
+      if (!e) return toast('Give an email or a login name.'); if (!e.includes('@')) e = `${e}@${LOGIN_DOMAIN}`;
+      if (pw.length < 8) return toast('The password needs at least 8 characters.');
+      await loginsCall({ action: 'create', email: e, name, role, password: pw }); return done(`Login made for ${e} (${ROLE_NAME[role]}).`);
+    }
+  } catch (err) { toast(err.message); }
+}
 async function loadUsers() {
   try { const r = await Store.api('/rest/v1/app_users?select=email,role,name&order=role,email'); ui.users = await r.json(); } catch (e) { ui.users = []; toast('Could not load users: ' + e.message); }
   ui.usersLoaded = true; render();
@@ -2344,11 +2397,33 @@ const SETUP_VIEWS = {
       ${(ui.users || []).map((x, i) => `<tr><td class="l">${esc(x.email)}</td><td class="l">${esc(x.name || '')}</td><td class="l">${roleSel('ur-' + i, x.role, `data-ch="user-role" data-email="${esc(x.email)}"`)}</td><td>${x.email === (Store.session.user || '').toLowerCase() ? '<span class="note">you</span>' : `<button class="btn sm danger" data-act="user-del" data-email="${esc(x.email)}" ${dis()}>Remove</button>`}</td></tr>`).join('')}</tbody></table>
       ${isUnlocked() ? `<div class="lv-h">Add a person</div><div class="form" style="max-width:860px"><label class="fld"><span>Email (as in Supabase)</span><input class="txt" id="nu-email" type="email"></label><label class="fld"><span>Name</span><input class="txt" id="nu-name"></label><label class="fld"><span>Role</span>${roleSel('nu-role', 'accountant', '')}</label></div>
         <div class="btns" style="margin-top:8px"><button class="btn primary" data-act="user-add">Add</button></div>` : ''}
-      <p class="note" style="margin-top:10px"><b>Adding someone:</b> first create their account in Supabase (Authentication › Users › Add user, or Invite), then add the same email here with a role. Someone with an account but no role here can sign in but sees nothing. Removing someone here stops their access straight away; delete the account in Supabase too.</p>
+      <p class="note" style="margin-top:10px"><b>Adding someone:</b> easiest from Set-up › Logins & passwords (makes the sign-in and the role together). Or create their account in Supabase (Authentication › Users › Add user), then add the same email here with a role. Someone with an account but no role here can sign in but sees nothing. Removing someone here stops their access straight away; delete the account in Supabase too.</p>
       <table class="zebra" style="max-width:860px;margin-top:8px"><thead><tr><th class="l">Role</th><th class="l">Can change</th></tr></thead><tbody>
-        <tr><td class="l">Director</td><td class="l">Everything, including Set-up, users, incentive settings and approving incentives</td></tr><tr><td class="l">Operations head</td><td class="l">Base figures, monthly planner, budgets, actuals (and reopening submitted months), Decisions & actions, incentive assessments</td></tr>
-        <tr><td class="l">Accountant</td><td class="l">Actual figures (until a month is submitted), including month-end stock, debtors and trade creditors</td></tr><tr><td class="l">HR executive</td><td class="l">Views incentives; payment report; marks approved incentives as paid</td></tr></tbody></table>
+        <tr><td class="l">Super admin</td><td class="l">Everything: Set-up, logins and passwords, users, all settings (incentive settings, incentive budget), approvals</td></tr>
+        <tr><td class="l">Operations head</td><td class="l">Approves budgets and incentives and reopens submitted months; base figures and sales history; monthly planner, decisions, actuals, assessments, managers' small capex, HR tasks. No settings.</td></tr>
+        <tr><td class="l">Director</td><td class="l">Everything the operations head does except approvals and Set-up: runs all scenarios and what-ifs (planner, VAT readiness), decisions, actuals until submitted, assessments, small capex, HR tasks. Can view Set-up but not change it; can show manager pay.</td></tr>
+        <tr><td class="l">Accountant</td><td class="l">Actual figures (until a month is submitted), including month-end stock, debtors and trade creditors</td></tr>
+        <tr><td class="l">HR executive</td><td class="l">Views incentives; payment report; marks approved incentives as paid</td></tr>
+        <tr><td class="l">Marketing</td><td class="l">Views only. No Set-up and no Staff incentives; manager pay always folded.</td></tr></tbody></table>
       <p class="note">Everyone with a role can see all screens and figures. Manager and regional manager pay is folded into overheads and back office on every screen, print and Excel file, unless a director or the operations head switches "Show manager pay" on for their own screen.</p></div>`;
+  },
+  logins() {
+    if (!online() || !isUnlocked()) return '<div class="card"><h2>Logins & passwords</h2><p class="note">For the super admin only, when the planner is connected to the shared database.</p></div>';
+    const L = ui.logins = ui.logins || {};
+    if (!L.loaded && !L.busy) { loginsLoad(); return '<div class="card"><h2>Logins & passwords</h2><p class="note">Loading…</p></div>'; }
+    if (L.err) return `<div class="card"><h2>Logins & passwords</h2><div class="callout warn">${esc(L.err)}</div><p class="note">This screen needs the "admin-users" Edge Function in Supabase (one-off: Supabase › Edge Functions › Deploy a new function › Via Editor › name it <b>admin-users</b> › paste supabase-admin-users.ts › Deploy).</p><div class="btns"><button class="btn" data-act="lg-reload">Try again</button></div></div>`;
+    const roles = Object.fromEntries((ui.users || []).map(x => [x.email.toLowerCase(), x])), mine = (Store.session.user || '').toLowerCase();
+    const roleOpts = cur => Object.entries(ROLE_NAME).map(([k, l]) => `<option value="${k}"${k === cur ? ' selected' : ''}>${l}</option>`).join('');
+    const rows = (L.users || []).sort((a, b) => (a.email || '').localeCompare(b.email || '')).map((u, i) => { const e = (u.email || '').toLowerCase(), r = roles[e];
+      return `<tr><td class="l">${esc(e.endsWith('@' + LOGIN_DOMAIN) ? e.slice(0, -LOGIN_DOMAIN.length - 1) + ' (login name)' : e)}</td><td class="l">${r ? esc(ROLE_NAME[r.role] || r.role) : '<span class="pill warn">no role: sees nothing</span>'}</td><td class="note">${u.last ? fmtDate(u.last.slice(0, 10)) : 'never'}</td>
+        <td class="l"><input class="txt" type="password" style="width:170px" id="lgpw-${i}" placeholder="new password" autocomplete="new-password"> <button class="btn sm" data-act="lg-pw" data-email="${esc(e)}" data-i="${i}">Set password</button></td>
+        <td>${e === mine ? '<span class="note">you</span>' : `<button class="btn sm danger" data-act="lg-del" data-email="${esc(e)}">Remove login</button>`}</td></tr>`; }).join('');
+    return `<div class="card"><h2>Logins & passwords</h2><p class="note">Only you (super admin) see this. Set anyone's password here: no email is sent, so tell them the new password yourself. Change roles under Users and roles.</p>
+      <div class="tw"><table class="zebra" style="max-width:1100px"><thead><tr><th class="l">Sign-in</th><th class="l">Role</th><th>Last signed in</th><th class="l">Password</th><th></th></tr></thead><tbody>${rows || '<tr><td colspan="5">No logins.</td></tr>'}</tbody></table></div></div>
+    <div class="card"><h2>Create a login</h2><p class="note">An email address, or just a login name (e.g. <i>marketing</i>; it becomes marketing@${LOGIN_DOMAIN}, signs in with the name, but can't receive a "forgot password" email). At least 8 characters for the password.</p>
+      <div class="form" style="max-width:1000px"><label class="fld"><span>Email or login name</span><input class="txt" id="lgn-email" autocomplete="off"></label><label class="fld"><span>Name</span><input class="txt" id="lgn-name" autocomplete="off"></label>
+        <label class="fld"><span>Role</span><select id="lgn-role">${roleOpts('marketing')}</select></label><label class="fld"><span>Password</span><input class="txt" type="password" id="lgn-pw" autocomplete="new-password"></label></div>
+      <div class="btns" style="margin-top:8px"><button class="btn primary" data-act="lg-create">Create login</button></div></div>`;
   },
   structure() {
     const c = CFG();
@@ -3550,7 +3625,7 @@ function incItems(scope, ym) {
     ...['acc', 'sto'].flatMap(role => incPeopleIn(scope, ym, role).map(o => incPerson(o.p, ym))), ...incMgrItems(scope, ym)];
 }
 const incItemName = o => o.p ? `${INC_ROLE[o.role]} · ${o.p.name}` : `${o.u.name} · ${o.kind === 'prod' ? o.name : 'Sales team'}`;
-const incCanApprove = () => !online() || isUnlocked();
+const incCanApprove = () => !online() || isApprover();
 const incCanPay = () => !online() || ['director', 'hr'].includes(myRole());
 const incReady = o => !o.appr && (o.status === 'pappr' || (o.status === 'withheld' && o.kind === 'acc'));
 
@@ -3610,15 +3685,15 @@ async function incApprAct(d) {
   const approve = async x => save(incApprId(x), r => { if (r.snap && r.status !== 'reopened') return; /* a reopened one's approved copy is already in r.hist */ r.snap = incSnap(x, ym); r.status = x.status === 'withheld' ? 'withheld' : 'approved'; r.by = incWho(); r.at = now(); delete r.reason; delete r.paidAt; delete r.paidBy; delete r.payRef; },
     `${x.status === 'withheld' ? 'Recorded as withheld' : 'Approved'}: Rs ${full(incPayOf(x) || 0)}`);
   switch (d.act) {
-    case 'inc-approve': if (!await needUnlock('Approving incentives is for directors.')) return; if (!o || !incReady(o)) return toast('Only final figures can be approved.'); await approve(o); return render();
+    case 'inc-approve': if (!await needApprove('Approving incentives is for the super admin and the operations head.')) return; if (!o || !incReady(o)) return toast('Only final figures can be approved.'); await approve(o); return render();
     case 'inc-approve-all': {
-      if (!await needUnlock('Approving incentives is for directors.')) return;
+      if (!await needApprove('Approving incentives is for the super admin and the operations head.')) return;
       const rd = items.filter(incReady); if (!rd.length) return;
       if (!await askConfirm(`Approve ${rd.length} incentives totalling Rs ${full(sum(rd.map(x => incPayOf(x) || 0)))} for ${monthLabel(ym)}?`)) return;
       for (const x of rd) await approve(x); toast(`${rd.length} approved.`); return render();
     }
     case 'inc-withhold': {
-      if (!await needUnlock('Withholding an incentive is for directors.')) return; if (!o) return;
+      if (!await needApprove('Withholding an incentive is for the super admin and the operations head.')) return; if (!o) return;
       const why = await askText(`Why is the incentive of ${incItemName(o)} withheld?`); if (why == null || !why.trim()) return toast('A reason is required.');
       await save(incApprId(o), r => { if (r.snap) r.hist = [...(r.hist || []), { snap: r.snap, status: r.status, at: r.at }]; r.snap = { ...incSnap(o, ym), pay: 0 }; r.status = 'withheld'; r.reason = why.trim(); r.by = incWho(); r.at = now(); }, 'Withheld: ' + why.trim()); return render();
     }
@@ -3629,7 +3704,7 @@ async function incApprAct(d) {
       await save(incApprId(o), r => { r.status = 'paid'; r.paidBy = incWho(); r.paidAt = now(); if (ref.trim()) r.payRef = ref.trim(); }, 'Marked paid' + (ref.trim() ? ': ' + ref.trim() : '')); return render();
     }
     case 'inc-reopen-appr': {
-      if (!await needUnlock('Reopening an approved incentive is for directors.')) return; if (!o || !o.appr) return;
+      if (!await needApprove('Reopening an approved incentive is for the super admin and the operations head.')) return; if (!o || !o.appr) return;
       if (o.appr.status === 'paid') return toast('Already paid: it cannot be reopened. Settle any difference in a later month.');
       const why = await askText('Why is it being reopened? (The approved copy is kept in the record.)'); if (why == null || !why.trim()) return toast('A reason is required.');
       await save(incApprId(o), r => { r.hist = [...(r.hist || []), { snap: r.snap, status: r.status, at: r.at, by: r.by }]; r.status = 'reopened'; r.reason = why.trim(); }, 'Reopened: ' + why.trim()); return render();
@@ -3640,7 +3715,7 @@ async function incApprAct(d) {
 
 // ---------- Staff incentives in the P&L: budget entry (first month) and month-by-month budget / actual ----------
 function incPlHtml(ym) {
-  const c = CFG(), start = c.plan.start, ib = incBudRec(), sc = ui.scope, pay = payOn(), can = !online() || isOps(), d = can ? '' : 'disabled title="View only for your role"';
+  const c = CFG(), start = c.plan.start, ib = incBudRec(), sc = ui.scope, pay = payOn(), can = !online() || isUnlocked(), d = can ? '' : 'disabled title="View only for your role"';
   const us = scopeUnits(sc).filter(u => !u.planned && u.type !== 'franchise');
   const types = u => INC_UNIT_TYPES(u);
   const cols = ['prod', 'sales', 'sto'], short = { prod: 'Production', sales: 'Sales & service', acc: 'Accountants', sto: 'Storekeepers', bm: 'Branch manager', rm: 'Regional manager', ops: 'Operations head', hr: 'HR executive' };
@@ -3663,7 +3738,7 @@ function incPlHtml(ym) {
     <p class="note">Actual = incentives approved for the previous month (frozen amounts) plus the amounts typed in under the old actuals screen. Not yet approved = not in the actuals yet.</p></div>`;
 }
 async function incIncbCh(d, val) {
-  if (!await needOps('The incentive budget is set by the operations head or a director.')) return render();
+  if (!await needUnlock('The incentive budget is set by the super admin.')) return render();
   const v = val.trim() === '' ? undefined : num(val); if (v !== undefined && (!isFinite(v) || v < 0)) { toast('Enter an amount of 0 or more.'); return render(); }
   const r = clone(incBudRec()); setPath(r, d.path, v); await Store.set('incb', r); render();
 }
@@ -3988,7 +4063,7 @@ const VAT_DEF = { pass: 100, vol: 0, mix: {}, rmVat: null, gpVat: 100, elVat: 0,
 const vatSc = () => ({ ...VAT_DEF, ...clone(Store.get('vatsc') || {}) });
 const vatTax = () => { const t = CFG().tax || {}; return { rate: num(t.vatRate), thr: num(t.vatThreshold), sscl: num(t.ssclRate), ssclThr: num(t.ssclThreshold), ssclShare: isNum(t.ssclShare) ? num(t.ssclShare) : 100 }; };
 const vatExempt = c => !!catById(c).vatExempt;
-const vatCanEdit = () => !online() || isOps();
+const vatCanEdit = () => !online() || ['director', 'exec'].includes(myRole()); // VAT scenarios: super admin and directors
 const vatMonths = () => perMonths('vat');
 
 // ---------- Which figures ----------
@@ -4341,7 +4416,7 @@ const histOf = uid => (Store.get('hist:' + uid) || {});
 function prevYearSales(u, m) { const A = ovA(u, m); if (A) return A.sales; const h = histOf(u.id)[m]; return isNum(h) ? +h : null; }
 SETUP.splice(SETUP.findIndex(s => s[0] === 'base') + 1, 0, ['hist', 'Sales history']);
 SETUP_VIEWS.hist = () => {
-  const ed = isOps(), d = ed ? '' : 'disabled', fy = ui.histFy || fyStart(ymAdd(CFG().plan.start, -12)), ms = monthRange(fy, 12), units = CFG().units.filter(u => !u.planned);
+  const ed = isBaseEd(), d = ed ? '' : 'disabled', fy = ui.histFy || fyStart(ymAdd(CFG().plan.start, -12)), ms = monthRange(fy, 12), units = CFG().units.filter(u => !u.planned);
   const fys = Array.from({ length: 4 }, (_, i) => `${+fyStart(CFG().plan.start).slice(0, 4) - 1 - i}-04`);
   return `<div class="card"><h2>Sales history</h2>${ed ? '' : '<div class="callout">View only: the operations head or a director enters sales history.</div>'}
     <p class="note">Each branch's total sales for past months, typed once. Used for "last year" on the sales charts and for the VAT threshold test of months before actuals were entered. Where a month has actuals in the app, those are used instead.</p>
@@ -4486,7 +4561,7 @@ async function ovCh(d, el, val) {
 
 async function histCh(d, el, val) {
   if (d.ch === 'hist-fy') { ui.histFy = val; return render(); }
-  if (!await needOps('Sales history is entered by the operations head or a director.')) return render();
+  if (!await needBase('Sales history is entered by the operations head or the super admin.')) return render();
   const v = val.trim() === '' ? undefined : num(val); if (v !== undefined && (!isFinite(v) || v < 0)) { toast('Enter an amount of 0 or more.'); return render(); }
   const r = clone(histOf(d.uid)); if (v === undefined) delete r[d.m]; else r[d.m] = v; await Store.set('hist:' + d.uid, r); render();
 }
@@ -4938,7 +5013,7 @@ document.addEventListener('click', async e => {
     // Budgets
     case 'approve': {
       const b = currentBudget();
-      if (!await needOps(b ? 'Replacing the approved budget needs the operations head password or the director PIN.' : 'Approving the budget needs the operations head password or the director PIN.')) return;
+      if (!await needApprove(b ? 'Replacing the approved budget needs the operations head password or the director PIN.' : 'Approving the budget needs the operations head password or the director PIN.')) return;
       const ms = perMonths('bud'), fy = ms.length === 1 ? monthLabel(ms[0]) : `${monthLabel(ms[0])} – ${monthLabel(ms[ms.length - 1])}`;
       const name = await askText(b ? 'Name for the new budget' : 'Name for the budget', `Budget ${fy}${b ? ' (revised)' : ''}`); if (name == null) return;
       const id = newId(); await Store.set('budget:' + id, { ...snapshotBudget(name.trim() || `Budget ${fy}`, ms), approvedBy: Store.session ? Store.session.user : (ui.role === 'ops' ? 'Operations head' : 'Director') }); await saveCfg(c => { c.budgetId = id; }); ui.per.bud = null;
@@ -4952,7 +5027,7 @@ document.addEventListener('click', async e => {
       if (!await askConfirm('Submit and lock this month? Only a director can unlock it.')) return;
       await updRec(d.key, r => { r.v = r.v || {}; r.submitted = true; r.submittedAt = todayStr(); r.submittedBy = Store.session ? Store.session.user : ''; }, { v: {} }); toast('Month submitted and locked.'); return go();
     }
-    case 'act-unlock': if (!await needOps('Unlocking a submitted month needs the operations head password or the director PIN.')) return; await updRec(d.key, r => { r.submitted = false; }); toast('Month unlocked.'); return go();
+    case 'act-unlock': if (!await needApprove('Unlocking a submitted month needs the operations head password or the director PIN.')) return; await updRec(d.key, r => { r.submitted = false; }); toast('Month unlocked.'); return go();
     // Set-up
     case 'region-add': { const name = ($('#nr-name').value || '').trim(); if (!name) return toast('Give the region a name.'); await saveCfg(c => { c.regions.push({ id: newId(), name, kind: $('#nr-kind').value }); }); return go(); }
     case 'region-del': { if (unitsIn(d.rid).length) return toast('Delete or move its branches first.'); if (!await askConfirm('Delete this region?')) return; await saveCfg(c => { c.regions = c.regions.filter(r => r.id !== d.rid); }); return go(); }
@@ -4964,8 +5039,8 @@ document.addEventListener('click', async e => {
     case 'cat-del': { const k = CFG().cats[+d.i]; if (CFG().units.some(u => u.cats.includes(k.id))) return toast('Remove it from every branch first (Group structure).'); await saveCfg(c => { c.cats.splice(+d.i, 1); }); return go(); }
     case 'sec-add': { const name = ($('#ns-name').value || '').trim(); if (!name) return toast('Type the name first.'); await saveCfg(c => { c.sections.push({ id: 's' + newId().slice(-6), name, cats: [] }); }); return go(); }
     case 'sec-del': { const s = CFG().sections[+d.i], users = CFG().units.filter(u => ((Store.get('base:' + u.id) || {}).prod || {})[s.id]); if (users.length) return toast(`${users.map(u => u.name).join(', ')} still run${users.length === 1 ? 's' : ''} this type: remove it under Base figures first.`); if (!await askConfirm(`Delete the production unit type ${s.name}?`)) return; await saveCfg(c => { c.sections.splice(+d.i, 1); }); return go(); }
-    case 'small-add': { if (!isOps()) return toast(online() ? 'Base figures: operations head and directors only.' : 'Unlock with the operations head password or director PIN first.'); await updRec('base:' + d.uid, b => { b.small = b.small || []; b.small.push({ id: newId().slice(-8), name: 'Small centre', type: (CFG().sections[0] || {}).id || '', cats: [], sen: 0, jun: 1, cost: 50000 }); }); return go(); }
-    case 'small-del': { if (!isOps()) return toast(online() ? 'Base figures: operations head and directors only.' : 'Unlock with the operations head password or director PIN first.'); if (!await askConfirm('Remove this small centre?')) return; await updRec('base:' + d.uid, b => { (b.small || []).splice(+d.i, 1); }); return go(); }
+    case 'small-add': { if (!isBaseEd()) return toast(online() ? 'Base figures: operations head and super admin only.' : 'Unlock with the operations head password or director PIN first.'); await updRec('base:' + d.uid, b => { b.small = b.small || []; b.small.push({ id: newId().slice(-8), name: 'Small centre', type: (CFG().sections[0] || {}).id || '', cats: [], sen: 0, jun: 1, cost: 50000 }); }); return go(); }
+    case 'small-del': { if (!isBaseEd()) return toast(online() ? 'Base figures: operations head and super admin only.' : 'Unlock with the operations head password or director PIN first.'); if (!await askConfirm('Remove this small centre?')) return; await updRec('base:' + d.uid, b => { (b.small || []).splice(+d.i, 1); }); return go(); }
     case 'cats-confirm': { const sel = (ui.catEdit || {})[d.uid]; if (!sel) return; if (!isUnlocked()) return toast('Unlock with the director PIN first.'); await saveCfg(c => { const u = c.units.find(x => x.id === d.uid); u.cats = c.cats.filter(k => sel.has(k.id)).map(k => k.id); }); delete ui.catEdit[d.uid]; ui.catOpen = null; toast('Categories saved.'); return go(); }
     case 'cats-cancel': if (ui.catEdit) delete ui.catEdit[d.uid]; ui.catOpen = null; return go();
     case 'cats-open': ui.catOpen = ui.catOpen === d.uid ? null : d.uid; return go();
@@ -4976,8 +5051,8 @@ document.addEventListener('click', async e => {
       const n1 = $('#ops-new').value, n2 = $('#ops-new2').value; if (n1.length < 4 || n1 !== n2) return toast('The new password must be at least 4 characters and match.');
       const h = await sha256(PIN_SALT + n1); await saveCfg(c => { c.opsHash = h; }); toast('Operations head password changed.'); return go();
     }
-    case 'base-sec-add': { if (!isOps()) return toast(online() ? 'Base figures: operations head and directors only.' : 'Unlock with the operations head password or director PIN first.'); const s = ($('#bsec-' + d.uid) || {}).value; if (!s) return; await updRec('base:' + d.uid, b => { b.prod = b.prod || {}; b.prod[s] = { heads: 1, salary: 50000 }; }); return go(); }
-    case 'base-sec-del': if (!isOps()) return toast(online() ? 'Base figures: operations head and directors only.' : 'Unlock with the operations head password or director PIN first.'); if (!await askConfirm(`Remove ${secById(d.k).name} from ${unitById(d.uid).name}?`)) return; await updRec('base:' + d.uid, b => { delete (b.prod || {})[d.k]; }); return go();
+    case 'base-sec-add': { if (!isBaseEd()) return toast(online() ? 'Base figures: operations head and super admin only.' : 'Unlock with the operations head password or director PIN first.'); const s = ($('#bsec-' + d.uid) || {}).value; if (!s) return; await updRec('base:' + d.uid, b => { b.prod = b.prod || {}; b.prod[s] = { heads: 1, salary: 50000 }; }); return go(); }
+    case 'base-sec-del': if (!isBaseEd()) return toast(online() ? 'Base figures: operations head and super admin only.' : 'Unlock with the operations head password or director PIN first.'); if (!await askConfirm(`Remove ${secById(d.k).name} from ${unitById(d.uid).name}?`)) return; await updRec('base:' + d.uid, b => { delete (b.prod || {})[d.k]; }); return go();
     case 'psec-add': { if (!isUnlocked()) return toast('Unlock with the director PIN first.'); const uid = ($('#psec-' + d.sec) || {}).value; if (!uid) return; await updRec('base:' + uid, b => { b.prod = b.prod || {}; b.prod[d.sec] = { heads: 1, salary: 50000 }; }); toast(`${secById(d.sec).name} added at ${unitById(uid).name}: enter its people and pay.`); return go(); }
     case 'pin-change': {
       const o = $('#pin-old').value, n1 = $('#pin-new').value, n2 = $('#pin-new2').value;
@@ -4987,6 +5062,9 @@ document.addEventListener('click', async e => {
     }
     case 'backup': { const blob = new Blob([JSON.stringify({ app: 'salgado-planner', at: new Date().toISOString(), data: Object.fromEntries(Object.entries(Store.data).filter(([k]) => !k.startsWith('bak:'))) }, null, 1)], { type: 'application/json' }); const url = URL.createObjectURL(blob); const el = document.createElement('a'); el.href = url; el.download = `salgado-planner-backup-${todayStr()}.json`; document.body.appendChild(el); el.click(); el.remove(); setTimeout(() => URL.revokeObjectURL(url), 2000); return; }
     case 'dl-old': { const b = Store.get('bak:v8'); if (!b) return toast('No old copy kept.'); const blob = new Blob([JSON.stringify({ app: 'salgado-planner', at: b.at, data: b.data })], { type: 'application/json' }); const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'salgado-planner-before-v9.json'; a.click(); return; }
+    case 'lg-pw': case 'lg-del': case 'lg-create': case 'lg-reload': return loginsAct(d);
+    case 'forgot': ui.forgot = true; return render();
+    case 'forgot-back': ui.forgot = false; return render();
     case 'user-add': { const email = ($('#nu-email').value || '').trim().toLowerCase(), name = ($('#nu-name').value || '').trim(), role = $('#nu-role').value;
       if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return toast('Enter a valid email address.');
       return usersCall('/rest/v1/app_users', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' }, body: JSON.stringify([{ email, name, role }]) }, `${email} added as ${ROLE_NAME[role]}.`); }
@@ -5172,13 +5250,13 @@ document.addEventListener('change', async e => {
     case 'unit-cat': { if (!isUnlocked()) return render(); ui.catEdit = ui.catEdit || {}; const set = ui.catEdit[d.uid] || (ui.catEdit[d.uid] = new Set(unitById(d.uid).cats)); if (el.checked) set.add(d.k); else set.delete(d.k); const n = document.getElementById('catn-' + d.uid); if (n) n.textContent = `${set.size} ticked · not saved yet`; return; }
     case 'type-cat': { if (!isUnlocked()) return render(); await saveCfg(c => { const t = c.sections.find(x => x.id === d.sec); t.cats = t.cats || []; t.cats = el.checked ? [...new Set([...t.cats, d.k])] : t.cats.filter(k => k !== d.k); }); return render(); }
     case 'run-type': {
-      if (!isOps()) return render();
+      if (!isBaseEd()) return render();
       const u = unitById(d.uid), b = clone(Store.get('base:' + u.id) || {});
       b.prod = b.prod || {}; if (el.checked) b.prod[d.k] = b.prod[d.k] || { cost: 50000, sen: 0, jun: 1 }; else { if (!await askConfirm(`Stop running ${secById(d.k).name} at ${u.name}? Its people and pay are removed.`)) return render(); delete b.prod[d.k]; }
       await Store.set('base:' + u.id, b); return render();
     }
     case 'base-src': {
-      if (!isOps()) return render();
+      if (!isBaseEd()) return render();
       { const u = unitById(d.uid), X = val.startsWith('u:') ? unitById(val.slice(2)) : null;
         if (X && !supplierMakes(X, d.k)) { toast(`${X.name} doesn't make ${catById(d.k).name} itself, so it can't supply it.`); return render(); }
         if (u.type === 'main' && (val.startsWith('u:') || val === 'out')) { const buyers = unitsIn(u.regionId).filter(w => w.id !== u.id && w.cats.includes(d.k) && (((Store.get('base:' + w.id) || {}).src || {})[d.k] === 'u:' + u.id || (!((Store.get('base:' + w.id) || {}).src || {})[d.k] && srcOf(w, d.k).from === u.id)));
@@ -5191,10 +5269,10 @@ document.addEventListener('change', async e => {
       setPath(n, d.f, v); if (d.f === 'rid') n.src = {}; return render();
     }
     case 'no-cat': { const n = ui.no; n.cats = el.checked ? [...new Set([...n.cats, d.k])] : n.cats.filter(k => k !== d.k); return render(); }
-    case 'small-f': { if (!isOps()) return render(); await updRec('base:' + d.uid, b => { const x = (b.small || [])[+d.i]; if (x) x[d.f] = val; }); return render(); }
+    case 'small-f': { if (!isBaseEd()) return render(); await updRec('base:' + d.uid, b => { const x = (b.small || [])[+d.i]; if (x) x[d.f] = val; }); return render(); }
     case 'sec-cat': { if (!isUnlocked()) return render(); ui.secEdit = ui.secEdit || Object.fromEntries(catsOfKind('bakery').map(k => [k.id, k.section || ''])); if (el.checked) ui.secEdit[d.k] = d.sec; else if (ui.secEdit[d.k] === d.sec) ui.secEdit[d.k] = ''; return render(); }
     case 'base': {
-      if (!isOps()) { toast(online() ? 'Base figures: operations head and directors only.' : 'Unlock with the operations head password or director PIN first.'); return render(); }
+      if (!isBaseEd()) { toast(online() ? 'Base figures: operations head and super admin only.' : 'Unlock with the operations head password or director PIN first.'); return render(); }
       const v = val.trim() === '' ? undefined : num(val); await updRec(d.key, b => setPath(b, d.path, v)); return render();
     }
     case 'restore': {
@@ -5207,6 +5285,14 @@ document.addEventListener('change', async e => {
   }
 });
 document.addEventListener('submit', async e => {
+  if (e.target.id === 'forgot-form') { e.preventDefault(); const em = $('#fg-email').value.trim(), msg = $('#fg-msg'); if (!em.includes('@')) { msg.textContent = 'Enter an email address.'; return; }
+    msg.textContent = 'Sending…'; ui.forgotEmail = em;
+    try { await Store.recover(em); msg.textContent = 'If that email has a sign-in, a link is on its way. Open it on this device; it brings you back here to set a new password.'; } catch (x) { msg.textContent = x.message; }
+    return; }
+  if (e.target.id === 'newpw-form') { e.preventDefault(); const a = $('#np-1').value, b = $('#np-2').value, err = $('#np-err');
+    if (a.length < 8) { err.textContent = 'At least 8 characters.'; return; } if (a !== b) { err.textContent = 'The two passwords are different.'; return; }
+    try { await Store.api('/auth/v1/user', { method: 'PUT', body: JSON.stringify({ password: a }) }); ui.recovering = false; toast('Password changed.'); await startRemote(); } catch (x) { err.textContent = x.message.replace(/^\d+ /, ''); }
+    return; }
   if (e.target.id !== 'login-form') return; e.preventDefault();
   const err = $('#lg-err'); err.textContent = 'Signing in…';
   try { await Store.login($('#lg-user').value, $('#lg-pass').value); await startRemote(); }
@@ -5359,7 +5445,17 @@ Store.onChange = kind => {
 };
 document.addEventListener('focusout', () => setTimeout(() => { if (Store.dirtyRender && !(document.activeElement && /INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName))) { Store.dirtyRender = false; render(); } }, 100));
 async function boot() {
-  if (Store.remoteConfigured()) { Store.mode = 'remote'; if (Store.restoreSession()) return startRemote(); return render(); }
+  if (Store.remoteConfigured()) { Store.mode = 'remote';
+    // Back from a "forgot password" email: the link carries a one-off sign-in; ask for the new password first.
+    const h = new URLSearchParams((location.hash || '').replace(/^#/, ''));
+    if (h.get('type') === 'recovery' && h.get('access_token')) {
+      history.replaceState(null, '', location.pathname + location.search);
+      Store.saveSession({ access_token: h.get('access_token'), refresh_token: h.get('refresh_token') || '', expires_at: Date.now() + (+h.get('expires_in') || 3600) * 1000, user: '' });
+      try { const r = await Store.api('/auth/v1/user'); const u = await r.json(); Store.session.user = u.email || ''; Store.saveSession(Store.session); } catch (x) { /* the form still works */ }
+      ui.recovering = true; return render();
+    }
+    if (h.get('error_description')) { history.replaceState(null, '', location.pathname + location.search); setTimeout(() => toast(h.get('error_description').replace(/\+/g, ' ')), 300); }
+    if (Store.restoreSession()) return startRemote(); return render(); }
   Store.mode = 'local'; Store.loadLocal(); await ensureConfig(); render();
 }
 window.addEventListener('DOMContentLoaded', boot);
