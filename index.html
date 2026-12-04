@@ -325,9 +325,9 @@ async function sha256(text) {
 }
 const PIN_SALT = 'salgado-planner:';
 
-function toast(msg) {
+function toast(msg, ms = 3500) {
   let t = $('#toast'); if (!t) { t = document.createElement('div'); t.id = 'toast'; t.setAttribute('role', 'status'); document.body.appendChild(t); }
-  t.textContent = msg; t.hidden = false; clearTimeout(toast.tm); toast.tm = setTimeout(() => { t.hidden = true; }, 3500);
+  t.textContent = msg; t.hidden = false; clearTimeout(toast.tm); toast.tm = setTimeout(() => { t.hidden = true; }, ms);
 }
 
 // =====================================================================
@@ -1524,7 +1524,7 @@ function headerHtml() {
 // Save state in the header. Unsaved changes are shown in red until the database confirms them.
 function syncHtml() {
   const n = Store.unsaved();
-  if (n) return `<button class="btn sm unsaved" data-act="flush" title="These changes are kept on this computer and sent again automatically every 15 seconds. Don't close this tab until they are saved.">⚠ ${n} change${n > 1 ? 's' : ''} not saved · retry now</button>`;
+  if (n) return `<button class="btn sm unsaved" data-act="flush" title="These changes are kept on this computer and sent again automatically every 15 seconds. Don't close this tab until they are saved.${Store.error ? ' Last answer from Supabase: ' + esc(Store.error.replace(/^Not saved: /, '').slice(0, 300)) : ''}">⚠ ${n} change${n > 1 ? 's' : ''} not saved · retry now</button>`;
   return `<span class="savestate"><span class="dot ${Store.pending ? 'busy' : ''}"></span> ${Store.pending ? 'Saving…' : 'Saved'}</span>`;
 }
 function kpiHtml() {
@@ -5026,7 +5026,7 @@ document.addEventListener('click', async e => {
     case 'print-budget': return withFolded(printBudget);
     case 'print-var': return withFolded(printVariance);
     // Actuals
-    case 'flush': { const ok = await Store.flush(); toast(ok ? 'All changes saved.' : 'Still not saved: no connection to the database. They are kept on this computer and will be sent again.'); return go(); }
+    case 'flush': { const ok = await Store.flush(); toast(ok ? 'All changes saved.' : `Still not saved. ${/Failed to fetch|NetworkError|Load failed/i.test(Store.error) || !Store.error ? 'No connection to the database' : 'Supabase answered: ' + Store.error.replace(/^Not saved: /, '').slice(0, 300)}. They are kept on this computer and will be sent again.`, 15000); return go(); }
     case 'act-submit': {
       if (!await askConfirm('Submit and lock this month? Only a director can unlock it.')) return;
       await updRec(d.key, r => { r.v = r.v || {}; r.submitted = true; r.submittedAt = todayStr(); r.submittedBy = Store.session ? Store.session.user : ''; }, { v: {} }); toast('Month submitted and locked.'); return go();
