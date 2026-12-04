@@ -2293,11 +2293,15 @@ function conversionReport() {
 }
 // Users and roles (online only). People sign in with their own Supabase account; a director gives each one a role here.
 // Logins (Supabase Edge Function "admin-users"; super admin only).
+// The function's address name (the last part of its URL in Supabase › Edge Functions). Supabase may give it another
+// name than the one typed (e.g. "smart-worker"): then set adminFunction in config.js.
+const adminFnName = () => String(((typeof window !== 'undefined' && window.SALGADO_CONFIG) || {}).adminFunction || 'admin-users').trim().replace(/^.*\/functions\/v1\//, '').replace(/\/+$/, '');
 async function loginsCall(body) {
-  const r = await fetch(SUPABASE_URL + '/functions/v1/admin-users', { method: 'POST', headers: Store.hdr(), body: JSON.stringify(body) }).catch(() => null);
-  if (!r) throw new Error('Could not reach the "admin-users" function in Supabase.');
+  const fn = adminFnName();
+  const r = await fetch(SUPABASE_URL + '/functions/v1/' + encodeURIComponent(fn), { method: 'POST', headers: Store.hdr(), body: JSON.stringify(body) }).catch(() => null);
+  if (!r) throw new Error(`Could not reach the "${fn}" function in Supabase. In Supabase › Edge Functions, check that its URL ends in /functions/v1/${fn}; if it ends in another name, put that name in config.js as adminFunction.`);
   const j = await r.json().catch(() => ({}));
-  if (!r.ok || j.error) throw new Error(r.status === 404 ? 'The "admin-users" Edge Function is not in Supabase yet.' : j.error || j.message || j.msg || `Error ${r.status}`);
+  if (!r.ok || j.error) throw new Error(r.status === 404 ? `No Edge Function called "${fn}" in Supabase: check the last part of its URL and set adminFunction in config.js.` : r.status === 401 ? 'Supabase refused the sign-in token: in Supabase › Edge Functions › this function › Details, turn off "Verify JWT with legacy secret" (the function checks the caller itself).' : j.error || j.message || j.msg || `Error ${r.status}`);
   return j;
 }
 async function loginsLoad() {
