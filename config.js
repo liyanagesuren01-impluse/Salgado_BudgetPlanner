@@ -4,5 +4,6 @@
 // 3. Commit. From then on you only ever replace index.html; this file stays.
 window.SALGADO_CONFIG = {
   url: 'https://fsvdtgzkzjngykdetwah.supabase.co',
-  key: 'sb_publishable_iUePfwGqClXW6k2ETtIGdQ_kwaWio_F'
+  key: 'sb_publishable_iUePfwGqClXW6k2ETtIGdQ_kwaWio_F',
+  adminFunction: 'admin-users'
 };
