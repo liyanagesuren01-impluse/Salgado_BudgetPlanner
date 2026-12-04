@@ -396,7 +396,7 @@ const Store = {
   async fetchRole() {
     if (!this.session) return null;
     try { const r = await this.api(`/rest/v1/app_users?select=role,name&email=eq.${encodeURIComponent((this.session.user || '').toLowerCase())}`); const rows = await r.json();
-      this.session.role = rows[0] ? rows[0].role : null; this.session.legacy = false; }
+      this.session.role = rows[0] ? rows[0].role : null; this.session.name = rows[0] ? rows[0].name || '' : ''; this.session.legacy = false; }
     catch (e) { if (/^404 |PGRST20|does not exist|schema cache/.test(e.message)) this.session.legacy = true; else this.session.role = this.session.role || null; } // no users table yet: old behaviour
     this.session.roleChecked = true; this.saveSession(this.session); return this.session.role;
   },
@@ -1505,8 +1505,8 @@ function loginHtml() {
   if (ui.forgot) return `<div class="login"><div class="card"><h1>Forgot password</h1><p class="note">Enter your email address. If it has a sign-in, a link to set a new password is emailed to it. (Login names without an email can't receive this: ask the super admin to set a new password.)</p>
     <form id="forgot-form"><label>Email<input class="txt" id="fg-email" type="email" autocomplete="username" value="${esc(ui.forgotEmail || '')}"></label>
     <p class="note" id="fg-msg"></p><div class="btns"><button class="btn primary" type="submit">Send the link</button><button class="btn" type="button" data-act="forgot-back">Back to sign in</button></div></form></div></div>`;
-  return `<div class="login"><div class="card"><h1>Salgado Budget Planner</h1><p class="note">Sign in with your own email address and password.</p>
-    <form id="login-form"><label>Email<input class="txt" id="lg-user" autocomplete="username" inputmode="email"></label>
+  return `<div class="login"><div class="card"><h1>Salgado Budget Planner</h1><p class="note">Sign in with your own email address (or login name) and password.</p>
+    <form id="login-form"><label>Email or login name<input class="txt" id="lg-user" autocomplete="username" autocapitalize="off" spellcheck="false"></label>
     <label>Password<input class="txt" type="password" id="lg-pass" autocomplete="current-password"></label>
     <p class="note" id="lg-err" style="color:var(--bad)"></p><div class="btns"><button class="btn primary" type="submit">Sign in</button><button class="btn linkbtn" type="button" data-act="forgot">Forgot password?</button></div></form></div></div>`;
 }
@@ -1518,7 +1518,7 @@ function headerHtml() {
   return `<header class="top"><div class="bar"><h1>Salgado Budget Planner</h1>
     <button class="menu-btn" data-act="menu" aria-expanded="${ui.menu}">☰ ${esc(title)} ▾</button>
     ${ui.setup ? '<button class="btn" data-act="leave-setup">← Back to the planner</button>' : `<label class="note">Month <select id="hdr-ym" data-ch="ym">${ms.map(m => `<option value="${m}"${m === ui.ym ? ' selected' : ''}>${monthLabel(m)}</option>`).join('')}</select></label>`}
-    <span class="sync">${sync}<button class="btn sm" data-act="undo" ${Undo.size() ? '' : 'disabled'} title="${esc(Undo.label())}">↶ Undo</button>${canSeePay() ? `<button class="btn sm${payOn() ? ' warnbtn' : ''}" data-act="showpay" title="Branch manager and regional manager salaries shown separately on your screen only (never in prints or Excel); switches off by itself after 30 minutes">${payOn() ? '👁 Manager pay shown · hide' : '👁 Show manager pay'}</button>` : ''}${online() ? `<span class="pill" title="${esc((Store.session || {}).user || '')}">${esc(ROLE_NAME[myRole()] || 'No role')}</span><button class="btn sm" data-act="signout">Sign out</button>` : `<button class="lockbtn${isOps() ? ' open' : ''}" data-act="${isOps() ? 'lock' : 'unlock'}">${isOps() ? `🔓 ${ui.role === 'director' ? 'Director' : 'Operations head'} · lock now` : '🔒 Locked'}</button>`}</span></div>
+    <span class="sync">${sync}<button class="btn sm" data-act="undo" ${Undo.size() ? '' : 'disabled'} title="${esc(Undo.label())}">↶ Undo</button>${canSeePay() ? `<button class="btn sm${payOn() ? ' warnbtn' : ''}" data-act="showpay" title="Branch manager and regional manager salaries shown separately on your screen only (never in prints or Excel); switches off by itself after 30 minutes">${payOn() ? '👁 Manager pay shown · hide' : '👁 Show manager pay'}</button>` : ''}${online() ? `<span class="pill who" title="Signed in as ${esc((Store.session || {}).user || '')}">${esc(((Store.session || {}).name || '').trim() || ((Store.session || {}).user || '').replace('@' + LOGIN_DOMAIN, ''))} · ${esc(ROLE_NAME[myRole()] || 'No role')}</span><button class="btn sm" data-act="signout">Sign out</button>` : `<button class="lockbtn${isOps() ? ' open' : ''}" data-act="${isOps() ? 'lock' : 'unlock'}">${isOps() ? `🔓 ${ui.role === 'director' ? 'Director' : 'Operations head'} · lock now` : '🔒 Locked'}</button>`}</span></div>
     ${ui.setup ? '' : kpiHtml() + `<nav class="tabs" role="tablist">${TABS.filter(([id]) => !(isMarketing() && id === 'incentives')).map(([id, l, later]) => `<button role="tab" data-act="tab" data-id="${id}" aria-selected="${ui.tab === id}">${esc(l)}${later ? `<span class="later">${later}</span>` : ''}</button>`).join('')}</nav>`}</header>`;
 }
 // Save state in the header. Unsaved changes are shown in red until the database confirms them.
@@ -2394,10 +2394,10 @@ const SETUP_VIEWS = {
     const roleSel = (id, cur, attrs) => `<select id="${id}" ${attrs} ${dis()}>${Object.entries(ROLE_NAME).map(([k, l]) => `<option value="${k}"${k === cur ? ' selected' : ''}>${l}</option>`).join('')}</select>`;
     return `<div class="card"><h2>Users and roles</h2>${lockBar()}
       <table class="zebra" style="max-width:860px"><thead><tr><th class="l">Email</th><th class="l">Name</th><th class="l">Role</th><th></th></tr></thead><tbody>
-      ${(ui.users || []).map((x, i) => `<tr><td class="l">${esc(x.email)}</td><td class="l">${esc(x.name || '')}</td><td class="l">${roleSel('ur-' + i, x.role, `data-ch="user-role" data-email="${esc(x.email)}"`)}</td><td>${x.email === (Store.session.user || '').toLowerCase() ? '<span class="note">you</span>' : `<button class="btn sm danger" data-act="user-del" data-email="${esc(x.email)}" ${dis()}>Remove</button>`}</td></tr>`).join('')}</tbody></table>
-      ${isUnlocked() ? `<div class="lv-h">Add a person</div><div class="form" style="max-width:860px"><label class="fld"><span>Email (as in Supabase)</span><input class="txt" id="nu-email" type="email"></label><label class="fld"><span>Name</span><input class="txt" id="nu-name"></label><label class="fld"><span>Role</span>${roleSel('nu-role', 'accountant', '')}</label></div>
+      ${(ui.users || []).map((x, i) => `<tr><td class="l">${esc(x.email)}</td><td class="l"><input class="txt" style="width:160px" id="un-nm-${i}" data-ch="user-name" data-email="${esc(x.email)}" value="${esc(x.name || '')}" ${dis()}></td><td class="l">${roleSel('ur-' + i, x.role, `data-ch="user-role" data-email="${esc(x.email)}"`)}</td><td>${x.email === (Store.session.user || '').toLowerCase() ? '<span class="note">you</span>' : `<button class="btn sm danger" data-act="user-del" data-email="${esc(x.email)}" ${dis()}>Remove</button>`}</td></tr>`).join('')}</tbody></table>
+      ${isUnlocked() ? `<div class="lv-h">Add a person</div><div class="form" style="max-width:860px"><label class="fld"><span>Email or login name</span><input class="txt" id="nu-email" autocomplete="off" autocapitalize="off"></label><label class="fld"><span>Name</span><input class="txt" id="nu-name" autocomplete="off"></label><label class="fld"><span>Role</span>${roleSel('nu-role', 'accountant', '')}</label>${online() ? `<label class="fld"><span>Password (at least 8; leave blank if they already have a sign-in)</span><input class="txt" type="password" id="nu-pw" autocomplete="new-password"></label>` : ''}</div>
         <div class="btns" style="margin-top:8px"><button class="btn primary" data-act="user-add">Add</button></div>` : ''}
-      <p class="note" style="margin-top:10px"><b>Adding someone:</b> easiest from Set-up › Logins & passwords (makes the sign-in and the role together). Or create their account in Supabase (Authentication › Users › Add user), then add the same email here with a role. Someone with an account but no role here can sign in but sees nothing. Removing someone here stops their access straight away; delete the account in Supabase too.</p>
+      <p class="note" style="margin-top:10px"><b>Adding someone:</b> give a password above and the sign-in and the role are made together (to change a password later: Set-up › Logins & passwords). Or create their account in Supabase (Authentication › Users › Add user), then add the same email here with a role. Someone with an account but no role here can sign in but sees nothing. Removing someone here stops their access straight away; delete the account in Supabase too.</p>
       <table class="zebra" style="max-width:860px;margin-top:8px"><thead><tr><th class="l">Role</th><th class="l">Can change</th></tr></thead><tbody>
         <tr><td class="l">Super admin</td><td class="l">Everything: Set-up, logins and passwords, users, all settings (incentive settings, incentive budget), approvals</td></tr>
         <tr><td class="l">Operations head</td><td class="l">Approves budgets and incentives and reopens submitted months; base figures and sales history; monthly planner, decisions, actuals, assessments, managers' small capex, HR tasks. No settings.</td></tr>
@@ -5065,8 +5065,14 @@ document.addEventListener('click', async e => {
     case 'lg-pw': case 'lg-del': case 'lg-create': case 'lg-reload': return loginsAct(d);
     case 'forgot': ui.forgot = true; return render();
     case 'forgot-back': ui.forgot = false; return render();
-    case 'user-add': { const email = ($('#nu-email').value || '').trim().toLowerCase(), name = ($('#nu-name').value || '').trim(), role = $('#nu-role').value;
-      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return toast('Enter a valid email address.');
+    case 'user-add': { let email = ($('#nu-email').value || '').trim().toLowerCase(); const name = ($('#nu-name').value || '').trim(), role = $('#nu-role').value, pw = ($('#nu-pw') || {}).value || '';
+      if (email && !email.includes('@')) email = `${email}@${LOGIN_DOMAIN}`;
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return toast('Enter a valid email address or login name.');
+      if (pw) { // make the sign-in too (Edge Function "admin-users")
+        if (pw.length < 8) return toast('The password needs at least 8 characters.');
+        try { await loginsCall({ action: 'create', email, name, role, password: pw }); toast(`${email}: sign-in made with that password, as ${ROLE_NAME[role]}.`); ui.usersLoaded = false; ui.logins = {}; return render(); }
+        catch (e) { if (!/already exists/.test(e.message)) return toast(e.message); try { await loginsCall({ action: 'password', email, password: pw }); } catch (e2) { return toast(e2.message); } }
+      }
       return usersCall('/rest/v1/app_users', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' }, body: JSON.stringify([{ email, name, role }]) }, `${email} added as ${ROLE_NAME[role]}.`); }
     case 'user-del': if (!await askConfirm(`Remove ${d.email}? They lose access straight away.`)) return; return usersCall(`/rest/v1/app_users?email=eq.${encodeURIComponent(d.email)}`, { method: 'DELETE' }, `${d.email} removed.`);
     case 'mypw': { const a = $('#mypw-1').value, b = $('#mypw-2').value; if (a.length < 8 || a !== b) return toast('The new password must be at least 8 characters and match.');
@@ -5185,6 +5191,7 @@ document.addEventListener('change', async e => {
     case 'varrep': ui.varRep = +val; return render();
     case 'rankby': ui.rankBy = val; return render();
     case 'hist-f': ui.hist = { ...(ui.hist || {}), [d.f]: val, loaded: false, open: null }; return render();
+    case 'user-name': if (!isUnlocked()) return render(); return usersCall(`/rest/v1/app_users?email=eq.${encodeURIComponent(d.email)}`, { method: 'PATCH', body: JSON.stringify({ name: val.trim() || null }) }, `Name saved for ${d.email}.`);
     case 'user-role': return usersCall(`/rest/v1/app_users?email=eq.${encodeURIComponent(d.email)}`, { method: 'PATCH', body: JSON.stringify({ role: val }) }, `${d.email} is now ${ROLE_NAME[val]}.`);
     case 'varsep': ui.varSep = el.checked; return render();
     case 'actperiod': ui.actPeriod = val; return render();
