@@ -23,8 +23,12 @@ button, input, select, textarea { font: inherit; color: inherit; }
 
 /* Header */
 .btn.primary .pill { background: #fff; color: var(--green); }
-.tmbtn { background: #a3122a; border-color: #a3122a; color: #fff !important; text-decoration: none; font-weight: 700; }
-.tmbtn:hover { background: #870e22; border-color: #870e22; }
+.btn.tmbtn { background: #a3122a; border-color: #a3122a; color: #fff !important; text-decoration: none; font-weight: 700; }
+.btn.tmbtn:hover { background: #870e22; border-color: #870e22; }
+.tmbadge { display: inline-block; min-width: 18px; padding: 0 5px; margin-left: 6px; border-radius: 9px; background: #fff; color: #a3122a; font-size: 11.5px; font-weight: 800; line-height: 18px; text-align: center; }
+.tmbadge.amber { background: #ffd166; color: #5c3b00; }
+a.btn { text-decoration: none; display: inline-block; }
+a.btn:not(.primary):not(.tmbtn) { color: inherit; }
 header.top { position: sticky; top: 0; z-index: 20; background: var(--surface); border-bottom: 1px solid var(--line); }
 .bar { display: flex; align-items: center; gap: 12px; padding: 10px 16px; flex-wrap: wrap; }
 .bar h1 { margin-right: 6px; color: #9a3412; font-weight: 800; font-size: 24px; letter-spacing: .2px; }
@@ -1479,7 +1483,7 @@ const KEEP_ACT = new Set(['tab', 'scope', 'menu', 'menu-region', 'daily', 'expor
 const KEEP_CH = new Set(['ym', 'planym', 'per', 'showcats', 'varrep', 'varsep', 'actperiod', 'basesel', 'rankby', 'ownersel']);
 function lockInputs() {
   if (!online()) return;
-  const ro = (ui.tab === 'planner' && !ui.setup && !can.plan()) || (ui.tab === 'decisions' && !ui.setup && !can.decide()) || (ui.tab === 'actuals' && !ui.setup && !can.actuals());
+  const ro = (ui.tab === 'planner' && !ui.setup && !can.plan()) || (ui.tab === 'actuals' && !ui.setup && !can.actuals());
   if (!ro) return;
   document.querySelectorAll('#main input, #main select, #main textarea, #main button, aside.levers input, aside.levers select, aside.levers button').forEach(el => {
     const d = el.dataset; if (KEEP_ACT.has(d.act) || KEEP_CH.has(d.ch) || d.kind === 'wi' || d.kind === 'wirm' || d.w || el.closest('.monthtabs, .seg, .exportbar, [data-pifold] summary')) return;
@@ -1532,7 +1536,7 @@ function headerHtml() {
   return `<header class="top"><div class="bar"><h1>Salgado Budget Planner</h1>
     <button class="menu-btn" data-act="menu" aria-expanded="${ui.menu}">☰ ${esc(title)} ▾</button>
     ${ui.setup ? '<button class="btn" data-act="leave-setup">← Back to the planner</button>' : `<label class="note">Month <select id="hdr-ym" data-ch="ym">${ms.map(m => `<option value="${m}"${m === ui.ym ? ' selected' : ''}>${monthLabel(m)}</option>`).join('')}</select></label>`}
-    <span class="sync">${sync}${online() ? '<a class="btn sm tmbtn" href="tasks.html">Task Manager</a>' : ''}<button class="btn sm" data-act="undo" ${Undo.size() ? '' : 'disabled'} title="${esc(Undo.label())}">↶ Undo</button>${canSeePay() ? `<button class="btn sm${payOn() ? ' warnbtn' : ''}" data-act="showpay" title="Branch manager and regional manager salaries shown separately on your screen only (never in prints or Excel); switches off by itself after 30 minutes">${payOn() ? '👁 Manager pay shown · hide' : '👁 Show manager pay'}</button>` : ''}${online() ? `<span class="pill who" title="Signed in as ${esc((Store.session || {}).user || '')}">${esc(((Store.session || {}).name || '').trim() || ((Store.session || {}).user || '').replace('@' + LOGIN_DOMAIN, ''))} · ${esc(ROLE_NAME[myRole()] || 'No role')}</span><button class="btn sm" data-act="signout">Sign out</button>` : `<button class="lockbtn${isOps() ? ' open' : ''}" data-act="${isOps() ? 'lock' : 'unlock'}">${isOps() ? `🔓 ${ui.role === 'director' ? 'Director' : 'Operations head'} · lock now` : '🔒 Locked'}</button>`}</span></div>
+    <span class="sync">${sync}${TM_ON() ? `<a class="btn sm tmbtn" href="tasks.html" title="${esc(tmBadgeTitle())}">Task Manager${tmBadgeHtml()}</a>` : ''}<button class="btn sm" data-act="undo" ${Undo.size() ? '' : 'disabled'} title="${esc(Undo.label())}">↶ Undo</button>${canSeePay() ? `<button class="btn sm${payOn() ? ' warnbtn' : ''}" data-act="showpay" title="Branch manager and regional manager salaries shown separately on your screen only (never in prints or Excel); switches off by itself after 30 minutes">${payOn() ? '👁 Manager pay shown · hide' : '👁 Show manager pay'}</button>` : ''}${online() ? `<span class="pill who" title="Signed in as ${esc((Store.session || {}).user || '')}">${esc(((Store.session || {}).name || '').trim() || ((Store.session || {}).user || '').replace('@' + LOGIN_DOMAIN, ''))} · ${esc(ROLE_NAME[myRole()] || 'No role')}</span><button class="btn sm" data-act="signout">Sign out</button>` : `<button class="lockbtn${isOps() ? ' open' : ''}" data-act="${isOps() ? 'lock' : 'unlock'}">${isOps() ? `🔓 ${ui.role === 'director' ? 'Director' : 'Operations head'} · lock now` : '🔒 Locked'}</button>`}</span></div>
     ${ui.setup ? '' : kpiHtml() + `<nav class="tabs" role="tablist">${TABS.filter(([id]) => !(isMarketing() && id === 'incentives')).map(([id, l, later]) => `<button role="tab" data-act="tab" data-id="${id}" aria-selected="${ui.tab === id}">${esc(l)}${later ? `<span class="later">${later}</span>` : ''}</button>`).join('')}</nav>`}</header>`;
 }
 // Save state in the header. Unsaved changes are shown in red until the database confirms them.
@@ -1665,7 +1669,7 @@ VIEWS.overview = {
       if (!list.length) return '<p class="note">No ratio is worse than ' + label + ' this month.</p>';
       return `<table><thead><tr><th>Ratio (% of sales)</th><th>${label === 'budget' ? 'Budget' : 'Benchmark'}</th><th>Actual</th><th>Gap</th></tr></thead><tbody>${list.map(r => `<tr><td>${esc(r.label.trim())}</td><td data-v="${r.x}" data-pct="1">${pct(r.x)}</td><td data-v="${r.v}" data-pct="1">${pct(r.v)}</td><td class="neg">${spts(r.d)}</td></tr>`).join('')}</tbody></table>`;
     };
-    const tasks = openItems().filter(i => i.due && i.due < todayStr()).map(i => ({ title: `${i.text}${i.text !== i.ev.title ? ' · ' + i.ev.title : ''}`, where: i.ev.where, due: i.due, owner: i.owner })).sort((a, b) => a.due.localeCompare(b.due));
+    const tasks = tmOverdue();
     const ms = D.map(d => d.m), bl = hasB ? 'Budget' : 'Plan';
     return `<div class="card"><header><h2>Sales and net profit · ${esc(scopeName(sc))}</h2><span class="note">Lines: sales (left scale). Bars: net profit (right scale).${hasB ? '' : ' No approved budget yet: "plan" shown.'}</span></header>
         ${comboChart(ms, [{ label: bl + ' sales', color: 'var(--s1)', dash: true, vals: D.map(d => d.B && d.B.sales) }, { label: 'Actual sales', color: 'var(--s1)', vals: D.map(d => d.A && d.A.sales) }],
@@ -1815,8 +1819,8 @@ function capexCard(us, ym) {
   us.forEach(u => { const pi = planInputs(u, ym), i = months().indexOf(ym), prev = i > 0 && openIn(u, ymAdd(ym, -1)) ? planInputs(u, ymAdd(ym, -1)) : null; Object.entries(pi.staff).forEach(([s, x]) => { if (x.add.sen || x.add.jun) staff.push({ u, s, x }); }); });
   return `<div class="card"><h2>Capex, maintenance & staff · ${monthLabel(ym)}</h2>
     <div class="tw"><table><thead><tr><th>Branch</th><th>Capex (Rs)</th><th>Maintenance (Rs)</th></tr></thead><tbody>${us.map(u => { const p = planRec(u)[ym] || {}; return `<tr><td>${esc(u.name)}</td><td><input class="num" id="cx-${u.id}" data-ch="capex" data-uid="${u.id}" data-k="capex" value="${isNum(p.capex) ? p.capex : ''}" placeholder="0"></td><td><input class="num" id="mt-${u.id}" data-ch="capex" data-uid="${u.id}" data-k="maint" value="${isNum(p.maint) ? p.maint : ''}" placeholder="0"></td></tr>`; }).join('')}</tbody></table></div>
-    <p class="note">Small items, charged in full to this month under branch expenses. Each entry adds a task on Tasks & Actions.</p>
-    <div class="lv-h">Staff recruited or removed this month (from the levers)</div>${staff.length ? staff.map(x => { const key = `task:staff:${x.u.id}:${ym}:${x.s}`, has = !!Store.get(key); return `<div style="margin:3px 0">${esc(staffChangeText(x.x.add))} · ${esc(staffName(x.s))} at ${esc(x.u.name)} (now ${x.x.sen} senior, ${x.x.jun} junior) ${has ? '<span class="pill good">event on Tasks & Actions</span>' : `<span class="pill">no event</span> <button class="btn sm" data-act="staff-task" data-uid="${x.u.id}" data-key="${key}">Add event</button>`}</div>`; }).join('') : '<p class="note">No staff changes this month.</p>'}</div>`;
+    <p class="note">Small items, charged in full to this month under branch expenses. Each entry adds a branch task in the Task Manager for the operations head.</p>
+    <div class="lv-h">Staff recruited or removed this month (from the levers)</div>${staff.length ? staff.map(x => { const key = `task:staff:${x.u.id}:${ym}:${x.s}`, has = TM.rows.some(r => r.src && r.src.key === key); return `<div style="margin:3px 0">${esc(staffChangeText(x.x.add))} · ${esc(staffName(x.s))} at ${esc(x.u.name)} (now ${x.x.sen} senior, ${x.x.jun} junior) ${has ? '<span class="pill good">task in the Task Manager (HR)</span>' : TM_ON() ? `<span class="pill">no task</span> <button class="btn sm" data-act="staff-task" data-uid="${x.u.id}" data-key="${key}">Add task</button>` : ''}</div>`; }).join('') : '<p class="note">No staff changes this month.</p>'}</div>`;
 }
 // New outlet or branch: type, categories, small kitchens, where each category comes from (and at what discount or cost), then its costs.
 function openingCard(sc, ym) {
@@ -1895,65 +1899,132 @@ function ownerSelect(id, value, attrs = '') {
   const list = owners(); if (value && !list.includes(value)) list.push(value);
   return `<select id="${id}" ${attrs}><option value="">— owner —</option>${list.map(o => `<option${o === value ? ' selected' : ''}>${esc(o)}</option>`).join('')}<option value="__new">+ Add new owner…</option></select>`;
 }
+// ---------- Tasks & Actions: budget tasks are kept in the Task Manager (tm_ tables) ----------
+// The planner lists them for the branch, region or group chosen, shows a counter on the Task Manager button, and keeps the
+// tasks it makes itself (recruitment, capex & maintenance, new openings) in step with the plan. Progress, done, approvals and
+// deadlines are updated in the Task Manager only.
+const TM_ON = () => online() && !!(Store.session && Store.session.access_token);
+const TM_STATUS = { not_started: 'Not started', in_progress: 'In progress', blocked: 'Blocked', pending_approval: 'Waiting for approval', completed: 'Completed' };
+const TM = { rows: [], people: [], badge: null, at: 0, err: '', busy: null, synced: {}, force: new Set(), q: new Map(), qt: null, warned: false,
+  reset() { Object.assign(this, { rows: [], people: [], badge: null, at: 0, err: '', busy: null, synced: {}, force: new Set(), q: new Map(), warned: false }); clearTimeout(this.qt); },
+  async rpc(fn, args) { return (await Store.api('/rest/v1/rpc/' + fn, { method: 'POST', body: JSON.stringify(args || {}) })).json(); },
+  load(force) {
+    if (!TM_ON()) return Promise.resolve();
+    if (this.busy) return this.busy;
+    if (!force && this.at && Date.now() - this.at < 20000) return Promise.resolve();
+    this.busy = (async () => {
+      try {
+        const [rows, people, badge] = await Promise.all([
+          Store.api('/rest/v1/tm_tasks?select=id,parent_id,title,title_si,assign_type,assignee,branch_id,branch_name,team,due_date,status,src,created_at,completed_at,priority&source=eq.budget&order=due_date.asc,created_at.asc').then(r => r.json()),
+          this.people.length ? this.people : this.rpc('tm_people'),
+          this.rpc('tm_badge').catch(() => null)]);
+        this.rows = rows || []; this.people = people || []; this.badge = badge; this.err = '';
+      } catch (e) { this.err = /tm_tasks|tm_people|PGRST20|404|does not exist|schema cache/.test(e.message) ? 'The Task Manager is not set up in the database yet: run task-manager-setup.sql in Supabase.' : e.message.replace(/^\d+ /, '').slice(0, 160); }
+      finally { this.at = Date.now(); this.busy = null; }
+    })();
+    return this.busy;
+  },
+  sig() { return JSON.stringify([this.badge, this.err, this.rows.map(r => r.id + r.status + r.title + r.due_date + r.assignee + r.branch_id)]); }
+};
+// Refresh, and redraw only if something changed (never while someone is typing).
+async function tmTick(force = true) {
+  if (!TM_ON()) return; const before = TM.sig(); await TM.load(force);
+  if (TM.sig() !== before) Store.onChange('remote');
+}
+const tmName = e => { const p = TM.people.find(x => (x.email || '').toLowerCase() === (e || '').toLowerCase()); return p ? p.name : (e || '').split('@')[0]; };
+const tmResp = r => r.assign_type === 'branch' ? `${r.branch_name || (unitById(r.branch_id) || {}).name || 'Branch'} (branch)` : tmName(r.assignee);
+const tmUnit = r => r.branch_id || (r.src || {}).unit || '';
+const tmWhere = r => { const u = tmUnit(r); return r.branch_name || (unitById(u) || {}).name || (u ? u : 'Group'); };
+function tmBucket(r) {
+  if (r.status === 'completed') return 'done'; if (r.status === 'pending_approval') return 'pending';
+  const d = Math.round((new Date(r.due_date + 'T00:00:00') - new Date(todayStr() + 'T00:00:00')) / 864e5);
+  return d < 0 ? 'overdue' : d === 0 ? 'today' : d <= 3 ? 'soon' : 'later';
+}
+function tmInScope(r, s = ui.scope) {
+  const uid = tmUnit(r), u = uid && unitById(uid);
+  if (s.kind === 'group' && !s.id) return true;
+  if (s.kind === 'group') return !u || scopeUnits(s).some(x => x.id === u.id);
+  if (s.kind === 'region') return u ? u.regionId === s.id : uid === s.id;
+  return uid === s.id;
+}
+const tmIsMgr = () => ['director', 'exec', 'ops'].includes(myRole());
+const tmNewLink = () => `tasks.html#new&unit=${encodeURIComponent(ui.scope.kind === 'unit' ? ui.scope.id : '')}&ym=${encodeURIComponent(ui.ym || '')}`;
+const tmLink = r => `tasks.html#task=${encodeURIComponent(r.id)}`;
+// The counter on the Task Manager button: red = new, overdue, due today or waiting for my approval; amber = due in the next 3 days.
+function tmBadgeHtml() {
+  const b = TM.badge; if (!b) return '';
+  return b.red > 0 ? `<span class="tmbadge">${b.red}</span>` : b.soon > 0 ? `<span class="tmbadge amber">${b.soon}</span>` : '';
+}
+function tmBadgeTitle() {
+  const b = TM.badge; if (!b) return 'Open the Task Manager';
+  const p = [b.new && `${b.new} new`, b.overdue && `${b.overdue} overdue`, b.today && `${b.today} due today`, b.approve && `${b.approve} waiting for your approval`, b.soon && `${b.soon} due in the next 3 days`].filter(Boolean);
+  return p.length ? p.join(' · ') : 'Nothing new or due';
+}
+// Overdue budget tasks in the chosen branch, region or group (overview cards).
+const tmOverdue = () => TM.rows.filter(r => tmBucket(r) === 'overdue' && tmInScope(r)).map(r => ({ title: r.title, where: tmWhere(r), due: r.due_date, owner: tmResp(r) })).sort((a, b) => a.due.localeCompare(b.due));
+// Tasks the planner makes itself: queued, then sent in one call. Skipped when the Task Manager already matches.
+function upsertAutoTask(key, title, u, ym) {
+  if (!TM_ON()) return;
+  title = title || ''; const force = TM.force.has(key);
+  if (!force && TM.synced[key] === title) return;
+  const row = TM.rows.find(r => !r.parent_id && r.src && r.src.key === key);
+  if (!force && row && row.title === title) { TM.synced[key] = title; return; }
+  if (!force && !title && !row && TM.at && !TM.err && tmIsMgr()) { TM.synced[key] = ''; return; } // managers see every task: nothing to remove
+  TM.q.set(key, { key, title, unit: u ? u.id : '', unit_name: u ? u.name : '', ym, force });
+  clearTimeout(TM.qt); TM.qt = setTimeout(tmFlush, 700);
+}
+async function tmFlush() {
+  if (!TM.q.size || !TM_ON()) return; const items = [...TM.q.values()]; TM.q.clear();
+  try { await TM.rpc('tm_budget_sync_many', { items }); items.forEach(i => { TM.synced[i.key] = i.title; TM.force.delete(i.key); }); tmTick(); }
+  catch (e) { if (!TM.warned) { TM.warned = true; toast('The Task Manager was not updated: ' + e.message.replace(/^\d+ /, '').slice(0, 120)); } }
+}
+async function logChange() { /* change notes ("Decisions to be taken") were removed: follow a change up with a task in the Task Manager */ }
+// Old planner tasks and decisions (before the Task Manager): download them, then remove them. Super admin.
+const tmOldKeys = () => Store.keys('task:').concat(Store.keys('taskdel:'), Store.keys('dec:'), Store.get('owners') ? ['owners'] : []);
+async function tmOldClear() {
+  if (myRole() !== 'director') return noRight('remove the old tasks (super admin only)');
+  const ks = tmOldKeys(); if (!ks.length) return;
+  if (!await askConfirm(`Remove the ${Store.keys('task:').length} old planner task(s) and ${Store.keys('dec:').length} decision note(s)? A copy downloads first.`)) return;
+  const el = document.createElement('a'); el.href = URL.createObjectURL(new Blob([JSON.stringify({ app: 'salgado-planner-old-tasks', at: new Date().toISOString(), data: Object.fromEntries(ks.map(k => [k, Store.get(k)])) }, null, 1)], { type: 'application/json' }));
+  el.download = `salgado-old-tasks-${todayStr()}.json`; document.body.appendChild(el); el.click(); el.remove();
+  for (const k of ks) await Store.del(k);
+  toast('Old tasks removed. The copy is in your downloads.'); render();
+}
 VIEWS.decisions = {
   levers() {
-    const T = allTasks().filter(x => inScope(x.unit)), d = allDecs().filter(x => x.status === 'open' && inScope(x.unit));
-    const b = (id, l, n) => `<button class="btn${ui.decTab === id ? ' primary' : ''}" style="width:100%;text-align:left;margin-bottom:6px" data-act="dectab" data-v="${id}">${l}${n != null ? ` <span class="pill">${n}</span>` : ''}</button>`;
-    return `<h2>Tasks & Actions</h2><p class="note">${esc(scopeName(ui.scope))}</p><div style="margin-top:10px">${b('pending', 'Pending events', T.filter(x => !eventDone(x)).length)}${b('owner', 'Tasks by owner', openItems(true).length)}${b('done', 'Completed events', T.filter(eventDone).length)}${b('decide', 'Decisions to be taken', d.length)}${b('new', '+ Create a new event')}</div>
-      <div class="lv-h">Owners</div><p class="note">${owners().length ? esc(owners().join(', ')) : 'None yet: add one from any owner box.'}</p>`;
+    const L = TM.rows.filter(r => tmInScope(r)), open = L.filter(r => r.status !== 'completed').length, done = L.length - open;
+    const b = (id, l, n) => `<button class="btn${(ui.decTab === 'done') === (id === 'done') ? ' primary' : ''}" style="width:100%;text-align:left;margin-bottom:6px" data-act="dectab" data-v="${id}">${l} <span class="pill">${n}</span></button>`;
+    return `<h2>Tasks & Actions</h2><p class="note">${esc(scopeName(ui.scope))}</p><div style="margin-top:10px">${b('open', 'Open tasks', open)}${b('done', 'Completed tasks', done)}</div>
+      <div style="margin-top:10px;display:grid;gap:6px">${TM_ON() && tmIsMgr() ? `<a class="btn primary" style="text-align:center" href="${tmNewLink()}">+ New budget task${ui.scope.kind === 'unit' ? ' for this branch' : ''}</a>` : ''}
+      <a class="btn tmbtn" style="text-align:center" href="tasks.html">Open the Task Manager${tmBadgeHtml()}</a>${TM_ON() ? '<button class="btn" data-act="tm-refresh">↻ Refresh</button>' : ''}</div>
+      <p class="note" style="margin-top:10px">Budget tasks are kept in the Task Manager: progress, done, approvals and deadlines are updated there. The planner adds recruitment (to HR), capex & maintenance and new openings (branch tasks for the operations head) by itself.</p>`;
   },
   main() {
-    const T = allTasks().filter(x => inScope(x.unit));
-    if (ui.decTab === 'new') return newEventCard();
-    if (ui.decTab === 'owner') return ownerCard();
-    if (ui.decTab === 'done') {
-      const done = T.filter(eventDone).map(t => ({ t, at: itemsOf(t).map(i => i.doneAt || '').sort().pop(), due: itemsOf(t).map(i => i.due || '').sort().pop() || t.due })).sort((a, b) => (b.at || '').localeCompare(a.at || ''));
-      return `<div class="card"><h2>Completed events</h2>${done.length ? `<div class="tw"><table class="zebra"><thead><tr><th>Event</th><th class="l">Where</th><th>Tasks</th><th class="dt">Scheduled</th><th class="dt">Completed</th><th>Timing</th><th></th></tr></thead><tbody>${done.map(({ t, at, due }) => `<tr><td class="l" style="white-space:normal">${esc(t.title)}</td><td class="l">${esc(t.where || '')}</td><td>${itemsOf(t).length}</td><td class="dt">${fmtDate(due)}</td><td class="dt">${fmtDate(at)}</td><td>${esc(timing(due, at))}</td><td><button class="btn sm" data-act="ev-reopen" data-key="${t.key}">Reopen</button></td></tr>`).join('')}</tbody></table></div>` : '<p class="note">No completed events yet.</p>'}</div>`;
+    if (!TM_ON()) return `<div class="card"><h2>Tasks & Actions</h2><p class="note">Tasks are kept in the Task Manager, which works with the shared planner and a login. Nothing to show in demo mode.</p></div>`;
+    if (!TM.at) { tmTick(); return '<div class="card"><p class="note">Loading the tasks…</p></div>'; }
+    const old = myRole() === 'director' && Store.keys('task:').length + Store.keys('dec:').length ? `<div class="callout">The planner still holds ${Store.keys('task:').length} old task(s) and ${Store.keys('dec:').length} decision note(s) from before the Task Manager. <button class="btn sm" data-act="tm-old-clear">Download a copy and remove them</button></div>` : '';
+    if (TM.err) return old + `<div class="card"><h2>Tasks & Actions</h2><p class="neg">${esc(TM.err)}</p></div>`;
+    const L = TM.rows.filter(r => tmInScope(r)), byId = Object.fromEntries(TM.rows.map(r => [r.id, r])), done = ui.decTab === 'done';
+    const rowHtml = r => { const p = r.parent_id && byId[r.parent_id], b = tmBucket(r);
+      return `<tr><td class="l" style="white-space:normal">${esc(r.title)}${r.priority === 'high' ? ' <span class="pill bad">high</span>' : ''}${(r.src || {}).auto ? ' <span class="pill">from the plan</span>' : ''}${r.title_si ? `<div class="note si">${esc(r.title_si)}</div>` : ''}${p ? `<div class="note">↳ subtask of ${esc(p.title)}</div>` : ''}</td>
+        <td class="l">${esc(tmWhere(r))}</td><td class="l">${esc(tmResp(r))}</td><td class="dt">${fmtDate(r.due_date)}</td>
+        <td class="l${b === 'overdue' ? ' neg' : ''}">${b === 'done' ? `✓ ${fmtDate((r.completed_at || '').slice(0, 10))}` : b === 'overdue' ? `${esc(TM_STATUS[r.status])} · ${esc(timing(r.due_date))}` : b === 'today' ? `${esc(TM_STATUS[r.status])} · due today` : esc(TM_STATUS[r.status])}</td>
+        <td><a class="btn sm" href="${tmLink(r)}">Open</a></td></tr>`; };
+    const head = '<thead><tr><th class="l">Task</th><th class="l">Branch</th><th class="l">Responsible</th><th class="dt">Deadline</th><th class="l">Status</th><th></th></tr></thead>';
+    if (done) {
+      const D = L.filter(r => r.status === 'completed').sort((a, b) => (b.completed_at || '').localeCompare(a.completed_at || ''));
+      return old + `<div class="card"><h2>Completed tasks · ${esc(scopeName(ui.scope))}</h2>${D.length ? `<div class="tw"><table class="zebra">${head}<tbody>${D.map(rowHtml).join('')}</tbody></table></div>` : '<p class="note">No completed budget tasks here.</p>'}</div>`;
     }
-    if (ui.decTab === 'decide') {
-      const D = allDecs().filter(x => x.status === 'open' && inScope(x.unit)).sort((a, b) => (a.ym || '').localeCompare(b.ym || ''));
-      return `<div class="card"><h2>Decisions to be taken</h2><p class="note">Changes made in the Monthly planner, and decisions added by hand. Make one an event with tasks, or dismiss it.</p>
-        ${D.length ? `<div class="list">${D.map(d => `<div class="item"><div class="t">${esc(d.text)}</div><div class="meta"><span>${esc(d.where || '')}</span><span>${d.ym ? monthLabel(d.ym) : ''}</span><span>${fmtDate((d.createdAt || '').slice(0, 10))}</span></div><div class="btns" style="margin-top:6px"><button class="btn sm primary" data-act="dec-task" data-key="${d.key}">Make it an event</button><button class="btn sm" data-act="dec-dismiss" data-key="${d.key}">Dismiss</button></div></div>`).join('')}</div>` : '<p class="note">Nothing waiting for a decision.</p>'}
-        <div class="lv-h">Add a decision</div><div class="form"><label class="fld"><span>Decision needed</span><input class="txt" id="nd-text"></label><label class="fld"><span>Where</span>${whereSelect('nd-unit')}</label></div><div class="btns" style="margin-top:8px"><button class="btn" data-act="dec-add">Add</button></div></div>`;
-    }
-    const P = T.filter(x => !eventDone(x)).sort((a, b) => (nextDue(a) || '9').localeCompare(nextDue(b) || '9'));
-    return `<div class="card"><h2>Pending events</h2>${P.length ? `<div class="list">${P.map(t => {
-      const its = itemsOf(t), nd = nextDue(t), late = nd && nd < todayStr(), open = ui.openTask === t.key, nDone = its.filter(i => i.done).length;
-      return `<div class="item"><div class="btns" style="justify-content:space-between"><span class="t">${esc(t.title)}</span><button class="btn sm" data-act="task-open" data-key="${t.key}">${open ? 'Close' : 'Open'}</button></div>
-        <div class="meta"><span>${esc(t.where || '')}</span><span>${nDone} of ${its.length} task${its.length > 1 ? 's' : ''} done</span><span${late ? ' class="neg"' : ''}>next due ${fmtDate(nd)}${late ? ' · overdue' : ''}</span><span>${esc([...new Set(its.filter(i => !i.done).map(i => i.owner).filter(Boolean))].join(', ') || 'no owner yet')}</span><span>${esc(t.source === 'auto' ? 'from the planner' : t.source === 'decision' ? 'from a decision' : 'added by hand')}</span></div>
-        ${open ? eventEditor(t, its) : ''}</div>`;
-    }).join('')}</div>` : '<p class="note">No pending events.</p>'}</div>`;
+    const G = [['overdue', 'Overdue'], ['today', 'Due today'], ['soon', 'Due in the next 3 days'], ['later', 'Later'], ['pending', 'Waiting for approval']].map(([k, l]) => [l, L.filter(r => tmBucket(r) === k)]).filter(g => g[1].length);
+    return old + `<div class="card"><h2>Open tasks · ${esc(scopeName(ui.scope))}</h2>${G.length ? `<div class="tw"><table class="zebra">${head}<tbody>${G.map(([l, rs]) => `<tr class="total"><td class="l" colspan="6">${esc(l)} (${rs.length})</td></tr>` + rs.map(rowHtml).join('')).join('')}</tbody></table></div>` : '<p class="note">No open budget tasks here.</p>'}
+      <p class="note">General tasks (not linked to the budget) are only in the Task Manager.</p></div>`;
   },
 };
-function eventEditor(t, its) {
-  const k = t.key, f = (fld, v) => `data-ch="ev-field" data-key="${k}" data-f="${fld}"`;
-  return `<div class="form" style="margin-top:8px"><label class="fld"><span>Event</span><input class="txt" id="ev-title" ${f('title')} value="${esc(t.title)}"></label><label class="fld"><span>Notes</span><textarea id="ev-notes" ${f('notes')} rows="2">${esc(t.notes || '')}</textarea></label><label class="fld"><span>Event in Sinhala (for the Sinhala print)</span><input class="txt si" id="ev-si" ${f('si')} value="${esc(t.si || '')}" placeholder="සිංහලෙන්"></label></div>
-    <div class="tw" style="margin-top:8px"><table><thead><tr><th>Task</th><th class="l">In Sinhala (Sinhala print)</th><th class="l">Owner</th><th class="dt">Due</th><th>Done</th><th></th></tr></thead><tbody>
-    ${its.map((i, n) => `<tr><td><input class="txt" style="min-width:260px" id="it-${n}-text" data-ch="it-field" data-key="${k}" data-n="${n}" data-f="text" value="${esc(i.text || '')}"></td>
-      <td class="l"><input class="txt si" style="min-width:220px" id="it-${n}-si" data-ch="it-field" data-key="${k}" data-n="${n}" data-f="si" value="${esc(i.si || '')}" placeholder="සිංහලෙන් (optional)"></td>
-      <td class="l">${ownerSelect(`it-${n}-owner`, i.owner, `data-ch="it-field" data-key="${k}" data-n="${n}" data-f="owner"`)}</td>
-      <td><input type="date" class="txt" id="it-${n}-due" data-ch="it-field" data-key="${k}" data-n="${n}" data-f="due" value="${esc(i.due || '')}"></td>
-      <td><input type="checkbox" data-ch="it-done" data-key="${k}" data-n="${n}" ${i.done ? 'checked' : ''} aria-label="Done"> ${i.done ? `<span class="note">${fmtDate(i.doneAt)}</span>` : ''}</td>
-      <td>${its.length > 1 ? `<button class="btn sm danger" data-act="it-del" data-key="${k}" data-n="${n}" title="Remove this task">✕</button>` : ''}</td></tr>`).join('')}</tbody></table></div>
-    <div class="btns" style="margin-top:8px"><button class="btn" data-act="it-add" data-key="${k}">+ Add a task</button><button class="btn danger" data-act="task-del" data-key="${k}">Delete event (operations head)</button></div>
-    <p class="note">Ticking a task done needs the operations head password or the director PIN. The event closes when every task is done.</p>`;
-}
-function ownerCard() {
-  const list = owners(), sel = ui.ownerSel && list.includes(ui.ownerSel) ? ui.ownerSel : list[0] || '';
-  const rows = openItems(true).filter(i => (i.owner || '') === sel).sort((a, b) => (a.due || '9').localeCompare(b.due || '9'));
-  return `<div class="card"><header><h2>Tasks by owner${sel ? ' · ' + esc(sel) : ''}</h2><span class="note">All branches and regions</span><label class="note">Owner <select id="own-sel" data-ch="ownersel">${list.map(o => `<option${o === sel ? ' selected' : ''}>${esc(o)}</option>`).join('')}</select></label></header>
-    ${!list.length ? '<p class="note">No owners yet. Add owners from the owner box of any task.</p>' : rows.length ? `<div class="tw"><table class="zebra"><thead><tr><th>Task</th><th class="l">Event</th><th class="l">Where</th><th class="dt">Due</th><th>Status</th></tr></thead><tbody>
-      ${rows.map(i => { const late = i.due && i.due < todayStr(); return `<tr><td class="l" style="white-space:normal">${esc(i.text)}</td><td class="l" style="white-space:normal">${esc(i.ev.title)}</td><td class="l">${esc(i.ev.where || '')}</td><td class="dt">${fmtDate(i.due)}</td><td${late ? ' class="neg"' : ''}>${late ? esc(timing(i.due)) : 'Pending'}</td></tr>`; }).join('')}</tbody></table></div>
-      <p class="note">${rows.length} pending task${rows.length > 1 ? 's' : ''}. Use Print, PDF or Excel above to send this list.</p>` : `<p class="note">${esc(sel)} has no pending tasks.</p>`}</div>`;
-}
 VIEWS.decisions.pdf = true;
 VIEWS.decisions.sheets = () => {
-  const H = t => ({ v: t, head: true });
-  if (ui.decTab === 'owner') { const sel = ui.ownerSel && owners().includes(ui.ownerSel) ? ui.ownerSel : owners()[0] || ''; return [{ name: 'Tasks · ' + (sel || 'owner'), rows: [['Task', 'Event', 'Where', 'Due', 'Status'].map(H), ...openItems(true).filter(i => (i.owner || '') === sel).sort((a, b) => (a.due || '9').localeCompare(b.due || '9')).map(i => [i.text, i.ev.title, i.ev.where || '', i.due || '', timing(i.due) || 'Pending'])], widths: [50, 50, 22, 12, 16] }]; }
-  const T = allTasks().filter(x => inScope(x.unit)), D = allDecs().filter(x => inScope(x.unit));
-  return [{ name: 'Pending tasks', rows: [['Event', 'Task', 'Where', 'Owner', 'Due', 'Status'].map(H), ...T.filter(t => !eventDone(t)).flatMap(t => itemsOf(t).map(i => [t.title, i.text, t.where || '', i.owner || '', i.due || '', i.done ? 'Done ' + (i.doneAt || '') : timing(i.due) || 'Pending']))], widths: [44, 44, 20, 16, 12, 16] },
-    { name: 'Completed events', rows: [['Event', 'Task', 'Where', 'Owner', 'Due', 'Completed', 'Timing'].map(H), ...T.filter(eventDone).flatMap(t => itemsOf(t).map(i => [t.title, i.text, t.where || '', i.owner || '', i.due || '', i.doneAt || '', timing(i.due, i.doneAt)]))], widths: [44, 44, 20, 16, 12, 12, 14] },
-    { name: 'Decisions', rows: [['Decision', 'Where', 'Month', 'Status', 'Raised'].map(H), ...D.map(d => [d.text, d.where || '', d.ym ? monthLabel(d.ym) : '', d.status, (d.createdAt || '').slice(0, 10)])], widths: [70, 22, 10, 12, 12] }];
+  const H = t => ({ v: t, head: true }), byId = Object.fromEntries(TM.rows.map(r => [r.id, r]));
+  const rows = TM.rows.filter(r => tmInScope(r)).map(r => [r.title, r.parent_id && byId[r.parent_id] ? byId[r.parent_id].title : '', tmWhere(r), tmResp(r), r.due_date || '', TM_STATUS[r.status] || r.status, (r.completed_at || '').slice(0, 10)]);
+  return [{ name: 'Budget tasks', rows: [['Task', 'Main task', 'Branch', 'Responsible', 'Deadline', 'Status', 'Completed'].map(H), ...rows], widths: [50, 36, 22, 20, 12, 18, 12] }];
 };
 function whereSelect(id) {
   const c = CFG(), sel = ui.scope.kind === 'unit' ? ui.scope.id : '';
@@ -1963,28 +2034,6 @@ function newEventCard() {
   return `<div class="card"><h2>Create a new event</h2><div class="form"><label class="fld"><span>Event</span><input class="txt" id="nt-title" placeholder="e.g. Open Hali-Ela outlet"></label><label class="fld"><span>Where</span>${whereSelect('nt-unit')}</label><label class="fld"><span>Notes</span><textarea id="nt-notes" rows="2"></textarea></label><label class="fld"><span>Event in Sinhala (optional)</span><input class="txt si" id="nt-si" placeholder="සිංහලෙන්"></label></div>
     <div class="lv-h">First task</div><div class="form"><label class="fld"><span>Task</span><input class="txt" id="nt-task"></label><label class="fld"><span>Task in Sinhala (optional)</span><input class="txt si" id="nt-task-si" placeholder="සිංහලෙන්"></label><label class="fld"><span>Owner</span>${ownerSelect('nt-owner', '', 'data-ch="owner-new-only"')}</label><label class="fld"><span>Due</span><input type="date" class="txt" id="nt-due" value="${addDays(todayStr(), 14)}"></label></div>
     <div class="btns" style="margin-top:10px"><button class="btn primary" data-act="task-add">Create event</button></div><p class="note">Add more tasks after creating it, under Pending events.</p></div>`;
-}
-// Events created by the planner (staff, capex, openings): one per key, updated as the plan changes.
-async function upsertAutoTask(key, title, u, ym) {
-  const old = Store.get(key);
-  if (!old && Store.get('taskdel:' + key)) return; // deleted by hand: not made again unless asked
-  if (!title) { if (old && !itemsOf(old).some(i => i.done || i.owner) && !old.notes) await Store.del(key); return; }
-  if (old && old.title === title) return;
-  const ev = { ...(old || { status: 'pending', notes: '', createdAt: new Date().toISOString(), due: `${ym}-01`, items: [{ id: newId(), text: title, owner: '', due: `${ym}-01`, done: false }] }), title, where: u ? u.name : '', unit: u ? u.id : '', ym, source: 'auto' };
-  if (old && ev.items && ev.items.length === 1 && ev.items[0].text === old.title) ev.items = [{ ...ev.items[0], text: title }];
-  await Store.set(key, ev);
-}
-async function logChange(u, ym, field, label, from, to) {
-  const key = `dec:chg:${u.id}:${ym}:${field}`, old = Store.get(key);
-  if (old && old.status === 'tasked') {
-    const text = `${u.name} · ${monthLabel(ym)}: ${label} changed from ${old.from ?? from} to ${to}`;
-    if (old.task && Store.get(old.task)) await updRec(old.task, ev => { if (ev.title === old.text) ev.title = text; (ev.items || []).forEach(i => { if (i.text === old.text) i.text = text; }); });
-    await Store.set(key, { ...old, to, text });
-    return;
-  }
-  const f0 = old && old.status === 'open' && old.from != null ? old.from : from;
-  if (f0 === to) { if (old) await Store.del(key); return; }
-  await Store.set(key, { kind: 'change', unit: u.id, where: u.name, ym, field, from: f0, to, text: `${u.name} · ${monthLabel(ym)}: ${label} changed from ${f0} to ${to}`, status: 'open', createdAt: (old && old.createdAt) || new Date().toISOString() });
 }
 'use strict';
 /* =====================================================================
@@ -2200,14 +2249,18 @@ function printBudget() {
   printDocs(docs);
 }
 // ---------- Tasks under the budget print ----------
-// Only tasks people wrote (not the events the planner makes itself). A branch's page lists that branch's tasks;
+// Budget tasks from the Task Manager that people wrote (not the ones the planner makes itself). A branch's page lists that branch's tasks;
 // the group page lists group-wide ones. Grouped by the month they are due; open ones and completed ones (marked done).
 function budgetTasks(s, ms, si) {
-  const ev = allTasks().filter(t => t.source === 'manual' && (s.kind === 'unit' ? t.unit === s.id : s.kind === 'group' && !s.id ? !t.unit : false));
+  const byId = Object.fromEntries(TM.rows.map(r => [r.id, r]));
+  const inS = r => { const uid = tmUnit(r); return s.kind === 'unit' ? uid === s.id : s.kind === 'group' && !s.id ? !uid || !unitById(uid) : false; };
   const G = new Map(), put = (g, x) => { if (!G.has(g)) G.set(g, []); G.get(g).push(x); };
-  for (const t of ev) for (const i of itemsOf(t)) {
-    if (si && !(i.si || '').trim()) continue;
-    const due = i.due || t.due || '', m = due.slice(0, 7);
+  for (const r of TM.rows) {
+    if ((r.src || {}).auto || !inS(r)) continue;
+    if (si && !(r.title_si || '').trim()) continue;
+    const p = r.parent_id && byId[r.parent_id], t = p ? { title: p.title, si: p.title_si || '' } : { title: '', si: '' };
+    const i = { text: r.title, si: r.title_si || '', owner: tmResp(r), done: r.status === 'completed', doneAt: (r.completed_at || '').slice(0, 10) };
+    const due = r.due_date || '', m = due.slice(0, 7);
     if (m && ms.includes(m)) put(m, { t, i, due });
     else if (!i.done && m && m < ms[0]) put('early', { t, i, due });
     else if (!i.done && !m) put('none', { t, i, due });
@@ -2218,7 +2271,7 @@ function budgetTasksHtml(s, ms) {
   const T = budgetTasks(s, ms), lab = g => g === 'early' ? `Before ${monthLabel(ms[0])} (still open)` : g === 'none' ? 'No due date' : monthLabel(g);
   const h = '<h2 style="font-size:15px;margin:16px 0 6px">Tasks</h2>';
   if (!T.length) return h + `<p class="note">No tasks${s.kind === 'unit' ? ' for this branch' : ' for the group as a whole'} in these months.</p>`;
-  return h + `<div class="tw"><table class="zebra"><thead><tr><th class="l">Task</th><th class="l">Event</th><th class="l">Owner</th><th class="dt">Due</th><th class="l">Status</th></tr></thead><tbody>
+  return h + `<div class="tw"><table class="zebra"><thead><tr><th class="l">Task</th><th class="l">Main task</th><th class="l">Responsible</th><th class="dt">Deadline</th><th class="l">Status</th></tr></thead><tbody>
     ${T.map(({ g, rows }) => `<tr class="total"><td class="l" colspan="5">${esc(lab(g))}</td></tr>` + rows.map(({ t, i, due }) => `<tr><td class="l" style="white-space:normal">${esc(i.text || t.title)}</td><td class="l" style="white-space:normal">${esc(t.title)}</td><td class="l">${esc(i.owner || '')}</td><td class="dt">${fmtDate(due)}</td><td class="l">${i.done ? `✓ Done ${fmtDate(i.doneAt)}` : esc(timing(due) || 'Open')}</td></tr>`).join('')).join('')}</tbody></table></div>`;
 }
 
@@ -2261,6 +2314,7 @@ function siBudgetDoc(s, ms, kindOf, b) {
   return { bare: true, cls: 'si sipage', title: '', meta: '', html: `<h1>${SI.budget} · ${esc(scopeName(s))}</h1><div class="meta">${b ? esc(b.name) : SI.plan} · ${esc(perLabel('bud'))} · ${SI.rs} · ${SI.printed} ${fmtDate(todayStr())}</div>${table}<h2 class="sih2">${SI.tasks}</h2>${tasks}` };
 }
 async function printBudgetSi() {
+  await TM.load();
   if (!document.getElementById('si-font')) { const l = document.createElement('link'); l.id = 'si-font'; l.rel = 'stylesheet'; l.href = 'https://fonts.googleapis.com/css2?family=Noto+Sans+Sinhala:wght@400;600;700&display=swap'; document.head.appendChild(l); }
   try { await Promise.race([document.fonts.load('16px "Noto Sans Sinhala"', 'අයවැය'), new Promise(r => setTimeout(r, 2500))]); } catch (e) { /* the built-in Sinhala font is used */ }
   withFolded(() => {
@@ -5131,7 +5185,7 @@ const distP = L => L && rev(L) ? distributable(L) / rev(L) : null;
 function ovBenchRows(A, B, K) { return BENCH_ITEMS.map(([label, f, sk]) => { const rt = X => X && shareBase(X, sk) ? f(X) / shareBase(X, sk) : null, k = rt(K), b = rt(B), a = rt(A); return { label, k, b, a, bi: k && b != null ? b / k : null, ai: k && a != null ? a / k : null }; }); }
 function ovExtras(id, fy, monthL, A, B, K, bl, periodTxt) {
   const ser = [{ name: 'Actual', vals: fy.map(m => distP(monthL(m).A)), color: C_ACT }, { name: bl, vals: fy.map(m => distP(monthL(m).B)), color: C_BUD, dash: '7 5' }, { name: 'Benchmark', vals: fy.map(m => distP(monthL(m).K)), color: C_REF, dash: '2 4' }];
-  const tasks = openItems().filter(i => i.due && i.due < todayStr()).map(i => ({ title: `${i.text}${i.text !== i.ev.title ? ' · ' + i.ev.title : ''}`, where: i.ev.where, due: i.due, owner: i.owner })).sort((a, b) => a.due.localeCompare(b.due));
+  const tasks = tmOverdue();
   const kd = distP(K), ad = distP(A), bd = distP(B);
   return `<section id="${id}"><h2 class="ovsec">Benchmarks and tasks</h2><div class="grid2"><div class="card"><h3>Distributable cost as % of sales</h3>${ovLine({ ms: fy, series: ser, fmt: v => pct(v, 1), zero: false })}
       <p class="note">Production salaries + 50% of branch overheads (incl. branch managers) + regional costs. ${periodTxt}: actual ${pctOrDash(ad)}, ${bl.toLowerCase()} ${pctOrDash(bd)}, benchmark ${pctOrDash(kd)}.</p></div>
@@ -5337,15 +5391,17 @@ document.addEventListener('click', async e => {
     case 'tab': ui.tab = d.id; return go();
     case 'unlock': if (online()) return noRight('unlock (your sign-in decides what you can do)'); await askPin(d.level === 'director' ? 'Set-up needs the director PIN.' : 'Enter the director PIN or the operations head password.', d.level || 'ops'); return go();
     case 'lock': ui.unlockUntil = 0; ui.role = null; return go();
-    case 'signout': if (Store.unsaved() && !await askConfirm(`${Store.unsaved()} change(s) are not saved yet. Sign out anyway? They stay on this computer and are sent the next time you sign in here.`)) return; Store.saveSession(null); Store.data = {}; Store.bump(); ui.showPay = false; return go();
+    case 'signout': TM.reset(); if (Store.unsaved() && !await askConfirm(`${Store.unsaved()} change(s) are not saved yet. Sign out anyway? They stay on this computer and are sent the next time you sign in here.`)) return; Store.saveSession(null); Store.data = {}; Store.bump(); ui.showPay = false; return go();
     case 'planym': ui.planToday = d.v === 'today'; if (d.v !== 'today') { ui.ym = d.v; ui.per.var = null; ui.per.wi = null; } return go();
     case 'menu-region': ui.menuRegion = ui.menuRegion === d.id ? null : d.id; return go();
     case 'export': return doExport(d.kind);
     case 'daily': ui.daily = d.v === 'true'; return go();
-    case 'staff-task': { await Store.del('taskdel:' + d.key); const u = unitById(d.uid); await syncStaffTasks(u, d.key.split(':')[3]); toast('Event added on Tasks & Actions.'); return go(); }
+    case 'staff-task': { TM.force.add(d.key); delete TM.synced[d.key]; const u = unitById(d.uid); await syncStaffTasks(u, d.key.split(':')[3]); toast('Task sent to the Task Manager.'); return go(); }
     case 'staffview': ui.staffView = d.v === 'true'; return go();
     case 'acttype': ui.actType = d.v; ui.actPeriod = null; return go();
     case 'dectab': ui.decTab = d.v; return go();
+    case 'tm-refresh': await tmTick(); toast('Tasks refreshed.'); return render();
+    case 'tm-old-clear': return tmOldClear();
     case 'wi-reset': ui[d.w] = {}; return go();
     case 'step': return stepAction(d, +d.d);
     case 'preset': { const u = unitById(d.uid); await updPlan(u, PYM(), p => { if (p[d.f]) delete p[d.f][d.k]; }); const key = `dec:chg:${u.id}:${PYM()}:${d.f === 'sales' ? 'sales' : 'rm'}.${d.k}`; const dc = Store.get(key); if (dc && dc.status !== 'tasked') await Store.del(key); return go(); }
@@ -5405,7 +5461,7 @@ document.addEventListener('click', async e => {
       const id = newId(); await Store.set('budget:' + id, { ...snapshotBudget(name.trim() || `Budget ${fy}`, ms), approvedBy: Store.session ? Store.session.user : (ui.role === 'ops' ? 'Operations head' : 'Director') }); await saveCfg(c => { c.budgetId = id; }); ui.per.bud = null;
       toast('Budget approved and locked.'); return go();
     }
-    case 'print-budget': return withFolded(printBudget);
+    case 'print-budget': await TM.load(); return withFolded(printBudget);
     case 'print-budget-si': return printBudgetSi();
     case 'print-var': return withFolded(printVariance);
     // Actuals
@@ -5829,10 +5885,11 @@ async function startRemote() {
   try { await Store.loadRemote(); } catch (e) { if (/401|JWT/.test(e.message)) { Store.saveSession(null); return render(); } Store.error = 'Could not load: ' + e.message; }
   await ensureConfig(); render();
   Store.applyOutbox(); render();
+  tmTick(); clearInterval(startRemote.tm); startRemote.tm = setInterval(() => { if (document.visibilityState === 'visible') tmTick(); }, 120000);
   clearInterval(startRemote.t); startRemote.t = setInterval(() => Store.poll(), 30000);
   clearInterval(startRemote.r); startRemote.r = setInterval(() => { if (Store.unsaved()) Store.flush(); }, 15000);
   window.addEventListener('online', () => Store.flush());
-  window.addEventListener('focus', () => Store.poll());
+  window.addEventListener('focus', () => { Store.poll(); tmTick(false); });
 }
 Store.onChange = kind => {
   if (kind === 'remote') { const a = document.activeElement; if (a && /INPUT|SELECT|TEXTAREA/.test(a.tagName) && a.closest('#app')) { Store.dirtyRender = true; return; } render(); }
