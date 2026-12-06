@@ -22,9 +22,12 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .hidden { display: none !important; }
 
 /* Header */
+.btn.primary .pill { background: #fff; color: var(--green); }
+.tmbtn { background: #a3122a; border-color: #a3122a; color: #fff !important; text-decoration: none; font-weight: 700; }
+.tmbtn:hover { background: #870e22; border-color: #870e22; }
 header.top { position: sticky; top: 0; z-index: 20; background: var(--surface); border-bottom: 1px solid var(--line); }
 .bar { display: flex; align-items: center; gap: 12px; padding: 10px 16px; flex-wrap: wrap; }
-.bar h1 { margin-right: 6px; color: var(--brown); font-weight: 700; }
+.bar h1 { margin-right: 6px; color: #9a3412; font-weight: 800; font-size: 24px; letter-spacing: .2px; }
 .menu-btn { display: inline-flex; align-items: center; gap: 8px; padding: 7px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-2); cursor: pointer; font-weight: 600; }
 .menu-btn:hover { border-color: var(--accent); }
 .sync { margin-left: auto; font-size: 12px; color: var(--muted); display: flex; gap: 10px; align-items: center; }
@@ -160,6 +163,9 @@ input:disabled, select:disabled { background: var(--surface-2); color: var(--mut
 
 /* Chart */
 .chart svg { width: 100%; height: auto; display: block; }
+.legend { flex-wrap: wrap; align-items: center; }
+.legend span { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.chart .legend svg, .legend svg { width: 22px !important; height: 10px; display: inline-block; flex: none; }
 .legend { display: flex; gap: 14px; font-size: 12px; color: var(--muted); margin-top: 4px; }
 .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
 
@@ -208,7 +214,7 @@ input:disabled, select:disabled { background: var(--surface-2); color: var(--mut
 .incbar { height: 14px; background: var(--surface-2); border-radius: 4px; overflow: hidden; } .incbar span { display: block; height: 100%; background: var(--good); }
 tr.sel > td { box-shadow: inset 0 0 0 9999px rgba(46,125,50,.08); }
 .linkbtn { background: none; border: 0; padding: 0; color: var(--brown, #6b3e1d); text-decoration: underline; cursor: pointer; font: inherit; text-align: left; }
-.card h3 { font-size: 14px; margin: 14px 0 6px; }
+.card h3 { font-size: 16px; font-weight: 700; margin: 14px 0 8px; color: var(--ink); }
 /* Incentive dashboards */
 .hb.nol { grid-template-columns: minmax(0, 1fr) 60px; } .hb { display: grid; grid-template-columns: 170px minmax(0, 1fr) 100px; gap: 8px; align-items: center; margin: 4px 0; font-size: 13px; }
 .hb-l { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .hb-v { text-align: right; font-weight: 600; }
@@ -244,7 +250,8 @@ table.heat td { font-weight: 600; } .hm-g { background: var(--good-soft); color:
 .segbar .ok { background: var(--good-soft); color: var(--good); } .segbar .no { background: var(--bad-soft); color: var(--bad); } .segbar .na { background: var(--surface-2); color: var(--muted); }
 tr.sub > td { border-bottom: 1px solid var(--line); padding-top: 0; }
 /* Overview */
-.ovsec { color: var(--brown); margin: 22px 0 8px; font-size: 18px; }
+.ovsec { color: var(--brown); margin: 22px 0 8px; font-size: 18px; font-weight: 700; }
+.ovdate { font-weight: 700; font-size: 14px; color: var(--ink); }
 .ovnav { display: flex; gap: 14px; flex-wrap: wrap; margin-top: 8px; font-size: 13px; } .ovnav a { color: var(--green); }
 .ovkpis { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; }
 .ovk { background: var(--surface); border: 1px solid var(--line); border-left: 5px solid var(--line); border-radius: 8px; padding: 9px 12px; }
@@ -1353,8 +1360,8 @@ function perPicker(key, label) {
     ${p.n != null ? `<label class="note">for <select id="per-${key}-n" data-ch="per" data-key="${key}" data-f="n">${Array.from({ length: 24 }, (_, i) => i + 1).map(n => `<option value="${n}"${n === p.n ? ' selected' : ''}>${n} month${n > 1 ? 's' : ''}</option>`).join('')}</select></label>`
       : `<label class="note">to <select id="per-${key}-to" data-ch="per" data-key="${key}" data-f="to">${opts(p.to)}</select></label>`}</div>`;
 }
-const TABS = [['overview', 'Overview'], ['planner', 'Monthly planner'], ['decisions', 'Decisions & actions'], ['budgets', 'Budgets'], ['actuals', 'Actuals'], ['variance', 'Variance analysis'], ['ranking', 'Branch ranking'],
-  ['incentives', 'Staff incentives'], ['taskeff', 'Task efficiency', 'Phase 2'], ['vat', 'VAT readiness']];
+const TABS = [['overview', 'Overview'], ['planner', 'Monthly planner'], ['decisions', 'Tasks & Actions'], ['budgets', 'Budgets'], ['actuals', 'Actuals'], ['variance', 'Variance analysis'], ['ranking', 'Branch ranking'],
+  ['incentives', 'Staff incentives'], ['vat', 'VAT readiness']];
 const SETUP = [['logins', 'Logins & passwords'], ['users', 'Users and roles'], ['history', 'History of changes'], ['structure', 'Group structure'], ['split', 'Regional cost distribution'], ['disc', 'Transfer discounts'], ['tax', 'Tax'], ['bench', 'Benchmark ratios & categories'], ['base', 'Base figures (today)'], ['settings', 'Settings, backup & PIN']];
 
 // Who may do what. Online (shared database): each person signs in with their own account, and their role comes from
@@ -1478,7 +1485,7 @@ function lockInputs() {
     const d = el.dataset; if (KEEP_ACT.has(d.act) || KEEP_CH.has(d.ch) || d.kind === 'wi' || d.kind === 'wirm' || d.w || el.closest('.monthtabs, .seg, .exportbar, [data-pifold] summary')) return;
     el.disabled = true; el.title = 'View only for your role';
   });
-  const m = $('#main'); if (m && !m.querySelector('.ro-note')) m.insertAdjacentHTML('afterbegin', `<div class="callout ro-note">View only: your role (${esc(ROLE_NAME[myRole()] || 'none')}) can't change ${ui.tab === 'actuals' ? 'actual figures' : ui.tab === 'decisions' ? 'Decisions & actions' : 'the plan'}.</div>`);
+  const m = $('#main'); if (m && !m.querySelector('.ro-note')) m.insertAdjacentHTML('afterbegin', `<div class="callout ro-note">View only: your role (${esc(ROLE_NAME[myRole()] || 'none')}) can't change ${ui.tab === 'actuals' ? 'actual figures' : ui.tab === 'decisions' ? 'Tasks & Actions' : 'the plan'}.</div>`);
 }
 // Thousand separators in number boxes (10000000 shows as 10,000,000). Typing is unchanged; commas are ignored when saving.
 function decoratePct() {
@@ -1525,7 +1532,7 @@ function headerHtml() {
   return `<header class="top"><div class="bar"><h1>Salgado Budget Planner</h1>
     <button class="menu-btn" data-act="menu" aria-expanded="${ui.menu}">☰ ${esc(title)} ▾</button>
     ${ui.setup ? '<button class="btn" data-act="leave-setup">← Back to the planner</button>' : `<label class="note">Month <select id="hdr-ym" data-ch="ym">${ms.map(m => `<option value="${m}"${m === ui.ym ? ' selected' : ''}>${monthLabel(m)}</option>`).join('')}</select></label>`}
-    <span class="sync">${sync}${online() ? '<a class="btn sm" href="tasks.html" style="text-decoration:none">Task Manager</a>' : ''}<button class="btn sm" data-act="undo" ${Undo.size() ? '' : 'disabled'} title="${esc(Undo.label())}">↶ Undo</button>${canSeePay() ? `<button class="btn sm${payOn() ? ' warnbtn' : ''}" data-act="showpay" title="Branch manager and regional manager salaries shown separately on your screen only (never in prints or Excel); switches off by itself after 30 minutes">${payOn() ? '👁 Manager pay shown · hide' : '👁 Show manager pay'}</button>` : ''}${online() ? `<span class="pill who" title="Signed in as ${esc((Store.session || {}).user || '')}">${esc(((Store.session || {}).name || '').trim() || ((Store.session || {}).user || '').replace('@' + LOGIN_DOMAIN, ''))} · ${esc(ROLE_NAME[myRole()] || 'No role')}</span><button class="btn sm" data-act="signout">Sign out</button>` : `<button class="lockbtn${isOps() ? ' open' : ''}" data-act="${isOps() ? 'lock' : 'unlock'}">${isOps() ? `🔓 ${ui.role === 'director' ? 'Director' : 'Operations head'} · lock now` : '🔒 Locked'}</button>`}</span></div>
+    <span class="sync">${sync}${online() ? '<a class="btn sm tmbtn" href="tasks.html">Task Manager</a>' : ''}<button class="btn sm" data-act="undo" ${Undo.size() ? '' : 'disabled'} title="${esc(Undo.label())}">↶ Undo</button>${canSeePay() ? `<button class="btn sm${payOn() ? ' warnbtn' : ''}" data-act="showpay" title="Branch manager and regional manager salaries shown separately on your screen only (never in prints or Excel); switches off by itself after 30 minutes">${payOn() ? '👁 Manager pay shown · hide' : '👁 Show manager pay'}</button>` : ''}${online() ? `<span class="pill who" title="Signed in as ${esc((Store.session || {}).user || '')}">${esc(((Store.session || {}).name || '').trim() || ((Store.session || {}).user || '').replace('@' + LOGIN_DOMAIN, ''))} · ${esc(ROLE_NAME[myRole()] || 'No role')}</span><button class="btn sm" data-act="signout">Sign out</button>` : `<button class="lockbtn${isOps() ? ' open' : ''}" data-act="${isOps() ? 'lock' : 'unlock'}">${isOps() ? `🔓 ${ui.role === 'director' ? 'Director' : 'Operations head'} · lock now` : '🔒 Locked'}</button>`}</span></div>
     ${ui.setup ? '' : kpiHtml() + `<nav class="tabs" role="tablist">${TABS.filter(([id]) => !(isMarketing() && id === 'incentives')).map(([id, l, later]) => `<button role="tab" data-act="tab" data-id="${id}" aria-selected="${ui.tab === id}">${esc(l)}${later ? `<span class="later">${later}</span>` : ''}</button>`).join('')}</nav>`}</header>`;
 }
 // Save state in the header. Unsaved changes are shown in red until the database confirms them.
@@ -1537,7 +1544,7 @@ function syncHtml() {
 function kpiHtml() {
   const ym = ui.ym, B = scopeL(ui.scope, ym, 'bp'), A = scopeL(ui.scope, ym, 'actual'), meta = actualMeta(ui.scope, ym), b = currentBudget(), BL = A ? scopeL(ui.scope, ym, 'bp', reportedSet(ui.scope, ym)) : null, bw = inBudget(ym) ? 'Budgeted' : 'Planned';
   const est = meta.weekly.length ? ' · <span class="pill warn">part from weekly</span>' : '';
-  const vs = (k, a, bb) => { if (a == null || bb == null) return ''; const v = varianceOf(k, bb, a); return `<span class="pill ${statusOf(v) === 'good' ? 'good' : statusOf(v) === 'amber' ? 'warn' : 'bad'}">${spct(v.pct)}</span>`; };
+  const vs = (k, a, bb) => { if (a == null || bb == null) return ''; const v = varianceOf(k, bb, a); return `<span class="pill ${statusOf(v) === 'good' ? 'good' : statusOf(v) === 'amber' ? 'warn' : 'bad'}" title="Against the ${inBudget(ym) ? 'budget' : 'plan'} of the same branches: ${money(bb)}">${bb > 0 ? spct(v.pct) : (v.diff >= 0 ? '+' : '−') + money(Math.abs(v.diff)).replace(/^−/, '')}</span>`; };
   return `<div class="kpis">
     <div class="kpi"><div class="lab">${bw} sales · ${monthLabel(ym)}</div><div class="v">${B ? money(B.sales) : '—'}</div><div class="sub">${inBudget(ym) ? esc(b.name) : 'Plan · not in an approved budget'}</div></div>
     <div class="kpi"><div class="lab">Actual sales · ${monthLabel(ym)}${meta.weekly.length ? ' (projected)' : ''}</div><div class="v">${A ? money(A.sales) : '—'}</div><div class="sub">${A ? vs('sales', A.sales, BL && BL.sales) + est + (meta.weekly.length ? ` · so far ${money(sum(meta.weekly.filter(r => !r.incomplete).map(r => r.salesTD)) + (A.sales - sum(meta.weekly.filter(r => !r.incomplete).map(r => unitL(r.u, ym, 'actual').sales))))}` : '') : 'Nothing entered yet'}</div></div>
@@ -1669,7 +1676,7 @@ VIEWS.overview = {
         <div class="card"><h2>${monthLabel(ui.ym)} · budget vs actual</h2>${metaNotes(sc, ui.ym)}
         ${B || A ? `<table class="zebra"><thead><tr><th></th><th>Budget</th><th>Actual</th><th>Variance</th></tr></thead><tbody>${['sales', 'gp', 'gc', ...(rest ? [] : ['nc']), 'pbt', 'np'].map(k => { const b = B ? getV(B, k) : null, a = A ? getV(A, k) : null, v = varianceOf(k, b, a); return `<tr class="${k === 'np' ? 'total' : ''}"><td>${esc(lineLabel(k))}</td><td data-v="${b ?? ''}">${money(b)}</td><td data-v="${a ?? ''}">${money(a)}</td><td>${v ? `${money(v.diff)} ${statusPill(statusOf(v))}` : '—'}</td></tr>`; }).join('')}</tbody></table>` : '<p class="note">No budget or actual figures for this month.</p>'}</div></div>
       <div class="grid2"><div class="card"><h2>Biggest gaps against ${inBudget(ui.ym) ? 'budget' : 'plan'} · ${monthLabel(ui.ym)}</h2>${top(B, inBudget(ui.ym) ? 'budget' : 'plan')}</div><div class="card"><h2>Biggest gaps against benchmarks · ${monthLabel(ui.ym)}</h2>${top(K, 'benchmark')}</div></div>
-      <div class="card"><h2>Overdue tasks</h2>${tasks.length ? `<div class="list">${tasks.slice(0, 6).map(t => `<div class="item"><div class="t">${esc(t.title)}</div><div class="meta"><span>${esc(t.where || '')}</span><span class="neg">due ${fmtDate(t.due)}</span><span>${esc(t.owner || 'no owner')}</span></div></div>`).join('')}</div>${tasks.length > 6 ? `<p class="note">…and ${tasks.length - 6} more on Decisions & actions.</p>` : ''}` : '<p class="note">Nothing overdue.</p>'}</div>`;
+      <div class="card"><h2>Overdue tasks</h2>${tasks.length ? `<div class="list">${tasks.slice(0, 6).map(t => `<div class="item"><div class="t">${esc(t.title)}</div><div class="meta"><span>${esc(t.where || '')}</span><span class="neg">due ${fmtDate(t.due)}</span><span>${esc(t.owner || 'no owner')}</span></div></div>`).join('')}</div>${tasks.length > 6 ? `<p class="note">…and ${tasks.length - 6} more on Tasks & Actions.</p>` : ''}` : '<p class="note">Nothing overdue.</p>'}</div>`;
   },
   sheets() {
     const D = overviewData(), bl = currentBudget() ? 'Budget' : 'Plan', H = t => ({ v: t, head: true }), n = v => v == null ? null : v, P = v => v == null ? null : { v, pct: true };
@@ -1764,7 +1771,8 @@ VIEWS.planner = {
     const ym = PYM(), us = scopeUnits(sc).filter(u => openIn(u, ym));
     const L = scopeL(sc, ym, 'plan');
     const extras = sc.kind === 'group' ? '' : ui.no ? `${openingCard(sc, ym)}${capexCard(us, ym)}` : `<div class="grid2">${capexCard(us, ym)}${openingCard(sc, ym)}</div>`;
-    return `<div class="card"><header><h2>${esc(scopeName(sc))} · ${monthLabel(ym)}</h2><span class="btns">${daySeg()}<span class="note">Plan${ui.daily ? ` · per day (÷ ${dim(ym)} days)` : ''}</span></span></header>${tabs}</div>${extras}
+    const zeroS = scopeUnits(sc).filter(u => { const P = unitL(u, ym, 'plan'); return P && P.sales <= 0 && (P.prod + P.ss + P.oh + P.bm) > 0; });
+    return `${zeroS.length ? `<div class="callout warn"><b>No sales planned for ${monthLabel(ym)}</b> at ${zeroS.map(u => esc(u.name)).join(', ')}, but staff and overheads are still in the plan, so it shows a loss. If that is not intended, clear the sales boxes for the month (empty returns them to the normal figure).</div>` : ''}<div class="card"><header><h2>${esc(scopeName(sc))} · ${monthLabel(ym)}</h2><span class="btns">${daySeg()}<span class="note">Plan${ui.daily ? ` · per day (÷ ${dim(ym)} days)` : ''}</span></span></header>${tabs}</div>${extras}
       ${sc.kind === 'group' ? '' : salesTableCard(us, ym)}
       <div class="card"><header><h2>Planned P&L · ${monthLabel(ym)}</h2><label class="tick"><input type="checkbox" data-ch="showcats" ${ui.showCats ? 'checked' : ''}> sales by category</label></header>${plTable([{ label: monthLabel(ym) + (ui.daily ? ' · per day' : ''), L: perDay(L, dim(ym)) }], { cats: ui.showCats, rest: scopeAllRest(sc), pctOfSales: true })}</div>`;
   },
@@ -1807,8 +1815,8 @@ function capexCard(us, ym) {
   us.forEach(u => { const pi = planInputs(u, ym), i = months().indexOf(ym), prev = i > 0 && openIn(u, ymAdd(ym, -1)) ? planInputs(u, ymAdd(ym, -1)) : null; Object.entries(pi.staff).forEach(([s, x]) => { if (x.add.sen || x.add.jun) staff.push({ u, s, x }); }); });
   return `<div class="card"><h2>Capex, maintenance & staff · ${monthLabel(ym)}</h2>
     <div class="tw"><table><thead><tr><th>Branch</th><th>Capex (Rs)</th><th>Maintenance (Rs)</th></tr></thead><tbody>${us.map(u => { const p = planRec(u)[ym] || {}; return `<tr><td>${esc(u.name)}</td><td><input class="num" id="cx-${u.id}" data-ch="capex" data-uid="${u.id}" data-k="capex" value="${isNum(p.capex) ? p.capex : ''}" placeholder="0"></td><td><input class="num" id="mt-${u.id}" data-ch="capex" data-uid="${u.id}" data-k="maint" value="${isNum(p.maint) ? p.maint : ''}" placeholder="0"></td></tr>`; }).join('')}</tbody></table></div>
-    <p class="note">Small items, charged in full to this month under branch expenses. Each entry adds a task on Decisions & actions.</p>
-    <div class="lv-h">Staff recruited or removed this month (from the levers)</div>${staff.length ? staff.map(x => { const key = `task:staff:${x.u.id}:${ym}:${x.s}`, has = !!Store.get(key); return `<div style="margin:3px 0">${esc(staffChangeText(x.x.add))} · ${esc(staffName(x.s))} at ${esc(x.u.name)} (now ${x.x.sen} senior, ${x.x.jun} junior) ${has ? '<span class="pill good">event on Decisions & actions</span>' : `<span class="pill">no event</span> <button class="btn sm" data-act="staff-task" data-uid="${x.u.id}" data-key="${key}">Add event</button>`}</div>`; }).join('') : '<p class="note">No staff changes this month.</p>'}</div>`;
+    <p class="note">Small items, charged in full to this month under branch expenses. Each entry adds a task on Tasks & Actions.</p>
+    <div class="lv-h">Staff recruited or removed this month (from the levers)</div>${staff.length ? staff.map(x => { const key = `task:staff:${x.u.id}:${ym}:${x.s}`, has = !!Store.get(key); return `<div style="margin:3px 0">${esc(staffChangeText(x.x.add))} · ${esc(staffName(x.s))} at ${esc(x.u.name)} (now ${x.x.sen} senior, ${x.x.jun} junior) ${has ? '<span class="pill good">event on Tasks & Actions</span>' : `<span class="pill">no event</span> <button class="btn sm" data-act="staff-task" data-uid="${x.u.id}" data-key="${key}">Add event</button>`}</div>`; }).join('') : '<p class="note">No staff changes this month.</p>'}</div>`;
 }
 // New outlet or branch: type, categories, small kitchens, where each category comes from (and at what discount or cost), then its costs.
 function openingCard(sc, ym) {
@@ -1867,7 +1875,7 @@ function salesTableCard(us, ym) {
     ${us.some(u => (PU(u) || {}).discMiss && PU(u).discMiss.length) ? `<p class="callout warn">Discount not set for: ${us.filter(u => (PU(u) || {}).discMiss.length).map(u => `${esc(u.name)} (${PU(u).discMiss.map(c => esc(catById(c).name)).join(', ')})`).join('; ')}. Their purchases count as zero until you set it in Set-up › Transfer discounts.</p>` : ''}</div>`;
 }
 
-// ---------- Decisions & actions: events, each with several tasks (owner, due date, done) ----------
+// ---------- Tasks & Actions: events, each with several tasks (owner, due date, done) ----------
 const allTasks = () => Store.keys('task:').map(k => ({ key: k, ...Store.get(k) }));
 const allDecs = () => Store.keys('dec:').map(k => ({ key: k, ...Store.get(k) }));
 const inScope = uid => { if (ui.scope.kind === 'group' && !ui.scope.id) return true; if (!uid) return ui.scope.kind === 'group'; if (ui.scope.kind === 'group') return scopeUnits(ui.scope).some(u => u.id === uid); const u = unitById(uid); if (!u) return false; return ui.scope.kind === 'unit' ? u.id === ui.scope.id : u.regionId === ui.scope.id; };
@@ -1891,7 +1899,7 @@ VIEWS.decisions = {
   levers() {
     const T = allTasks().filter(x => inScope(x.unit)), d = allDecs().filter(x => x.status === 'open' && inScope(x.unit));
     const b = (id, l, n) => `<button class="btn${ui.decTab === id ? ' primary' : ''}" style="width:100%;text-align:left;margin-bottom:6px" data-act="dectab" data-v="${id}">${l}${n != null ? ` <span class="pill">${n}</span>` : ''}</button>`;
-    return `<h2>Decisions & actions</h2><p class="note">${esc(scopeName(ui.scope))}</p><div style="margin-top:10px">${b('pending', 'Pending events', T.filter(x => !eventDone(x)).length)}${b('owner', 'Tasks by owner', openItems(true).length)}${b('done', 'Completed events', T.filter(eventDone).length)}${b('decide', 'Decisions to be taken', d.length)}${b('new', '+ Create a new event')}</div>
+    return `<h2>Tasks & Actions</h2><p class="note">${esc(scopeName(ui.scope))}</p><div style="margin-top:10px">${b('pending', 'Pending events', T.filter(x => !eventDone(x)).length)}${b('owner', 'Tasks by owner', openItems(true).length)}${b('done', 'Completed events', T.filter(eventDone).length)}${b('decide', 'Decisions to be taken', d.length)}${b('new', '+ Create a new event')}</div>
       <div class="lv-h">Owners</div><p class="note">${owners().length ? esc(owners().join(', ')) : 'None yet: add one from any owner box.'}</p>`;
   },
   main() {
@@ -2018,7 +2026,7 @@ VIEWS.budgets = {
     const Ls = ms.map(m => scopeL(sc, m, kindOf(m))), T = sumL(Ls.filter(Boolean));
     const mixed = b && ms.some(m => !inB(m)), same = b && ms.length === b.months.length && ms.every(inB);
     const head = `<div class="card"><header><div><h2>${same ? 'Budget' : b && !mixed ? 'Budget' : b && ms.some(inB) ? 'Budget and plan' : 'Plan'} · ${perLabel('bud')}</h2><p class="note">${b ? `Approved budget: <b>${esc(b.name)}</b> (${monthLabel(b.months[0])} – ${monthLabel(b.months[b.months.length - 1])}), approved ${fmtDate(b.approvedAt)}${b.approvedBy ? ' by ' + esc(b.approvedBy) : ''}, locked. ` : 'No approved budget yet: below is the Monthly plan for the chosen months. '}${esc(scopeName(sc))}.</p></div>
-      <div class="btns"><button class="btn" data-act="print-budget">Print (with tasks)</button><button class="btn" data-act="print-budget-si">Print in Sinhala · සිංහලෙන්</button>${online() && !isApprover() ? '<span class="note">Budgets are approved by the super admin or the operations head.</span>' : same ? '<button class="btn" data-act="approve">Approve a new budget</button>' : `<button class="btn primary" data-act="approve">${b ? 'Replace the budget with the plan for ' : 'Approve the plan as the budget for '}${perLabel('bud')}</button>`}</div></header>
+      <div class="btns"><button class="btn" data-act="print-budget">Print (with tasks)</button><button class="btn" data-act="print-budget-si">Print in Sinhala · සිංහලෙන්</button>${online() && !isApprover() ? '<span class="note">Budgets are approved by the super admin or the operations head.</span>' : same ? '<button class="btn primary" data-act="approve">Approve a new budget</button>' : `<button class="btn primary" data-act="approve">${b ? 'Replace the budget with the plan for ' : 'Approve the plan as the budget for '}${perLabel('bud')}</button>`}</div></header>
       ${mixed ? `<div class="callout warn">Months outside the approved budget (${ms.filter(m => !inB(m)).map(monthLabel).join(', ')}) show the plan.</div>` : ''}
       <p class="note">Branch manager pay is inside branch overheads, regional manager pay inside back office staff, chef pay inside production staff.</p></div>`;
     const table = `<div class="card"><header><h2>${b && !mixed ? 'Budget' : b ? 'Budget and plan' : 'Plan'} · ${perLabel('bud')}${ui.daily ? ' · per day' : ''}</h2>${daySeg()}</header>${monthlyTable(Ls, T, { staff: true, rest: scopeAllRest(sc), months: ms })}</div>`;
@@ -2164,11 +2172,11 @@ VIEWS.variance = {
 function varianceReport(sc, ms, n) {
   if (!Array.isArray(ms)) ms = [ms];
   const days = sum(ms.map(dim)), A = perDay(scopeLM(sc, ms, 'actual'), days), rest = scopeAllRest(sc), lab = ms.length === 1 ? monthLabel(ms[0]) : `${monthLabel(ms[0])} – ${monthLabel(ms[ms.length - 1])}`;
-  if (n === 1) { const k = budgetOrPlan(ms), B = perDay(scopeLM(sc, ms, k, true), days); if (!B) return '<p class="note">No plan or budget for these months.</p>'; return plTable([{ label: bpLabel(ms), L: B }, { label: 'Actual', L: A }], { rest, cats: true, variance: [0, 1] }); }
+  if (n === 1) { const k = budgetOrPlan(ms), B = perDay(scopeLM(sc, ms, k, true), days); if (!B) return `<p class="note">${!A ? 'No actual figures entered for these months yet, so there is nothing to compare with the ' + bpLabel(ms).toLowerCase() + '.' : 'No plan or budget for these months.'}</p>`; return plTable([{ label: bpLabel(ms), L: B }, { label: 'Actual', L: A }], { rest, cats: true, variance: [0, 1] }); }
   if (n === 2) { const pm = ms.map(m => ymAdd(m, -ms.length)), P = perDay(scopeLM(sc, pm, 'actual'), sum(pm.map(dim))), pl = pm.length === 1 ? monthLabel(pm[0]) : `${monthLabel(pm[0])} – ${monthLabel(pm[pm.length - 1])}`; return plTable([{ label: pl, L: P }, { label: lab, L: A }], { rest, cats: true, variance: [0, 1] }); }
   if (n === 3) { const K = perDay(scopeLM(sc, ms, 'bench'), days); return plTable([{ label: 'Benchmark', L: K }, { label: 'Actual', L: A }], { rest, cats: true, variance: [0, 1] }); }
   const k4 = budgetOrPlan(ms), X = n === 4 ? scopeLM(sc, ms, k4, true) : scopeLM(sc, ms, 'bench');
-  if (!A || !X) return `<p class="note">${!A ? 'No actuals for these months yet.' : 'No budget for these months.'}</p>`;
+  if (!A || !X) return `<p class="note">${!A ? 'No actual figures entered for these months yet.' : n === 4 ? 'No plan or budget for these months.' : 'No benchmark figures for these months.'}</p>`;
   const ra = ratioRows(A, { rest }), rx = Object.fromEntries(ratioRows(X, { rest }).map(r => [r.k, r]));
   return `<div class="tw"><table class="zebra"><thead><tr><th>Ratio (share of sales)</th><th>${n === 4 ? bpLabel(ms) : 'Benchmark'}</th><th>Actual</th><th>Difference</th><th>Status</th></tr></thead><tbody>
     ${ra.map(r => { const x = rx[r.k] ? rx[r.k].v : null; if (r.v == null && x == null) return ''; const d = r.v != null && x != null ? r.v - x : null;
@@ -2453,13 +2461,13 @@ function describeKey(k) {
   if (p[0] === 'budget') { const b = Store.get(k); return 'Budget · ' + (b ? b.name : p[1]); }
   if (p[0] === 'act') return 'Actuals · ' + un(p[1]) + ' · ' + (p[2] === 'm' ? monthLabel(p[3]) : 'week of ' + fmtDate(p[3]));
   if (p[0] === 'actR') return 'Actuals · ' + rn(p[1]) + ' regional costs · ' + (p[2] === 'm' ? monthLabel(p[3]) : 'week of ' + fmtDate(p[3]));
-  if (p[0] === 'task' || p[0] === 'taskdel') return 'Decisions & actions · event';
-  if (p[0] === 'dec') return 'Decisions & actions · change note';
-  if (k === 'owners') return 'Decisions & actions · owners';
+  if (p[0] === 'task' || p[0] === 'taskdel') return 'Tasks & Actions · event';
+  if (p[0] === 'dec') return 'Tasks & Actions · change note';
+  if (k === 'owners') return 'Tasks & Actions · owners';
   if (p[0] === 'inc') return 'Incentives';
   return k;
 }
-const HIST_AREAS = [['', 'Everything'], ['config', 'Set-up'], ['base', 'Base figures'], ['plan', 'Plans'], ['budget', 'Budgets'], ['act', 'Actuals'], ['task', 'Decisions & actions']];
+const HIST_AREAS = [['', 'Everything'], ['config', 'Set-up'], ['base', 'Base figures'], ['plan', 'Plans'], ['budget', 'Budgets'], ['act', 'Actuals'], ['task', 'Tasks & Actions']];
 async function loadHistory() {
   const h = ui.hist = ui.hist || {}, to = h.to || todayStr(), from = h.from || ymAdd(thisYm(), -1) + '-01';
   const t0 = new Date(from + 'T00:00:00').toISOString(), t1 = new Date(to + 'T23:59:59.999').toISOString(); // the days as on this computer's clock
@@ -4694,9 +4702,10 @@ function ovUnits(u, L) {
   }
   return Object.values(rows).map(r => ({ ...r, contrib: r.sales - r.rm - r.staff, rmp: r.sales ? r.rm / r.sales : null, stp: r.sales ? r.staff / r.sales : null, cmb: r.sales ? (r.rm + r.staff) / r.sales : null, margin: r.sales ? (r.sales - r.rm - r.staff) / r.sales : null }));
 }
-const OV_PAL = ['#2a78d6', '#eb6834', '#0a7a3a', '#8a63c9', '#c0362f', '#a86a00', '#1d9aa6', '#d4538c', '#6b8e23', '#7a5230', '#4f6bed', '#999933', '#5b6662'];
-const catColor = c => OV_PAL[Math.max(0, CFG().cats.findIndex(k => k.id === c)) % OV_PAL.length];
-const unitColor = k => k === '_buy' ? '#9aa39f' : k === 'kitchen' ? OV_PAL[0] : OV_PAL[(Math.max(0, CFG().sections.findIndex(s => s.id === (String(k).startsWith('sm:') ? null : k))) + (String(k).startsWith('sm:') ? 7 : 0)) % OV_PAL.length];
+const OV_PAL = ['#1f6fd1', '#e8590c', '#2b8a3e', '#9c36b5', '#d6336c', '#e0a800', '#0c8599', '#5c3317', '#74b816', '#495057', '#f783ac', '#364fc7', '#a61e4d'];
+// Colours go by position among the items in the chart itself, so a chart with few items never repeats a colour.
+const catColor = (c, rows) => OV_PAL[Math.max(0, rows ? rows.findIndex(r => (Array.isArray(r) ? r[0] : r) === c) : CFG().cats.findIndex(k => k.id === c)) % OV_PAL.length];
+const unitColor = (k, list) => list ? (k === '_buy' ? '#9aa39f' : OV_PAL[Math.max(0, list.filter(x => x !== '_buy').indexOf(k)) % OV_PAL.length]) : k === '_buy' ? '#9aa39f' : k === 'kitchen' ? OV_PAL[0] : OV_PAL[(Math.max(0, CFG().sections.findIndex(s => s.id === (String(k).startsWith('sm:') ? null : k))) + (String(k).startsWith('sm:') ? 7 : 0)) % OV_PAL.length];
 
 // ---------- Charts (SVG; titles = tooltips; patterns as well as colours) ----------
 const C_ACT = 'var(--s1)', C_BUD = '#8a8f8c', C_REF = '#d08a00', C_PREV = '#8a63c9';
@@ -4722,12 +4731,12 @@ function ovLine({ ms, series, refs = [], fmt = money, h = 250, zero = true, zero
   return `<div class="chart">${svg}${svgLegend([...series.map(s => ({ name: s.name, color: s.color, dash: s.dash, dot: s.dot !== false })), ...refs.map(r => ({ name: r.name, color: r.color || C_REF, dash: r.dash || '10 4', w: 2 }))])}${note ? `<p class="note">${note}</p>` : ''}</div>`;
 }
 // Vertical bars (e.g. sales achievement %), coloured against a reference line.
-function ovBars({ ms, vals, ref = 1, fmt = v => pct(v, 0), tip = () => '', h = 220, good = v => v >= ref }) {
+function ovBars(o) { const { ms, vals, ref = 1, fmt = v => pct(v, 0), tip = () => '', h = 220, good = v => v >= ref } = o;
   const W = 900, P = { l: 56, r: 16, t: 18, b: 28 }, n = ms.length, cw = (W - P.l - P.r) / Math.max(1, n);
   const S = niceScale([...vals, ref, 0], true), y = v => P.t + (h - P.t - P.b) * (S.max - v) / (S.max - S.min || 1);
   return `<div class="chart"><svg viewBox="0 0 ${W} ${h}" role="img">
     ${[S.min, ref, S.max].map(t => `<text x="${P.l - 6}" y="${y(t) + 4}" font-size="11" text-anchor="end" fill="var(--muted)">${fmt(t)}</text>`).join('')}
-    ${vals.map((v, i) => v == null ? `<text x="${P.l + cw * i + cw / 2}" y="${y(0) - 4}" font-size="10" text-anchor="middle" fill="var(--muted)">no actuals</text>` : `<rect x="${P.l + cw * i + cw * 0.18}" y="${Math.min(y(v), y(0))}" width="${cw * 0.64}" height="${Math.abs(y(0) - y(v))}" fill="${good(v) ? 'var(--good)' : 'var(--bad)'}" opacity=".85"><title>${monthLabel(ms[i])}: ${fmt(v)}${tip(i)}</title></rect><text x="${P.l + cw * i + cw / 2}" y="${y(v) - 4}" font-size="11" text-anchor="middle" font-weight="600" fill="var(--ink)">${fmt(v)}</text>`).join('')}
+    ${vals.map((v, i) => v == null ? `<text x="${P.l + cw * i + cw / 2}" y="${y(0) - 4}" font-size="10" text-anchor="middle" fill="var(--muted)">${o.why ? o.why[i] : 'no actuals'}</text>` : `<rect x="${P.l + cw * i + cw * 0.18}" y="${Math.min(y(v), y(0))}" width="${cw * 0.64}" height="${Math.abs(y(0) - y(v))}" fill="${good(v) ? 'var(--good)' : 'var(--bad)'}" opacity=".85"><title>${monthLabel(ms[i])}: ${fmt(v)}${tip(i)}</title></rect><text x="${P.l + cw * i + cw / 2}" y="${y(v) - 4}" font-size="11" text-anchor="middle" font-weight="600" fill="var(--ink)">${fmt(v)}</text>`).join('')}
     <line x1="${P.l}" x2="${W - P.r}" y1="${y(ref)}" y2="${y(ref)}" stroke="${C_REF}" stroke-width="2" stroke-dasharray="10 4"/><line x1="${P.l}" x2="${W - P.r}" y1="${y(0)}" y2="${y(0)}" stroke="#333"/>
     ${ms.map((m, i) => `<text x="${P.l + cw * i + cw / 2}" y="${h - 8}" font-size="11" text-anchor="middle" fill="var(--dbrown)" font-weight="600">${monthLabel(m)}</text>`).join('')}</svg></div>`;
 }
@@ -4742,8 +4751,8 @@ function ovDonut(parts, centre) {
 // Horizontal bars split into parts (% of a base). Parts above 100% and a negative remainder are drawn as they are.
 function ovStack(rows, parts, h0 = 34) {
   const max = Math.max(1, ...rows.map(r => sum(parts.map(p => Math.max(0, r[p.k] || 0)))));
-  const W = 900, L = 190, w = W - L - 70, H = rows.length * h0 + 10, sx = v => v / max * w;
-  return `<div class="chart"><svg viewBox="0 0 ${W} ${H}" role="img">${rows.map((r, i) => { let x = L; const yy = 5 + i * h0;
+  const W = 620, L = 170, w = W - L - 40, H = rows.length * h0 + 10, sx = v => v / max * w;   // drawn near real size so labels stay readable in half-width cards
+  return `<div class="chart"><svg viewBox="0 0 ${W} ${H}" role="img" style="max-width:900px">${rows.map((r, i) => { let x = L; const yy = 5 + i * h0;
     return `<text x="${L - 8}" y="${yy + h0 / 2 + 2}" font-size="12" text-anchor="end">${esc(r.label)}</text>` + parts.map(p => { const v = Math.max(0, r[p.k] || 0), seg = `<rect x="${x}" y="${yy + 4}" width="${sx(v)}" height="${h0 - 10}" fill="${p.color}" ${p.hatch ? 'opacity=".55"' : ''}><title>${esc(r.label)} · ${esc(p.name)}: ${pct(v, 1)}</title></rect>${sx(v) > 34 ? `<text x="${x + sx(v) / 2}" y="${yy + h0 / 2 + 3}" font-size="11" text-anchor="middle" fill="#fff" font-weight="600">${pct(v, 0)}</text>` : ''}`; x += sx(v); return seg; }).join('')
       + (r.neg < 0 ? `<text x="${x + 6}" y="${yy + h0 / 2 + 3}" font-size="11" fill="var(--bad)" font-weight="700">loss ${pct(-r.neg, 1)}</text>` : '') + (max > 1.0001 ? `<line x1="${L + sx(1)}" x2="${L + sx(1)}" y1="${yy + 2}" y2="${yy + h0 - 4}" stroke="#333" stroke-dasharray="3 2"/>` : '');
   }).join('')}</svg><div class="legend">${parts.map(p => `<span><i style="background:${p.color}"></i>${esc(p.name)}</span>`).join('')}${max > 1.0001 ? '<span>dashed mark = 100% of sales</span>' : ''}</div></div>`;
@@ -4809,13 +4818,13 @@ function ovKpi(label, a, b, k, kind, sub = '') {
   const good = d == null || kind === 'n' ? null : kind === 'cost' ? d <= 0.00001 : d >= -0.5;
   const al = CFG().alerts, sev = d == null || kind === 'n' ? '' : good ? 'good' : isR ? (Math.abs(d) * 100 >= num(al.red) / 5 ? 'bad' : 'warn') : (b && Math.abs(d / b) * 100 < num(al.amber) ? 'warn' : 'bad');
   const dTxt = d == null ? '' : isR ? `${spts(d)}` : `${d >= 0 ? '+' : '−'}${money(Math.abs(d))}`;
-  return `<div class="ovk ${sev}"><div class="lab">${label}</div><div class="v">${f(a)}</div><div class="sub">${b != null ? `${ovState().ref === 'k' ? 'Benchmark' : 'Budget'} ${f(b)} · <b>${dTxt}</b>` : 'no comparison'}</div>${sub ? `<div class="sub">${sub}</div>` : ''}</div>`;
+  return `<div class="ovk ${sev}"><div class="lab">${label}</div><div class="v">${f(a)}</div><div class="sub">${b != null ? `${ovState().ref === 'k' ? 'Benchmark' : bpLabel(ovState().mode === 'ytd' ? fyMonths(ui.ym).filter(m => m <= ui.ym) : [ui.ym])} ${f(b)} · <b>${dTxt}</b>` : 'no comparison'}</div>${sub ? `<div class="sub">${sub}</div>` : ''}</div>`;
 }
 function ovBranch() {
   const u = unitById(ui.scope.id), s = ovState(), ms = ovMonths(), fy = fyMonths(ui.ym), P = ovPeriod(u, ms), A = P.A, B = P.B, K = P.K, R = s.ref === 'k' ? K : B;
   const bl = bpLabel(ms), periodTxt = s.mode === 'ytd' ? `${monthLabel(ms[0])} – ${monthLabel(ui.ym)} (year to date)` : monthLabel(ui.ym);
   const got = `${P.got.length} of ${ms.length} month${ms.length > 1 ? 's' : ''} with complete actuals`;
-  const head = `<div class="card ovhead"><header><h2>Branch Overview · ${esc(u.name)}</h2><span class="note">Financial year ${fyLabel(ui.ym)} · ${periodTxt}</span></header>
+  const head = `<div class="card ovhead"><header><h2>Branch Overview · ${esc(u.name)}</h2><span class="ovdate">Financial year ${fyLabel(ui.ym)} · ${periodTxt}</span></header>
     <div class="btns"><button class="btn primary" data-act="ov-present" title="Full screen, one chart or table per slide; manager pay never shown">▶ Present</button>${ovSeg('mode', [['m', 'Month'], ['ytd', 'Year to date']])}${ovSeg('ref', [['b', 'Against ' + bl.toLowerCase()], ['k', 'Against benchmark']])}
       <span class="note">${got}${P.got.length < ms.length ? ' · the budget is compared for the same months only' : ''}. Month: the selector at the top.</span></div>
     <nav class="ovnav">${['Executive', 'Sales', 'Products', 'Cost efficiency', 'Wastage & overheads', 'Profitability', 'Exceptions', 'Benchmarks & tasks'].map((t, i) => `<a href="#ovs${i}">${t}</a>`).join('')}</nav></div>`;
@@ -4840,14 +4849,14 @@ function ovBranch() {
   // 3. Products: sales composition, production units (cost composition, bubble)
   const L0 = A || B, UA = ovUnits(u, L0), UR = Object.fromEntries(ovUnits(u, R).map(r => [r.key, r])), UK = Object.fromEntries(ovUnits(u, K).map(r => [r.key, r]));
   const catRows = Object.entries(L0.salesC).filter(([, v]) => v).sort((a, b) => b[1] - a[1]), CT = sum(catRows.map(x => x[1]));
-  const comp = `<section id="ovs2"><h2 class="ovsec">Products and production units ${A ? '' : '<span class="pill warn">' + bl + ' figures</span>'}</h2><div class="grid2"><div class="card"><h3>Sales by category</h3>${ovDonut(catRows.map(([c, v]) => ({ label: catById(c).name, value: v, color: catColor(c) })))}
-    <table><thead><tr><th>Category</th><th>Sales</th><th>Share</th><th>${R === K ? 'Benchmark' : bl} share</th></tr></thead><tbody>${catRows.map(([c, v]) => `<tr><td><i class="dotc" style="background:${catColor(c)}"></i>${esc(catById(c).name)}</td><td>${rs(v)}</td><td>${pct(v / CT, 1)}</td><td>${B && B.sales ? pct((B.salesC[c] || 0) / B.sales, 1) : '—'}</td></tr>`).join('')}</tbody></table></div>
+  const comp = `<section id="ovs2"><h2 class="ovsec">Products and production units ${A ? '' : '<span class="pill warn">' + bl + ' figures</span>'}</h2><div class="grid2"><div class="card"><h3>Sales by category</h3>${ovDonut(catRows.map(([c, v]) => ({ label: catById(c).name, value: v, color: catColor(c, catRows) })))}
+    <table><thead><tr><th>Category</th><th>Sales</th><th>Share</th><th>${R === K ? 'Benchmark' : bl} share</th></tr></thead><tbody>${catRows.map(([c, v]) => `<tr><td><i class="dotc" style="background:${catColor(c, catRows)}"></i>${esc(catById(c).name)}</td><td>${rs(v)}</td><td>${pct(v / CT, 1)}</td><td>${B && B.sales ? pct((B.salesC[c] || 0) / B.sales, 1) : '—'}</td></tr>`).join('')}</tbody></table></div>
     <div class="card"><h3>Production units: where each rupee of their sales goes</h3>${UA.filter(r => r.sales).length ? ovStack(UA.filter(r => r.sales).map(r => ({ label: r.name, rm: r.rmp, st: r.stp, rest: Math.max(0, r.margin), neg: r.margin })), [{ k: 'rm', name: 'Raw material', color: '#eb6834' }, { k: 'st', name: 'Production staff', color: '#8a63c9' }, { k: 'rest', name: 'Production contribution', color: '#0a7a3a' }]) : '<p class="note">No production units.</p>'}
       <p class="note">Production contribution = sales of what the unit makes − its raw material − its staff. An analysis figure, not the P&L's gross contribution. Unit sales include what the branch's outlets sell of its goods, so they don't add up to the branch's own sales.</p></div></div>
     <div class="grid2"><div class="card"><h3>Production units compared</h3><div class="tw"><table class="zebra"><thead><tr><th>Unit</th><th>Sales</th><th>RM %</th><th>Staff %</th><th>Combined %</th><th>${R === K ? 'Benchmark' : bl} combined</th><th>Difference</th><th>Contribution</th><th>Margin</th></tr></thead><tbody>
-      ${UA.filter(r => r.sales).map(r => { const x = UR[r.key], dd = x && x.cmb != null && r.cmb != null ? r.cmb - x.cmb : null; return `<tr><td><i class="dotc" style="background:${unitColor(r.key)}"></i>${esc(r.name)}</td><td>${rs(r.sales)}</td><td>${pctOrDash(r.rmp)}</td><td>${r.unit ? pctOrDash(r.stp) : '—'}</td><td>${pctOrDash(r.cmb)}</td><td>${x ? pctOrDash(x.cmb) : '—'}</td><td class="${dd == null ? '' : dd > 0 ? 'incb' : 'incg'}">${dd == null ? '—' : spts(dd)}</td><td class="${r.contrib < 0 ? 'incb' : ''}">${rs(r.contrib)}</td><td>${pctOrDash(r.margin)}</td></tr>`; }).join('')}</tbody></table></div>
+      ${UA.filter(r => r.sales).map(r => { const x = UR[r.key], dd = x && x.cmb != null && r.cmb != null ? r.cmb - x.cmb : null; return `<tr><td><i class="dotc" style="background:${unitColor(r.key, UA.filter(q => q.sales).map(q => q.key))}"></i>${esc(r.name)}</td><td>${rs(r.sales)}</td><td>${pctOrDash(r.rmp)}</td><td>${r.unit ? pctOrDash(r.stp) : '—'}</td><td>${pctOrDash(r.cmb)}</td><td>${x ? pctOrDash(x.cmb) : '—'}</td><td class="${dd == null ? '' : dd > 0 ? 'incb' : 'incg'}">${dd == null ? '—' : spts(dd)}</td><td class="${r.contrib < 0 ? 'incb' : ''}">${rs(r.contrib)}</td><td>${pctOrDash(r.margin)}</td></tr>`; }).join('')}</tbody></table></div>
       ${A ? `<p class="note"><button class="linkbtn" data-act="ov-inc">Staff incentives for these units →</button></p>` : ''}</div>
-    <div class="card"><h3>Production unit positioning</h3>${(() => { const pts = UA.filter(r => r.sales && r.unit), tot = sum(pts.map(r => r.sales)); return ovBubble(pts.map(r => ({ label: r.name, x: r.sales, y: r.margin, size: r.contrib, color: unitColor(r.key) })), pts.length ? tot / pts.length : 0, tot ? sum(pts.map(r => r.contrib)) / tot : 0); })()}</div></div></section>`;
+    <div class="card"><h3>Production unit positioning</h3>${(() => { const pts = UA.filter(r => r.sales && r.unit), tot = sum(pts.map(r => r.sales)); return ovBubble(pts.map(r => ({ label: r.name, x: r.sales, y: r.margin, size: r.contrib, color: unitColor(r.key, UA.filter(q => q.sales).map(q => q.key)) })), pts.length ? tot / pts.length : 0, tot ? sum(pts.map(r => r.contrib)) / tot : 0); })()}</div></div></section>`;
   // 4. Cost efficiency trends (selectable metric and unit) and RM variance by category
   const metL = { rmp: 'Raw material %', stp: 'Production staff %', cmb: 'Combined production cost %', margin: 'Production contribution margin' }, met = metL[s.met] ? s.met : 'cmb';
   const unitRow = (L, key) => { const rows = ovUnits(u, L); if (!rows.length) return null; if (key !== '_') return rows.find(r => r.key === key) || null; const t = rows.reduce((a, r) => ({ sales: a.sales + r.sales, rm: a.rm + r.rm, staff: a.staff + r.staff }), { sales: 0, rm: 0, staff: 0 }); return t.sales ? { rmp: t.rm / t.sales, stp: t.staff / t.sales, cmb: (t.rm + t.staff) / t.sales, margin: (t.sales - t.rm - t.staff) / t.sales } : null; };
@@ -5010,7 +5019,7 @@ function ovScope() {
   const sc = ui.scope, isG = sc.kind === 'group', s = ovState(), ms = ovMonths(), fy = fyMonths(ui.ym), P = ovScopePeriod(sc, ms), A = P.A, B = P.B, K = P.K, R = s.ref === 'k' ? K : B;
   const bl = bpLabel(ms), periodTxt = s.mode === 'ytd' ? `${monthLabel(ms[0])} – ${monthLabel(ui.ym)} (year to date)` : monthLabel(ui.ym), name = scopeName(sc);
   const units = scopeUnits(sc), fr = u => u.type === 'franchise' ? ' <span class="note">(franchise)</span>' : '', lastX = P.X[P.X.length - 1];
-  const head = `<div class="card ovhead"><header><h2>${isG ? 'Group' : 'Regional'} Overview · ${esc(name)}</h2><span class="note">Financial year ${fyLabel(ui.ym)} · ${periodTxt}</span></header>
+  const head = `<div class="card ovhead"><header><h2>${isG ? 'Group' : 'Regional'} Overview · ${esc(name)}</h2><span class="ovdate">Financial year ${fyLabel(ui.ym)} · ${periodTxt}</span></header>
     <div class="btns"><button class="btn primary" data-act="ov-present" title="Full screen, one chart or table per slide; manager pay never shown">▶ Present</button>${ovSeg('mode', [['m', 'Month'], ['ytd', 'Year to date']])}${ovSeg('ref', [['b', 'Against ' + bl.toLowerCase()], ['k', 'Against benchmark']])}
       <span class="note">${s.mode === 'm' ? `${lastX.n} of ${lastX.open} branches with complete actuals for ${monthLabel(ui.ym)}` : `${P.got.length} of ${ms.length} months with actuals`}: figures compare like for like with the ${bl.toLowerCase()} of the same branches.</span></div>
     <nav class="ovnav">${[[0, 'Executive'], [1, 'Sales'], [2, 'Products'], [3, 'Branch comparison'], [4, 'Cost & overheads'], isG ? [5, 'Production units across branches'] : null, [6, 'Expansion'], [7, 'Profitability'], [8, 'Exceptions'], [9, 'Benchmarks & tasks']].filter(Boolean).map(([n, t]) => `<a href="#ovr${n}">${t}</a>`).join('')}</nav></div>`;
@@ -5034,11 +5043,11 @@ function ovScope() {
   const sales = `<section id="ovr1"><h2 class="ovsec">Sales</h2><div class="card"><h3>${isG ? 'Group sales by region' : 'Regional sales by branch'} · ${fyLabel(ui.ym)}</h3>
     ${ovStackCols({ ms: fy, groups, lines: [{ name: `${bl} (all branches)`, vals: budV, color: C_BUD, dash: '7 5' }, ...(prevV.some(v => v != null) ? [{ name: 'Last year', vals: prevV, color: C_PREV, dash: '2 4' }] : [])], refs: tgtL ? [{ name: `Final monthly target (${monthLabel(lastM)})`, value: tgtL.sales }] : [] })}
     <p class="note">Columns: actual sales of branches with complete figures${isG ? ', by region' : '; hatched = new outlets opened this year'}. A month where not every branch is in yet shows lower than the budget line for that reason.${isG ? ' Click a region in the menu to see it on its own.' : ''}</p></div>
-    <div class="card"><h3>Sales against ${bl.toLowerCase()}, month by month (same branches)</h3>${ovBars({ ms: fy, vals: fy.map(m => { const x = ovScopeMonth(sc, m); return x.A && x.Bl && x.Bl.sales ? x.A.sales / x.Bl.sales : null; }) })}</div></section>`;
+    <div class="card"><h3>Sales against ${bl.toLowerCase()}, month by month (same branches)</h3>${ovBars({ ms: fy, vals: fy.map(m => { const x = ovScopeMonth(sc, m); return x.A && x.Bl && x.Bl.sales ? x.A.sales / x.Bl.sales : null; }), why: fy.map(m => { const x = ovScopeMonth(sc, m); return !x.A ? 'no actuals' : 'no ' + bl.toLowerCase() + ' sales'; }) })}</div></section>`;
   // Products: category mix and production units by type
   const L0 = A || B, catRows = Object.entries(L0.salesC).filter(([, v]) => v).sort((a, b) => b[1] - a[1]), CT = sum(catRows.map(x => x[1])), TR = Object.fromEntries(typesR.map(r => [r.key, r]));
-  const prods = `<section id="ovr2"><h2 class="ovsec">Products and production units</h2><div class="grid2"><div class="card"><h3>Sales by category</h3>${ovDonut(catRows.map(([c, v]) => ({ label: catById(c).name, value: v, color: catColor(c) })))}
-    <table><thead><tr><th>Category</th><th>Sales</th><th>Share</th></tr></thead><tbody>${catRows.map(([c, v]) => `<tr><td><i class="dotc" style="background:${catColor(c)}"></i>${esc(catById(c).name)}</td><td>${rs(v)}</td><td>${pct(v / CT, 1)}</td></tr>`).join('')}</tbody></table></div>
+  const prods = `<section id="ovr2"><h2 class="ovsec">Products and production units</h2><div class="grid2"><div class="card"><h3>Sales by category</h3>${ovDonut(catRows.map(([c, v]) => ({ label: catById(c).name, value: v, color: catColor(c, catRows) })))}
+    <table><thead><tr><th>Category</th><th>Sales</th><th>Share</th></tr></thead><tbody>${catRows.map(([c, v]) => `<tr><td><i class="dotc" style="background:${catColor(c, catRows)}"></i>${esc(catById(c).name)}</td><td>${rs(v)}</td><td>${pct(v / CT, 1)}</td></tr>`).join('')}</tbody></table></div>
     <div class="card"><h3>Production units by type (all branches)</h3>${(A ? typesA : ovTypeRows(sc, ms, 'B')).length ? ovStack((A ? typesA : ovTypeRows(sc, ms, 'B')).filter(r => r.sales).map(r => ({ label: `${r.name} (${r.n})`, rm: r.rmp, st: r.stp, rest: Math.max(0, r.margin), neg: r.margin })), [{ k: 'rm', name: 'Raw material', color: '#eb6834' }, { k: 'st', name: 'Production staff', color: '#8a63c9' }, { k: 'rest', name: 'Production contribution', color: '#0a7a3a' }]) : '<p class="note">No production units.</p>'}
       <table class="zebra"><thead><tr><th>Type (branches)</th><th>Sales</th><th>Combined %</th><th>${s.ref === 'k' ? 'Benchmark' : bl}</th><th>Difference</th><th>Contribution</th></tr></thead><tbody>${typesA.filter(r => r.sales).map(r => { const x = TR[r.key], d = x && x.cmb != null && r.cmb != null ? r.cmb - x.cmb : null; return `<tr><td>${esc(r.name)} (${r.n})</td><td>${rs(r.sales)}</td><td>${pctOrDash(r.cmb)}</td><td>${x ? pctOrDash(x.cmb) : '—'}</td><td class="${d == null ? '' : d > 0 ? 'incb' : 'incg'}">${d == null ? '—' : spts(d)}</td><td class="${r.contrib < 0 ? 'incb' : ''}">${rs(r.contrib)}</td></tr>`; }).join('')}</tbody></table></div></div></section>`;
   // Branch comparison heatmap (branches × KPIs; consistent branch order; no ranking) and wastage by branch
@@ -5047,7 +5056,7 @@ function ovScope() {
     const txt = a == null ? 'n/a' : k === 'ach' ? pct(a, 0) : pct(a, 1); return { txt, cls: g.cls, tip: a == null ? 'no complete actuals' : ref == null ? 'no reference' : `${s.ref === 'k' && k !== 'ach' ? 'benchmark' : bl.toLowerCase()} ${k === 'ach' ? '100%' : pct(ref, 1)} · difference ${k === 'ach' ? spct(a - 1) : spts(a - ref)}` }; };
   const isRestCol = HEAT_KPIS.filter(([k]) => k !== 'wp' || !heatUnits.every(isRest));
   const heat = `<section id="ovr3"><h2 class="ovsec">Branch comparison · ${periodTxt}</h2><div class="card"><p class="note">Green: as good as or better than the ${s.ref === 'k' ? 'benchmark' : bl.toLowerCase()}. Amber: up to 1 point worse (sales: up to 5% short). Red: more. Hover a cell for the reference and the difference. Branches are always in the same order; this is not a ranking.</p>
-    ${ovHeat(heatUnits.map(u => `<button class="linkbtn" data-act="scope" data-kind="unit" data-id="${u.id}">${esc(u.name)}</button>${fr(u)}`), isRestCol.map(x => x[1]), (i, j) => { const [k, , kind] = isRestCol[j], u = heatUnits[i]; if (k === 'wp' && isRest(u)) return { txt: '—', cls: 'hm-n', tip: 'restaurants have no wastage line' }; if ((k === 'stp' || k === 'cmb') && !ovUnits(u, PU[u.id].A || PU[u.id].B).some(r => r.unit)) return { txt: '—', cls: 'hm-n', tip: 'no production at this branch' }; return cellOf(u, k, kind); }, 'Branch')}</div>
+    ${ovHeat(heatUnits.map(u => `<button class="linkbtn" data-act="scope" data-kind="unit" data-id="${u.id}">${esc(u.name)}</button>${fr(u)}`), isRestCol.map(x => x[0] === 'ach' ? (s.ref === 'k' ? 'Sales vs budget' : 'Sales vs ' + bl.toLowerCase()) : x[1]), (i, j) => { const [k, , kind] = isRestCol[j], u = heatUnits[i]; if (k === 'wp' && isRest(u)) return { txt: '—', cls: 'hm-n', tip: 'restaurants have no wastage line' }; if ((k === 'stp' || k === 'cmb') && !ovUnits(u, PU[u.id].A || PU[u.id].B).some(r => r.unit)) return { txt: '—', cls: 'hm-n', tip: 'no production at this branch' }; return cellOf(u, k, kind); }, 'Branch')}</div>
     ${!heatUnits.every(isRest) ? `<div class="card"><h3>Wastage, branch by branch · ${periodTxt}</h3>${ovDiverge(heatUnits.filter(u => !isRest(u)).map(u => { const p = PU[u.id], a = p.A ? RT.wp(p.A) : null, r = (s.ref === 'k' ? p.K : p.B) ? RT.wp(s.ref === 'k' ? p.K : p.B) : null; return a == null || r == null ? null : { label: u.name, value: (a - r) * 100, tip: `wastage ${pct(a, 1)} vs ${pct(r, 1)}: Rs ${full((a - r) * p.A.sales)}` }; }).filter(Boolean).sort((x, y) => y.value - x.value), v => `${v >= 0 ? '' : '−'}${Math.abs(v).toFixed(2)} pts`)}<p class="note">Wastage % of sales against the ${s.ref === 'k' ? 'benchmark' : bl.toLowerCase()}, in percentage points (red = more wastage).</p></div>` : ''}</section>`;
   // Cost and overhead trends
   const ovSel = s.ohSel || 'comb', ohF = { br: L => s.ohRs ? (L ? L.oh + L.bm : null) : RT.ohp(L), reg: L => s.ohRs ? (L ? L.back : null) : regP(L), comb: L => s.ohRs ? (L ? L.oh + L.bm + L.back : null) : comb(L), ho: L => s.ohRs ? (L ? L.ho : null) : hoP(L) }[ovSel] || (L => comb(L));
@@ -5063,7 +5072,7 @@ function ovScope() {
   // Group: production units across branches (heatmap)
   let inter = '';
   if (isG) {
-    const met = s.pmet || 'cmb', ML = { sales: 'Sales of what it makes', ach: 'Sales vs budget', rmp: 'Raw material %', stp: 'Production staff %', cmb: 'Combined production cost %', contrib: 'Production contribution (Rs)', margin: 'Production contribution margin' };
+    const met = s.pmet || 'cmb', ML = { sales: 'Sales of what it makes', ach: 'Sales vs ' + bl.toLowerCase(), rmp: 'Raw material %', stp: 'Production staff %', cmb: 'Combined production cost %', contrib: 'Production contribution (Rs)', margin: 'Production contribution margin' };
     const per = {}; for (const u of units) { const p = PU[u.id]; const agg = L => { const o = {}; if (!L) return o; for (const r of ovUnits(u, L)) { if (!r.unit) continue; const t = incDeptType(u, r.key) || r.key, x = o[t] = o[t] || { sales: 0, rm: 0, staff: 0 }; x.sales += r.sales; x.rm += r.rm; x.staff += r.staff; } return o; }; per[u.id] = { A: agg(p.A), B: agg(p.B), K: agg(p.K) }; }
     const types = [...new Set(Object.values(per).flatMap(x => [...Object.keys(x.A), ...Object.keys(x.B)]))], cols = units.filter(u => types.some(t => per[u.id].A[t] || per[u.id].B[t]));
     const val = (x, b) => { if (!x || !x.sales) return null; return { sales: x.sales, ach: b && b.sales ? x.sales / b.sales : null, rmp: x.rm / x.sales, stp: x.staff / x.sales, cmb: (x.rm + x.staff) / x.sales, contrib: x.sales - x.rm - x.staff, margin: (x.sales - x.rm - x.staff) / x.sales }[met]; };
@@ -5081,11 +5090,11 @@ function ovScope() {
   const firstA = fy.find(m => ovScopeMonth(sc, m).A), Ls = firstA ? ovScopeMonth(sc, firstA).A : null, Ln = ovScopeMonth(sc, ui.ym).A, Lf = tgtL;
   const exLine = L => L ? { sales: L.sales, direct: L.rm + L.tr + L.wastage + L.gaspack + L.branchExp + L.prod + L.ss + (L.inc || 0), br: L.oh + L.bm, reg: L.back, nc: L.nc, op: L.nc - L.back } : null;
   const E = [['Start of year', firstA, exLine(Ls)], [`Now (${monthLabel(ui.ym)})`, ui.ym, exLine(Ln)], [`Final budget month (${monthLabel(lastM)})`, lastM, exLine(Lf)]];
-  const growth = (a, b) => a && b && Math.abs(a) > 0 ? (b - a) / Math.abs(a) : null;
+  const growth = (a, b) => a && b && Math.abs(a) > 0 ? (b - a) / Math.abs(a) : null, exFull = !!firstA && reportedSet(sc, firstA).size === scopeUnits(sc).filter(u => openIn(u, firstA)).length;
   const newShare = m => { const X = m === lastM ? units.map(u => [u, unitL(u, m, 'bp')]) : units.map(u => [u, ovA(u, m)]); const t = sum(X.map(([, L]) => L ? L.sales : 0)), nw = sum(X.filter(([u]) => u.planned || (u.opens && fy.includes(u.opens))).map(([, L]) => L ? L.sales : 0)); return t ? nw / t : null; };
   const expan = `<section id="ovr6"><h2 class="ovsec">Expansion: is growth improving profitability?</h2><div class="card">${Ls ? `<div class="tw"><table class="zebra"><thead><tr><th>A month at</th><th>Sales</th><th>Direct costs</th><th>Branch overheads</th><th>Regional costs</th><th>Operating profit</th><th>After regional costs</th><th>New outlets' share of sales</th></tr></thead><tbody>
       ${E.map(([l, m, x]) => x ? `<tr><td>${esc(l)}</td><td>${rs(x.sales)}</td><td>${rs(x.direct)} <span class="note">${pct(x.direct / x.sales, 0)}</span></td><td>${rs(x.br)} <span class="note">${pct(x.br / x.sales, 1)}</span></td><td>${rs(x.reg)} <span class="note">${pct(x.reg / x.sales, 1)}</span></td><td>${rs(x.nc)}</td><td>${rs(x.op)} <span class="note">${pct(x.op / x.sales, 1)}</span></td><td>${pctOrDash(newShare(m))}</td></tr>` : `<tr><td>${esc(l)}</td><td colspan="7" class="note">no complete actuals</td></tr>`).join('')}</tbody></table></div>
-      <p>${[['Now', E[1][2]], ['Final budget month', E[2][2]]].filter(([, x]) => x).map(([l, x]) => { const gs = growth(E[0][2].sales, x.sales), gp = growth(E[0][2].op, x.op), gb = growth(E[0][2].br / E[0][2].sales, x.br / x.sales); return `<b>${l}</b>: sales ${gs == null ? '—' : spct(gs)} since the start of the year; profit after regional costs ${gp == null ? '—' : spct(gp)}; branch overheads per rupee of sales ${gb == null ? '—' : spct(gb)}${gs != null && gp != null ? (gp > gs ? ' → <span class="incg">profit growing faster than sales</span>' : ' → <span class="incb">profit not keeping up with sales</span>') : ''}.`; }).join('<br>')}</p>
+      <p>${[['Now', E[1][2]], ['Final budget month', E[2][2]]].filter(([, x]) => x).map(([l, x]) => { const gs = growth(E[0][2].sales, x.sales), gp = growth(E[0][2].op, x.op), gb = growth(E[0][2].br / E[0][2].sales, x.br / x.sales); return `<b>${l}</b>: sales ${gs == null ? '—' : spct(gs)} since the start of the year; profit after regional costs ${gp == null ? '—' : spct(gp)}; branch overheads per rupee of sales ${gb == null ? '—' : spct(gb)}${!exFull ? '' : gs != null && gp != null ? (Math.abs(gs) < 0.005 && Math.abs(gp) < 0.005 ? ' → no change yet' : gp >= gs ? ' → <span class="incg">profit growing faster than sales</span>' : ' → <span class="incb">profit not keeping up with sales</span>') : ''}.`; }).join('<br>')}${exFull ? '' : `<br><span class="note">The start of the year (${monthLabel(firstA)}) covers only ${reportedSet(sc, firstA).size} of ${scopeUnits(sc).filter(u => openIn(u, firstA)).length} branches, so it is not compared like for like: no verdict until all branches are in for a month.</span>`}</p>
       <p class="note">A historical and budget comparison, not a simulation. Start of the year = the first month this year with complete actuals (${monthLabel(firstA)}). Direct costs = raw material, purchases, wastage, gas & packing, branch expenses, production and sales staff and incentives. New outlets = branches opened this financial year (planned outlets).</p>` : '<p class="note">Needs a month with complete actuals this financial year.</p>'}</div></section>`;
   // Profitability
   const rs100 = L => { const v = rev(L); if (!v) return null; const o = { rm: (L.rm + L.tr) / v, var: (L.wastage + L.gaspack + L.branchExp) / v, st: (L.prod + L.ss + (L.inc || 0)) / v, oh: (L.oh + L.bm) / v, reg: L.back / v }; o.op = (L.nc - L.back) / v; o.rest = Math.max(0, o.op); o.neg = o.op; return o; };
@@ -5127,7 +5136,7 @@ function ovExtras(id, fy, monthL, A, B, K, bl, periodTxt) {
   return `<section id="${id}"><h2 class="ovsec">Benchmarks and tasks</h2><div class="grid2"><div class="card"><h3>Distributable cost as % of sales</h3>${ovLine({ ms: fy, series: ser, fmt: v => pct(v, 1), zero: false })}
       <p class="note">Production salaries + 50% of branch overheads (incl. branch managers) + regional costs. ${periodTxt}: actual ${pctOrDash(ad)}, ${bl.toLowerCase()} ${pctOrDash(bd)}, benchmark ${pctOrDash(kd)}.</p></div>
     <div class="card"><h3>Staff and overheads against benchmark · ${periodTxt}</h3><p class="note">Benchmark = 100%. Above 100% means the cost takes a bigger share of sales than the benchmark allows.</p>${benchBars(ovBenchRows(A, B, K), bl)}</div></div>
-    <div class="card"><h3>Overdue tasks</h3>${tasks.length ? `<div class="list">${tasks.slice(0, 8).map(t => `<div class="item"><div class="t">${esc(t.title)}</div><div class="meta"><span>${esc(t.where || '')}</span><span class="neg">due ${fmtDate(t.due)}</span><span>${esc(t.owner || 'no owner')}</span></div></div>`).join('')}</div>${tasks.length > 8 ? `<p class="note">…and ${tasks.length - 8} more in Decisions & actions.</p>` : ''}` : '<p class="note">No overdue tasks.</p>'}</div></section>`;
+    <div class="card"><h3>Overdue tasks</h3>${tasks.length ? `<div class="list">${tasks.slice(0, 8).map(t => `<div class="item"><div class="t">${esc(t.title)}</div><div class="meta"><span>${esc(t.where || '')}</span><span class="neg">due ${fmtDate(t.due)}</span><span>${esc(t.owner || 'no owner')}</span></div></div>`).join('')}</div>${tasks.length > 8 ? `<p class="note">…and ${tasks.length - 8} more in Tasks & Actions.</p>` : ''}` : '<p class="note">No overdue tasks.</p>'}</div></section>`;
 }
 VIEWS.overview.main = () => ui.scope.kind === 'unit' ? ovBranch() : ovScope();
 /* =====================================================================
@@ -5150,7 +5159,7 @@ function ovSlides() {
     if (ui.tab !== 'overview') { ui.tab = 'overview'; }
     render();
     const main = $('#main'), head = main.querySelector('.ovhead'), slides = [];
-    const title = head ? head.querySelector('h2').textContent : 'Overview', meta = head ? head.querySelector('header .note').textContent : '';
+    const title = head ? head.querySelector('h2').textContent : 'Overview', meta = head ? (head.querySelector('header .ovdate') || head.querySelector('header .note') || { textContent: '' }).textContent : '';
     const basis = head ? [...head.querySelectorAll('.btns .note')].map(n => n.textContent).join(' ') : '';
     main.querySelectorAll('section').forEach(sec => {
       const h = sec.querySelector('h2.ovsec'), name = h ? h.textContent : '';
@@ -5333,7 +5342,7 @@ document.addEventListener('click', async e => {
     case 'menu-region': ui.menuRegion = ui.menuRegion === d.id ? null : d.id; return go();
     case 'export': return doExport(d.kind);
     case 'daily': ui.daily = d.v === 'true'; return go();
-    case 'staff-task': { await Store.del('taskdel:' + d.key); const u = unitById(d.uid); await syncStaffTasks(u, d.key.split(':')[3]); toast('Event added on Decisions & actions.'); return go(); }
+    case 'staff-task': { await Store.del('taskdel:' + d.key); const u = unitById(d.uid); await syncStaffTasks(u, d.key.split(':')[3]); toast('Event added on Tasks & Actions.'); return go(); }
     case 'staffview': ui.staffView = d.v === 'true'; return go();
     case 'acttype': ui.actType = d.v; ui.actPeriod = null; return go();
     case 'dectab': ui.decTab = d.v; return go();
@@ -5469,13 +5478,13 @@ async function decToTask(key) {
   const dc = Store.get(key); if (!dc) return;
   const tid = 'task:' + newId(), due = dc.ym ? `${dc.ym}-01` : addDays(todayStr(), 14);
   await Store.set(tid, { title: dc.text, unit: dc.unit || '', where: dc.where || '', ym: dc.ym || '', due, notes: '', status: 'pending', source: 'decision', createdAt: new Date().toISOString(), items: [{ id: newId(), text: dc.text, owner: '', due, done: false }] });
-  await updRec(key, r => { r.status = 'tasked'; r.task = tid; }); toast('Event created on Decisions & actions.'); render();
+  await updRec(key, r => { r.status = 'tasked'; r.task = tid; }); toast('Event created on Tasks & Actions.'); render();
 }
 // Untick in the planner: take the event back if nobody has started on it.
 async function undoDecTask(key) {
   const dc = Store.get(key); if (!dc) return;
   const t = dc.task && Store.get(dc.task);
-  if (t && (itemsOf(t).some(i => i.done || i.owner) || t.notes)) { toast('That event has already been started: delete it under Decisions & actions.'); return render(); }
+  if (t && (itemsOf(t).some(i => i.done || i.owner) || t.notes)) { toast('That event has already been started: delete it under Tasks & Actions.'); return render(); }
   if (dc.task) await Store.del(dc.task);
   await updRec(key, r => { r.status = 'open'; delete r.task; }); toast('Event removed.'); render();
 }
@@ -5596,7 +5605,8 @@ document.addEventListener('change', async e => {
     }
     case 'psales': case 'pmargin': {
       const u = unitById(d.uid), ym = PYM(), before = planInputs(u, ym);
-      if (ch === 'psales') { const v = Math.max(0, num(val)) * (ui.daily ? dim(ym) : 1); if (Math.round(v) === Math.round(before.salesC[d.k])) return render(); await updPlan(u, ym, p => { p.sales = p.sales || {}; p.sales[d.k] = v / salesFactor(u, ym, d.k); }); await logChange(u, ym, 'sales.' + d.k, catById(d.k).name + ' sales', money(before.salesC[d.k]), money(v)); }
+      if (ch === 'psales' && String(val).trim() === '') { await updPlan(u, ym, p => { if (p.sales) delete p.sales[d.k]; }); await logChange(u, ym, 'sales.' + d.k, catById(d.k).name + ' sales', money(before.salesC[d.k]), 'back to the normal figure'); }
+      else if (ch === 'psales') { const v = Math.max(0, num(val)) * (ui.daily ? dim(ym) : 1); if (Math.round(v) === Math.round(before.salesC[d.k])) return render(); await updPlan(u, ym, p => { p.sales = p.sales || {}; p.sales[d.k] = v / salesFactor(u, ym, d.k); }); await logChange(u, ym, 'sales.' + d.k, catById(d.k).name + ' sales', money(before.salesC[d.k]), money(v)); }
       else { const m = Math.min(100, Math.max(-100, num(val))); if (Math.abs((100 - m) - before.rmPct[d.k]) < 0.05) return render(); await updPlan(u, ym, p => { p.rmPct = p.rmPct || {}; p.rmPct[d.k] = (100 - m) / rmFactor(u, ym, d.k === '_all' ? u.cats[0] : d.k); }); await logChange(u, ym, 'rm.' + d.k, d.k === '_all' ? 'Cost of sales margin' : catById(d.k).name + ' RM margin', (100 - before.rmPct[d.k]).toFixed(1) + '%', m.toFixed(1) + '%'); }
       return render();
     }
