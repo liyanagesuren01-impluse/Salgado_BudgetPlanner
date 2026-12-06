@@ -26,6 +26,9 @@ header.top { position: sticky; top: 0; z-index: 20; background: var(--surface); 
 nav.tabs { display: flex; gap: 4px; overflow-x: auto; padding: 0 10px; scrollbar-width: none; }
 nav.tabs button { border: 0; background: none; padding: 9px 11px; cursor: pointer; color: var(--muted); font-weight: 600; white-space: nowrap; border-bottom: 3px solid transparent; }
 nav.tabs button.on { color: var(--accent); border-bottom-color: var(--accent); }
+.newpill { background: var(--red); color: #fff; border-radius: 10px; padding: 0 7px; font-size: 11px; font-weight: 700; margin-left: 6px; vertical-align: middle; }
+nav.tabs .badge.red { background: var(--red); }
+.budnote { background: var(--blue-soft); border: 1px solid var(--blue); border-radius: 8px; padding: 6px 10px; margin-top: 8px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 nav.tabs .badge { background: var(--purple); color: #fff; border-radius: 10px; padding: 0 6px; font-size: 11px; margin-left: 4px; }
 main { padding: 12px; max-width: 1100px; margin: 0 auto; }
 .card { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 14px; margin-bottom: 12px; }
@@ -172,7 +175,7 @@ const API = {
 };
 
 // ---------- State ----------
-const S = { me: '', role: null, people: [], branches: [], regions: [], tasks: [], logs: [], loaded: false, view: 'home', open: new Set(), f: { who: '', bucket: '', status: '', source: '', q: '', show: 'out' }, cal: null, sel: new Set(), draft: null };
+const S = { me: '', role: null, people: [], branches: [], regions: [], tasks: [], logs: [], loaded: false, view: 'home', open: new Set(), f: { who: '', bucket: '', status: '', source: '', q: '', show: 'out' }, cal: null, sel: new Set(), draft: null, prevSeen: null, seenDone: false };
 const isMgr = () => ['director', 'exec', 'ops'].includes(S.role);
 const isAdmin = () => S.role === 'director';
 const canExtend = () => ['director', 'ops'].includes(S.role);
@@ -183,6 +186,15 @@ const branchName = id => { const b = S.branches.find(x => x.id === id); return b
 const respKey = t => t.assign_type === 'branch' ? 'b:' + t.branch_id : 'p:' + t.assignee;
 const respName = t => t.assign_type === 'branch' ? (t.branch_name || branchName(t.branch_id)) : personName(t.assignee);
 const byId = id => S.tasks.find(t => t.id === id);
+// The counter (same rules as the planner's Task Manager button): my tasks are those given to me, those I am a team member of, and branch tasks for the operations head.
+const forMe = t => (t.assign_type === 'staff' && (t.assignee === S.me || t.team.includes(S.me))) || (t.assign_type === 'branch' && S.role === 'ops');
+const handedAt = t => { const l = S.logs.filter(x => x.task_id === t.id && x.kind === 'edit' && x.by_email !== S.me && ((x.data || {}).changed || []).includes('responsible')).pop(); return l ? l.at : ''; };
+const isNew = t => !!S.prevSeen && forMe(t) && ['not_started', 'in_progress', 'blocked'].includes(t.status) && t.created_by !== S.me && (t.created_at > S.prevSeen || handedAt(t) > S.prevSeen);
+function myCount() {
+  const ids = new Set(S.tasks.filter(t => forMe(t) && ['not_started', 'in_progress', 'blocked'].includes(t.status) && (isNew(t) || t.due_date <= today())).map(t => t.id));
+  S.tasks.forEach(t => { if (t.status === 'pending_approval' && t.created_by === S.me) ids.add(t.id); });
+  return ids.size;
+}
 const subsOf = t => S.tasks.filter(x => x.parent_id === t.id).sort((a, b) => a.due_date.localeCompare(b.due_date) || a.created_at.localeCompare(b.created_at));
 const logsOf = t => S.logs.filter(l => l.task_id === t.id).sort((a, b) => a.id - b.id);
 const lastRemark = t => { const l = logsOf(t).filter(x => x.text && ['remark', 'blocked', 'return', 'submit', 'status'].includes(x.kind)).pop(); return l ? l : null; };
@@ -214,8 +226,23 @@ async function load(quiet) {
       try { const c = await API.get('kv?select=value&key=eq.config'); const v = c && c[0] && c[0].value; if (v) { S.branches = (v.units || []).map(u => ({ id: u.id, name: u.name, regionId: u.regionId })); S.regions = v.regions || []; } } catch (e) { /* branch list optional */ }
     }
     S.loaded = true; S.err = null;
+    if (!S.seenDone) { S.seenDone = true; try { const p = await API.rpc('tm_mark_seen'); S.prevSeen = p || new Date(Date.now() - 7 * 864e5).toISOString(); } catch (e) { /* counter not set up yet */ } fromLink(); }
   } catch (e) { S.err = e.message; if (!quiet) toast(e.message, true); }
   render();
+}
+// Links from the planner: #task=<id> opens a task; #new&unit=<branch id>&ym=<YYYY-MM> starts a budget task for that branch and month.
+function fromLink() {
+  const h = (location.hash || '').replace(/^#/, ''); if (!h) return;
+  const q = new URLSearchParams(h.replace(/^new&?/, '')); history.replaceState(null, '', location.pathname + location.search);
+  if (q.get('task')) { const t = byId(q.get('task')); if (!t) return toast('That task is not in your list (completed and deleted, or not visible to you).', true); S.open = new Set([t.id]); S.view = 'list'; S.f = { who: '', bucket: '', status: '', source: '', q: '', show: 'all', id: t.parent_id || t.id }; return; }
+  if (h.startsWith('new')) {
+    if (!isMgr()) return toast('Only the super admin, directors and the operations head can assign tasks.', true);
+    const unit = q.get('unit') || '', ym = /^\d{4}-\d{2}$/.test(q.get('ym') || '') ? q.get('ym') : '';
+    const d = blankDraft(); d.source = 'budget'; d.src = { unit, ym, section: 'Budget' };
+    if (unit && S.branches.some(b => b.id === unit)) d.resp = 'b:' + unit;
+    if (ym) { const last = new Date(Date.UTC(+ym.slice(0, 4), +ym.slice(5, 7), 0)).toISOString().slice(0, 10); d.due = last; if (d.start > last) d.start = last; }
+    S.draft = d; S.view = 'new';
+  }
 }
 async function act(fn, okMsg) {
   try { const r = await fn(); if (okMsg) toast(okMsg); await load(true); return r; } catch (e) { toast(e.message, true); return null; }
@@ -239,6 +266,7 @@ function itemsFor(f) {
   else if (f.show === 'done') L = L.filter(t => bucket(t) === 'done');
   if (f.status) L = L.filter(t => f.status === 'overdue' ? bucket(t) === 'overdue' : t.status === f.status);
   if (f.source) L = L.filter(t => t.source === f.source);
+  if (f.id) L = L.filter(t => t.id === f.id || t.parent_id === f.id);
   if (f.q) { const q = f.q.toLowerCase(); L = L.filter(t => [t.title, t.title_si, t.description, respName(t), (byId(t.parent_id) || {}).title].some(x => (x || '').toLowerCase().includes(q))); }
   return L;
 }
@@ -254,7 +282,7 @@ function render() {
   const tabs = [['home', 'My tasks'], ...(isMgr() ? [['dash', 'Dashboard'], ['list', 'All tasks'], ['ho', 'Head office'], ['br', 'Branches']] : [['list', 'Search']]), ['cal', 'Calendar'], ...(isMgr() ? [['new', '+ Assign task'], ['appr', 'Pending approval']] : []), ['done', 'Completed'], ...(isAdmin() ? [['cfg', 'Settings']] : [])];
   if (!tabs.some(t => t[0] === S.view)) S.view = 'home';
   app.innerHTML = `<header class="top"><div class="bar"><h1>Salgado Task Manager</h1><div class="who"><span>${esc(personName(S.me))} · ${esc(ROLE_NAME[S.role] || S.role)}</span><a href="index.html">Budget planner</a><button class="btn sm" data-act="reload" title="Refresh">↻</button><button class="btn sm" data-act="signout">Sign out</button></div></div>
-    <nav class="tabs">${tabs.map(([k, l]) => `<button class="${S.view === k ? 'on' : ''}" data-act="view" data-v="${k}">${l}${k === 'appr' && appr ? `<span class="badge">${appr}</span>` : ''}</button>`).join('')}</nav></header>
+    <nav class="tabs">${tabs.map(([k, l]) => `<button class="${S.view === k ? 'on' : ''}" data-act="view" data-v="${k}">${l}${k === 'appr' && appr ? `<span class="badge">${appr}</span>` : ''}${k === 'home' && myCount() ? `<span class="badge red">${myCount()}</span>` : ''}</button>`).join('')}</nav></header>
     <main>${summaryStrip()}${viewHtml()}</main>`;
 }
 // Compact summary at the top: my overdue / today / next 3 days, and tasks waiting for my approval.
@@ -262,7 +290,8 @@ function summaryStrip() {
   const mine = S.tasks.filter(t => (t.assign_type === 'staff' && t.assignee === S.me) || (t.assign_type === 'branch' && S.role === 'ops'));
   const c = counts(mine), appr = S.tasks.filter(t => t.status === 'pending_approval' && t.created_by === S.me).length;
   const chip = (cls, n, l, b, who) => n ? `<button class="chip ${cls}" data-act="goto" data-who="${who || 'mine'}" data-b="${b}"><b>${n}</b> ${l}</button>` : '';
-  const html = chip('red', c.overdue, 'overdue', 'overdue') + chip('amber', c.today, 'due today', 'today') + chip('blue', c.soon, 'due in the next 3 days', 'soon') + chip('purple', appr, `waiting for your approval`, 'pending', 'appr');
+  const nNew = S.tasks.filter(isNew).length;
+  const html = (nNew ? `<button class="chip red" data-act="view" data-v="home"><b>${nNew}</b> new since you last opened the Task Manager</button>` : '') + chip('red', c.overdue, 'overdue', 'overdue') + chip('amber', c.today, 'due today', 'today') + chip('blue', c.soon, 'due in the next 3 days', 'soon') + chip('purple', appr, `waiting for your approval`, 'pending', 'appr');
   return html ? `<div class="strip">${html}</div>` : `<div class="strip"><span class="chip green">Nothing overdue or due in the next 3 days${S.role === 'ops' ? ' (yours and the branches\')' : ''}</span></div>`;
 }
 function viewHtml() {
@@ -297,12 +326,12 @@ function listCard(title, L, o = {}) {
 function taskCard(t) {
   const b = bucket(t), cls = BUCKETS[b][1], subs = subsOf(t), done = subs.filter(s => s.status === 'completed').length, par = byId(t.parent_id), lr = lastRemark(t), open = S.open.has(t.id);
   return `<div class="task ${cls}" id="task-${t.id}"><div class="head" data-act="open" data-id="${t.id}">
-      <div class="t">${t.status === 'blocked' ? '⛔ ' : ''}${esc(t.title)}${t.priority === 'high' ? '<span class="hi">HIGH</span>' : ''}${t.title_si ? `<div class="si note">${esc(t.title_si)}</div>` : ''}</div>
+      <div class="t">${t.status === 'blocked' ? '⛔ ' : ''}${esc(t.title)}${t.priority === 'high' ? '<span class="hi">HIGH</span>' : ''}${isNew(t) ? '<span class="newpill">NEW</span>' : ''}${t.title_si ? `<div class="si note">${esc(t.title_si)}</div>` : ''}</div>
       <div class="due">${esc(dueLabel(t))}</div>
       <div class="meta"><span>👤 ${esc(respName(t))}</span><span class="pill st-${t.status}">${STATUS_ICON[t.status]} ${STATUS[t.status]}</span>
         ${par ? `<span>↳ part of <a href="#" data-act="open" data-id="${par.id}">${esc(par.title)}</a></span>` : ''}
         ${subs.length ? `<span>${done}/${subs.length} subtasks <span class="bar-p"><i style="width:${Math.round(done / subs.length * 100)}%"></i></span></span>` : ''}
-        <span>by ${esc(personName(t.created_by))}</span><span class="pill src ${t.source}">${t.source === 'budget' ? 'Budget' : 'General'}${t.source === 'budget' && t.branch_name && t.assign_type === 'staff' ? ' · ' + esc(t.branch_name) : ''}</span>
+        <span>by ${esc(personName(t.created_by))}</span><span class="pill src ${t.source}">${t.source === 'budget' ? ((t.src || {}).auto ? 'From the plan' : 'Budget') : 'General'}${t.source === 'budget' && t.branch_name && t.assign_type === 'staff' ? ' · ' + esc(t.branch_name) : ''}</span>
         ${b !== 'done' && b !== 'pending' && b !== 'overdue' ? `<span>deadline ${fmt(t.due_date)}</span>` : ''}</div>
       ${lr ? `<div class="remark">💬 ${esc(lr.text)} <span class="note">— ${esc(personName(lr.by_email))}, ${esc(fmtTs(lr.at))}</span></div>` : ''}
     </div>${open ? `<div class="body">${detailHtml(t)}</div>` : ''}</div>`;
@@ -317,7 +346,7 @@ function detailHtml(t) {
     ['Priority', t.priority === 'high' ? 'High' : 'Normal'], ['Approval', t.needs_approval ? `Needed from ${esc(personName(t.created_by))}` : 'Not needed'],
     ['Assigned', `${esc(personName(t.created_by))}, ${fmtTs(t.created_at)}`],
     ...(t.submitted_at ? [['Sent for approval', fmtTs(t.submitted_at)]] : []), ...(t.completed_at ? [['Completed', fmtTs(t.completed_at) + (t.approved_by ? ` · approved by ${esc(personName(t.approved_by))}` : '')]] : []),
-    ...(t.source === 'budget' ? [['From the budget', esc([t.src.budget, t.src.region, t.src.year, t.src.section].filter(Boolean).join(' · ') || 'Budget') + ' · <a href="index.html">open the planner</a>']] : []),
+    ...(t.source === 'budget' ? [['From the budget', esc([t.src.section, t.src.unit ? branchName(t.src.unit) : '', t.src.ym ? fmt(t.src.ym + '-01').replace(/^1 /, '') : ''].filter(Boolean).join(' · ') || 'Budget') + (t.src.auto ? ' <span class="note">(made by the planner from the plan; it follows plan changes until work starts)</span>' : '') + ' · <a href="index.html">open the planner</a>']] : []),
     ...(t.wa.length ? [['WhatsApp', t.wa.map(esc).join(', ')]] : []),
     ...(par ? [['Main task', `<a href="#" data-act="open" data-id="${par.id}">${esc(par.title)}</a>`]] : [])];
   const acts = [];
@@ -385,7 +414,8 @@ function listView(title, filters) {
     <select data-ch="f" data-k="show"><option value="out"${f.show === 'out' ? ' selected' : ''}>Not completed</option><option value="done"${f.show === 'done' ? ' selected' : ''}>Completed</option><option value="all"${f.show === 'all' ? ' selected' : ''}>All</option></select>
     <select data-ch="f" data-k="status"><option value="">Any status</option>${Object.entries(STATUS).map(([k, v]) => `<option value="${k}"${f.status === k ? ' selected' : ''}>${v}</option>`).join('')}<option value="overdue"${f.status === 'overdue' ? ' selected' : ''}>Overdue</option></select>
     <select data-ch="f" data-k="source"><option value="">Budget and general</option><option value="budget"${f.source === 'budget' ? ' selected' : ''}>Budget tasks</option><option value="general"${f.source === 'general' ? ' selected' : ''}>General tasks</option></select></div>
-    ${f.bucket ? `<p><span class="chip ${BUCKETS[f.bucket][1]}">${BUCKETS[f.bucket][0]} <button class="lk" style="border:0;background:none;cursor:pointer" data-act="clearb">✕</button></span></p>` : ''}`;
+    ${f.bucket ? `<p><span class="chip ${BUCKETS[f.bucket][1]}">${BUCKETS[f.bucket][0]} <button class="lk" style="border:0;background:none;cursor:pointer" data-act="clearb">✕</button></span></p>` : ''}
+    ${f.id ? `<p><span class="chip blue">One task (from the planner) <button class="lk" style="border:0;background:none;cursor:pointer" data-act="clearid">✕ show all</button></span></p>` : ''}`;
   const w = f.who === 'me' ? 'Me' : f.who === 'mine-ops' ? 'Mine and the branches' : f.who.startsWith('p:') ? personName(f.who.slice(2)) : f.who.startsWith('b:') ? branchName(f.who.slice(2)) : '';
   return (filters ? `<div class="card">${bar}</div>` : '') + listCard(`${title}${w ? ' · ' + w : ''} (${L.length})`, L, { empty: 'No tasks match.', right: f.who.startsWith('b:') ? branchWaBtns(f.who.slice(2)) : '' });
 }
@@ -460,6 +490,7 @@ function newHtml() {
       <label class="check"><input type="checkbox" data-ch="sub" data-i="${i}" data-k="approval" ${s.approval ? 'checked' : ''}> Completion needs approval</label>
       <div class="btns"><button class="btn sm danger" data-act="subdel" data-i="${i}">Remove subtask</button></div></div></div>`; };
   return `<div class="card"><h2>Assign a task</h2><p class="note">Required: title, responsible, start and deadline. Everything else is optional.</p>
+    ${d.source === 'budget' ? `<div class="budnote"><b>Budget task</b><span>${esc([d.src.unit ? branchName(d.src.unit) : 'Group', d.src.ym ? fmt(d.src.ym + '-01').replace(/^1 /, '') : ''].filter(Boolean).join(' · '))}</span><span class="note">Shows in the planner under Tasks &amp; Actions and in the budget print.</span><button class="btn sm" data-act="draftgen">Make it a general task</button></div>` : ''}
     <div class="form" style="margin-top:8px">
       <label class="fld wide"><span>Task</span><input class="txt" data-ch="d" data-k="title" value="${esc(d.title)}" placeholder="e.g. Open new Salgado outlet"></label>
       <label class="fld"><span>Responsible person or branch</span>${respSelect('', d.resp, { attrs: 'data-ch="d" data-k="resp"' })}</label>
@@ -487,7 +518,7 @@ async function createTask() {
   for (const [i, s] of d.subs.entries()) { if (!s.title.trim()) return toast(`Subtask ${i + 1} needs a title (or remove it).`, true); const st = s.start || d.start, du = s.due || d.due; if (st > du) return toast(`Subtask ${i + 1}: the start is after the deadline.`, true); }
   const late = d.subs.filter(s => (s.due || d.due) > d.due);
   if (late.length && !await ask({ title: 'Check deadlines', text: `${late.length} subtask${late.length === 1 ? ' is' : 's are'} due after the main task's deadline (${fmt(d.due)}). Assign anyway?`, ok: 'Assign anyway' })) return;
-  const main = { title: d.title, title_si: d.title_si, description: d.description, priority: d.priority, needs_approval: d.approval, team: d.team, start_date: d.start, due_date: d.due, wa: d.resp.startsWith('b:') ? waList(d.wa) : [], ...respJson(d.resp) };
+  const main = { ...(d.source === 'budget' ? { source: 'budget', src: d.src } : {}), title: d.title, title_si: d.title_si, description: d.description, priority: d.priority, needs_approval: d.approval, team: d.team, start_date: d.start, due_date: d.due, wa: d.resp.startsWith('b:') ? waList(d.wa) : [], ...respJson(d.resp) };
   const subs = d.subs.map(s => ({ title: s.title, title_si: s.title_si, needs_approval: s.approval, start_date: s.start || d.start, due_date: s.due || d.due, wa: (s.resp || d.resp).startsWith('b:') ? waList(s.wa) : [], ...respJson(s.resp || d.resp) }));
   const id = await act(() => API.rpc('tm_create', { task: main, subtasks: subs }), 'Task assigned.');
   if (id) { S.draft = null; S.open = new Set([id]); S.view = 'list'; S.f = { who: '', bucket: '', status: '', source: '', q: '', show: 'out' }; render(); const el = document.getElementById('task-' + id); if (el) el.scrollIntoView({ block: 'center' }); }
@@ -535,13 +566,15 @@ document.addEventListener('click', async e => {
   switch (d.act) {
     case 'view': S.view = d.v; if (d.v === 'ho' || d.v === 'br' || d.v === 'list') S.f = { who: '', bucket: '', status: '', source: '', q: '', show: 'out' }; window.scrollTo(0, 0); return render();
     case 'reload': S.err = null; return load();
-    case 'signout': Auth.set(null); Object.assign(S, { loaded: false, role: null, me: '', tasks: [], logs: [], view: 'home', open: new Set(), sel: new Set(), draft: null, calF: null, calOpen: null, cal: null, f: { who: '', bucket: '', status: '', source: '', q: '', show: 'out' } }); return render();
+    case 'signout': Auth.set(null); Object.assign(S, { prevSeen: null, seenDone: false, loaded: false, role: null, me: '', tasks: [], logs: [], view: 'home', open: new Set(), sel: new Set(), draft: null, calF: null, calOpen: null, cal: null, f: { who: '', bucket: '', status: '', source: '', q: '', show: 'out' } }); return render();
     case 'open': if (!t) return; if (S.open.has(t.id) && !d.solo) S.open.delete(t.id); else S.open.add(t.id);
       if (!document.getElementById('task-' + t.id)) { S.view = 'list'; S.f = { who: '', bucket: '', status: '', source: '', q: t.title, show: 'all' }; }
       render(); { const x = document.getElementById('task-' + t.id); if (x && d.solo) x.scrollIntoView({ block: 'center' }); } return;
     case 'goto': S.view = 'list'; S.f = { who: d.who === 'mine' ? 'me' : d.who, bucket: d.b, status: '', source: '', q: '', show: d.b === 'done' ? 'done' : 'all' };
       if (d.who === 'mine' && S.role === 'ops') S.f.who = 'mine-ops'; return render();
     case 'clearb': S.f.bucket = ''; S.f.show = 'out'; return render();
+    case 'clearid': delete S.f.id; S.f.show = 'out'; return render();
+    case 'draftgen': if (S.draft) { delete S.draft.source; delete S.draft.src; } return render();
     case 'cal': S.cal = d.m || null; return render();
     case 'calopen': S.calOpen = d.id; S.open.add(d.id); return render();
     case 'calclose': S.calOpen = null; return render();
