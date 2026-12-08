@@ -1778,7 +1778,8 @@ VIEWS.planner = {
     const zeroS = scopeUnits(sc).filter(u => { const P = unitL(u, ym, 'plan'); return P && P.sales <= 0 && (P.prod + P.ss + P.oh + P.bm) > 0; });
     return `${zeroS.length ? `<div class="callout warn"><b>No sales planned for ${monthLabel(ym)}</b> at ${zeroS.map(u => esc(u.name)).join(', ')}, but staff and overheads are still in the plan, so it shows a loss. If that is not intended, clear the sales boxes for the month (empty returns them to the normal figure).</div>` : ''}<div class="card"><header><h2>${esc(scopeName(sc))} · ${monthLabel(ym)}</h2><span class="btns">${daySeg()}<span class="note">Plan${ui.daily ? ` · per day (÷ ${dim(ym)} days)` : ''}</span></span></header>${tabs}</div>${extras}
       ${sc.kind === 'group' ? '' : salesTableCard(us, ym)}
-      <div class="card"><header><h2>Planned P&L · ${monthLabel(ym)}</h2><label class="tick"><input type="checkbox" data-ch="showcats" ${ui.showCats ? 'checked' : ''}> sales by category</label></header>${plTable([{ label: monthLabel(ym) + (ui.daily ? ' · per day' : ''), L: perDay(L, dim(ym)) }], { cats: ui.showCats, rest: scopeAllRest(sc), pctOfSales: true })}</div>`;
+      <div class="card"><header><h2>Planned P&L · ${monthLabel(ym)}</h2><label class="tick"><input type="checkbox" data-ch="showcats" ${ui.showCats ? 'checked' : ''}> sales by category</label></header>${plTable([{ label: monthLabel(ym) + (ui.daily ? ' · per day' : ''), L: perDay(L, dim(ym)) }], { cats: ui.showCats, rest: scopeAllRest(sc), pctOfSales: true })}</div>
+      ${changesCard(sc, ym)}`;
   },
 };
 function scaleL(L, f) { const X = clone(L); for (const [k, v] of Object.entries(X)) { if (typeof v === 'number' && k !== 'n') X[k] = v * f; else if (v && typeof v === 'object') for (const kk of Object.keys(v)) v[kk] *= f; } return X; }
@@ -1869,7 +1870,7 @@ function salesTableCard(us, ym) {
     return `<td><div class="cellpair"><input class="num${os ? ' ovr' : ''}" id="ps-${u.id}-${c}" data-ch="psales" data-uid="${u.id}" data-k="${c}" value="${Math.round(pi.salesC[c] / (ui.daily ? dim(ym) : 1))}" aria-label="${esc(u.name)} ${esc(catById(c).name)} sales">${os ? `<button class="reset" data-act="preset" data-uid="${u.id}" data-f="sales" data-k="${c}" title="Back to the default">↺</button>` : ''}${tick('sales.' + c)}</div></td>
       ${gpCell || gpIn().replace('</div></td>', tick('rm.' + c) + '</div></td>')}`;
   };
-  return `<div class="card"><header><h2>Sales by outlet · ${monthLabel(ym)}${ui.daily ? ' · per day' : ''}</h2><span class="note">Default: last month's actual if entered, otherwise last month's plan. Changed figures turn amber; tick "task" to follow one up.</span></header>
+  return `<div class="card"><header><h2>Sales by outlet · ${monthLabel(ym)}${ui.daily ? ' · per day' : ''}</h2><span class="note">Default: last month's actual if entered, otherwise last month's plan. Changed figures turn amber; they are listed under "Changes this month" at the bottom, where a tick makes a task.</span></header>
     <div class="tw"><table><thead><tr><th rowspan="2">Category</th>${us.map(u => `<th colspan="2" class="l">${esc(u.name)}</th>`).join('')}</tr><tr>${us.map(() => `<th>Sales (Rs${ui.daily ? ' a day' : ''})</th><th>GP %</th>`).join('')}</tr></thead><tbody>
     ${cats.map(c => `<tr><td>${esc(catById(c).name)}</td>${us.map((u, i) => cell(u, pis[i], c)).join('')}</tr>`).join('')}
     <tr class="total"><td>Total</td>${us.map((u, i) => { const S = sum(u.cats.map(c => pis[i].salesC[c])), R = sum(u.cats.map(c => pis[i].salesC[c] * pis[i].rmPct[c] / 100)), pi = pis[i];
@@ -1907,7 +1908,7 @@ const TM_ON = () => online() && !!(Store.session && Store.session.access_token);
 const TM_STATUS = { not_started: 'Not started', in_progress: 'In progress', blocked: 'Blocked', pending_approval: 'Waiting for approval', completed: 'Completed' };
 const TM = { rows: [], people: [], badge: null, at: 0, err: '', busy: null, synced: {}, force: new Set(), q: new Map(), qt: null, warned: false,
   reset() { Object.assign(this, { rows: [], people: [], badge: null, at: 0, err: '', busy: null, synced: {}, force: new Set(), q: new Map(), warned: false }); clearTimeout(this.qt); },
-  async rpc(fn, args) { return (await Store.api('/rest/v1/rpc/' + fn, { method: 'POST', body: JSON.stringify(args || {}) })).json(); },
+  async rpc(fn, args) { const t = await (await Store.api('/rest/v1/rpc/' + fn, { method: 'POST', body: JSON.stringify(args || {}) })).text(); return t ? JSON.parse(t) : null; },
   load(force) {
     if (!TM_ON()) return Promise.resolve();
     if (this.busy) return this.busy;
@@ -2026,6 +2027,107 @@ VIEWS.decisions.sheets = () => {
   const rows = TM.rows.filter(r => tmInScope(r)).map(r => [r.title, r.parent_id && byId[r.parent_id] ? byId[r.parent_id].title : '', tmWhere(r), tmResp(r), r.due_date || '', TM_STATUS[r.status] || r.status, (r.completed_at || '').slice(0, 10)]);
   return [{ name: 'Budget tasks', rows: [['Task', 'Main task', 'Branch', 'Responsible', 'Deadline', 'Status', 'Completed'].map(H), ...rows], widths: [50, 36, 22, 20, 12, 18, 12] }];
 };
+// ---------- Changes this month: every figure changed from its default, with a tick that makes a Task Manager task ----------
+// Default = what the month would be without the change (last month's actual or plan, moved by price changes). Nothing is
+// stored: the list is worked out from the plan each time. A ticked change is linked to its task by src.chg.
+const fmtPP = v => `${(+v).toFixed(1)}%`;
+function planChanges(u, ym) {
+  if (!openIn(u, ym)) return [];
+  const p = planRec(u)[ym] || {}, o = planInputs(u, ym), out = [], bp = basePct(u), b = baseOf(u);
+  const prev = monthDiff(CFG().plan.start, ym) > 0 && (!u.opens || u.opens < ym) ? planInputs(u, ymAdd(ym, -1)) : null;
+  const add = (f, label, from, to, kind) => Math.abs(num(from) - num(to)) < (kind === 'money' ? 1 : 0.05) ? 0 : out.push({ id: `${u.id}:${ym}:${f}`, uid: u.id, where: u.name, ym, label, from, to, kind });
+  for (const c of u.cats) if (isNum((p.sales || {})[c])) add('sales.' + c, `${catById(c).name} sales`, num(o.prevS[c]) * salesFactor(u, ym, c), o.salesC[c], 'money');
+  for (const rk of Object.keys(p.rmPct || {})) {
+    if (!isNum(p.rmPct[rk])) continue; const c = rk === '_all' ? u.cats[0] : rk; if (!c) continue;
+    const pr = isNum(o.prevR[c]) ? +o.prevR[c] : (prev && isNum(prev.rmPct[c]) ? prev.rmPct[c] : bp.rm[c]);
+    add('rm.' + rk, rk === '_all' ? 'Cost of sales' : `${catById(c).name} raw material`, (isNum(pr) ? +pr : num(bp.rm[c])) * rmFactor(u, ym, c), o.rmPct[c], 'pp');
+  }
+  for (const k of BASE_LINES) if (isNum((p.adj || {})[k])) add('adj.' + k, LEVER_LABEL[k] || lineLabel(k), (bp[k] + (prev ? prev.adj[k] : 0) / 100) * 100, (bp[k] + o.adj[k] / 100) * 100, 'pp');
+  for (const k of FIX_LINES) if (isNum((p.fix || {})[k])) add('fix.' + k, LEVER_LABEL[k] || lineLabel(k).replace('of which ', ''), prev ? prev.fix[k] : num(b[k]), o.fix[k], 'money');
+  if (canSeePay()) for (const k of ['bm', 'rmSal']) if (isNum((p.pay || {})[k])) add('pay.' + k, k === 'bm' ? 'Branch manager pay' : 'Regional manager pay', prev ? prev[k + 'Rs'] : num(b[k]), o[k + 'Rs'], 'money');
+  for (const [g, h] of Object.entries(p.staff || {})) {
+    const x = o.staff[g]; if (!x || !h || !(h.sen || h.jun || h.inc || isNum(h.paysen) || isNum(h.payjun))) continue;
+    const bits = [h.sen && `${h.sen > 0 ? '+' : '−'}${Math.abs(h.sen)} senior`, h.jun && `${h.jun > 0 ? '+' : '−'}${Math.abs(h.jun)} junior`, h.inc && `pay ${h.inc > 0 ? '+' : ''}${h.inc}%`].filter(Boolean).join(', ');
+    const before = prev && prev.staff[g] ? prev.staff[g].cost : num((staffBase(u)[g] || {}).cost);
+    add('staff.' + g, `${staffName(g)}${bits ? ` (${bits})` : ''}`, before, x.cost, 'money');
+  }
+  return out;
+}
+function regionChanges(rid, ym) {
+  const p = planRegRec(rid)[ym] || {}, ri = regionPlanInputs(rid, ym), r = (CFG().regions || []).find(x => x.id === rid) || { name: rid }, out = [];
+  const prev = monthDiff(CFG().plan.start, ym) > 0 ? regionPlanInputs(rid, ymAdd(ym, -1)) : null, br = baseRegion(rid);
+  const add = (f, label, from, to, kind) => kind !== 'chg' && Math.abs(num(from) - num(to)) < (kind === 'money' ? 1 : 0.05) ? 0 : out.push({ id: `${rid}:${ym}:${f}`, uid: rid, region: true, where: r.name, ym, label, from, to, kind });
+  for (const k of FIX_REG) if (isNum((p.fix || {})[k])) add('fix.' + k, LEVER_LABEL[k] || lineLabel(k), prev ? prev.fix[k] : num(br[k]), ri.fix[k], 'money');
+  if (canSeePay() && isNum((p.pay || {}).rmSal)) add('pay.rmSal', 'Regional manager pay', prev ? prev.rmSalRs : num(br.rmSal), ri.rmSalRs, 'money');
+  for (const [w, lbl] of [['price', 'Selling prices'], ['infl', 'Raw material prices']]) for (const [c, v] of Object.entries(p[w] || {})) if (num(v)) add(`${w}.${c}`, `${lbl}${c === '_all' ? ' (all categories)' : ` · ${catById(c).name}`}`, 0, num(v), 'chg');
+  return out;
+}
+const chgVal = (x, v) => x.kind === 'money' ? money(v) : x.kind === 'chg' ? `${v > 0 ? '+' : ''}${(+v).toFixed(1)}%` : fmtPP(v);
+const chgTask = x => TM.rows.find(r => !r.parent_id && r.src && r.src.chg === x.id);
+function changesCard(sc, ym) {
+  if (sc.kind === 'group') return '';
+  const us = scopeUnits(sc).filter(u => openIn(u, ym));
+  const L = [...(sc.kind === 'region' ? regionChanges(sc.id, ym) : []), ...us.flatMap(u => planChanges(u, ym))];
+  ui.chgList = Object.fromEntries(L.map(x => [x.id, x]));
+  const many = sc.kind === 'region';
+  const cell = x => {
+    if (!TM_ON()) return '';
+    const r = chgTask(x);
+    if (r) return `<label class="tick" title="${r.status === 'not_started' ? 'Untick to remove the task' : 'Work has started: it stays'}"><input type="checkbox" checked data-ch="chgtask" data-id="${esc(x.id)}" ${r.status !== 'not_started' ? 'disabled' : ''}> ${esc(TM_STATUS[r.status] || r.status)}</label> <a class="btn sm" href="${tmLink(r)}">Open</a>`;
+    return tmIsMgr() ? `<label class="tick"><input type="checkbox" data-ch="chgtask" data-id="${esc(x.id)}"> Task</label>` : '<span class="note">—</span>';
+  };
+  return `<div class="card"><header><h2>Changes this month · ${monthLabel(ym)}</h2><span class="note">Figures changed from their default (amber in the planner).${TM_ON() ? (tmIsMgr() ? ' Tick "Task" to follow a change up in the Task Manager.' : ' Tasks for changes are made by the super admin, directors and the operations head.') : ''}</span></header>
+    ${L.length ? `<div class="tw"><table class="zebra"><thead><tr>${many ? '<th class="l">Branch</th>' : ''}<th class="l">Change</th><th>Default</th><th>Plan</th>${TM_ON() ? '<th class="l">Task</th>' : ''}</tr></thead><tbody>
+      ${L.map(x => `<tr>${many ? `<td class="l">${esc(x.where)}</td>` : ''}<td class="l" style="white-space:normal">${esc(x.label)}</td><td>${x.kind === 'chg' ? '—' : chgVal(x, x.from)}</td><td><b>${chgVal(x, x.to)}</b></td>${TM_ON() ? `<td class="l">${cell(x)}</td>` : ''}</tr>`).join('')}</tbody></table></div>`
+      : '<p class="note">No figures changed from their default this month.</p>'}</div>`;
+}
+// The box that opens when a change is ticked: everything filled in, change anything, then Create.
+function chgTaskBox(x) {
+  return new Promise(resolve => {
+    const today = todayStr(), first = x.ym + '-01', due = first >= today ? first : new Date(Date.parse(today + 'T00:00:00Z') + 7 * 864e5).toISOString().slice(0, 10);
+    const title = `${x.where} · ${monthLabel(x.ym)}: ${x.label} ${x.kind === 'chg' ? chgVal(x, x.to) : `${chgVal(x, x.from)} → ${chgVal(x, x.to)}`}`;
+    const ppl = TM.people.filter(p => p.assignable);
+    const back = document.createElement('div'); back.className = 'modal-back';
+    back.innerHTML = `<div class="modal" role="dialog" aria-modal="true" aria-label="Task for this change" style="width:min(520px,94vw)"><h2>Task for this change</h2>
+      <label class="fld"><span>Task</span><input class="txt" id="ct-title" value="${esc(title)}"></label>
+      <label class="fld"><span>Sinhala (optional · for the Sinhala print)</span><input class="txt si" id="ct-si" value=""></label>
+      <label class="fld"><span>Responsible</span><select id="ct-resp" style="width:100%;padding:8px;font-size:15px;margin:8px 0">
+        <option value="b">${esc(x.where)} (${x.region ? 'region' : 'branch'} · operations head)</option>${ppl.map(p => `<option value="${esc(p.email)}">${esc(p.name)}${p.role ? ' · ' + esc(ROLE_NAME[p.role] || p.role) : ''}</option>`).join('')}</select></label>
+      <label class="fld"><span>Deadline</span><input type="date" id="ct-due" value="${due}" min="${today}"></label>
+      <p class="note neg" id="ct-err"></p>
+      <div class="btns" style="margin-top:8px"><button class="btn primary" id="ct-ok">Create task</button><button class="btn" id="ct-cancel">Cancel</button></div></div>`;
+    document.body.appendChild(back);
+    const $b = s => back.querySelector(s), done = v => { back.remove(); resolve(v); };
+    $b('#ct-cancel').onclick = () => done(null);
+    back.addEventListener('keydown', e => { if (e.key === 'Escape') done(null); });
+    $b('#ct-ok').onclick = () => {
+      const t = $b('#ct-title').value.trim(), d = $b('#ct-due').value, r = $b('#ct-resp').value;
+      if (!t) return $b('#ct-err').textContent = 'The task needs a title.';
+      if (!d) return $b('#ct-err').textContent = 'Choose a deadline.';
+      done({ title: t, title_si: $b('#ct-si').value.trim(), resp: r, due: d });
+    };
+    $b('#ct-title').focus();
+  });
+}
+async function chgTick(id, on, el) {
+  const x = (ui.chgList || {})[id]; if (!x) return render();
+  if (on) {
+    if (!tmIsMgr()) { toast('Only the super admin, directors and the operations head can assign tasks.'); return render(); }
+    const f = await chgTaskBox(x); if (!f) return render();
+    const today = todayStr();
+    const task = { source: 'budget', src: { unit: x.region ? '' : x.uid, region: x.region ? x.uid : '', ym: x.ym, section: 'Plan change', chg: x.id }, title: f.title, title_si: f.title_si,
+      priority: 'normal', needs_approval: false, team: [], wa: [], start_date: f.due < today ? f.due : today, due_date: f.due,
+      ...(f.resp === 'b' ? { assign_type: 'branch', branch_id: x.uid, branch_name: x.where } : { assign_type: 'staff', assignee: f.resp, branch_id: x.region ? null : x.uid, branch_name: x.region ? null : x.where }) };
+    try { await TM.rpc('tm_create', { task, subtasks: [] }); toast('Task created in the Task Manager.'); }
+    catch (e) { toast('Could not create the task: ' + e.message.replace(/^\d+ /, '').slice(0, 140)); }
+    await TM.load(true); return render();
+  }
+  const r = chgTask(x); if (!r) return render();
+  if (!await askConfirm(`Remove the task "${r.title}" from the Task Manager?`)) return render();
+  try { await TM.rpc('tm_cancel', { id: r.id }); toast('Task removed.'); }
+  catch (e) { toast(e.message.replace(/^\d+ /, '').slice(0, 160)); }
+  await TM.load(true); render();
+}
 function whereSelect(id) {
   const c = CFG(), sel = ui.scope.kind === 'unit' ? ui.scope.id : '';
   return `<select id="${id}"><option value="">Group / general</option>${c.regions.map(r => `<optgroup label="${esc(r.name)}">${unitsIn(r.id).map(u => `<option value="${u.id}"${u.id === sel ? ' selected' : ''}>${esc(u.name)}</option>`).join('')}</optgroup>`).join('')}</select>`;
@@ -5666,7 +5768,7 @@ document.addEventListener('change', async e => {
       else { const m = Math.min(100, Math.max(-100, num(val))); if (Math.abs((100 - m) - before.rmPct[d.k]) < 0.05) return render(); await updPlan(u, ym, p => { p.rmPct = p.rmPct || {}; p.rmPct[d.k] = (100 - m) / rmFactor(u, ym, d.k === '_all' ? u.cats[0] : d.k); }); await logChange(u, ym, 'rm.' + d.k, d.k === '_all' ? 'Cost of sales margin' : catById(d.k).name + ' RM margin', (100 - before.rmPct[d.k]).toFixed(1) + '%', m.toFixed(1) + '%'); }
       return render();
     }
-    case 'dectick': if (el.checked) return decToTask(d.key); return undoDecTask(d.key);
+    case 'chgtask': return chgTick(d.id, el.checked, el);
     case 'ev-field': return updRec(d.key, r => { r[d.f] = val; }).then(render);
     case 'ownersel': ui.ownerSel = val; return render();
     case 'owner-new-only': if (val === '__new') { const n = await addOwner(await askText('Name of the new owner')); if (n && ![...el.options].some(o => o.value === n)) el.add(new Option(n, n), el.options[el.options.length - 1]); el.value = n || ''; } return;
