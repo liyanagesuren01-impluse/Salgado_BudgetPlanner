@@ -433,6 +433,7 @@ const Store = {
     this.data = all; this.lastSync = latest || new Date(0).toISOString(); this.bump();
   },
   async push(rows) {
+    if (!this.allowEmptyConfig) { const bad = rows.find(r => r.key === 'config' && (!r.value || !(r.value.units || []).length)); if (bad) { rows = rows.filter(r => r !== bad); this.outbox.delete('config'); this.saveOutbox(); toast('Blocked: a set-up with no branches was about to be saved. Nothing was changed. Reload the page.'); if (!rows.length) return true; } }
     this.pending++; this.error = ''; this.onChange && this.onChange('sync');
     const now = new Date().toISOString();
     try {
@@ -1452,6 +1453,7 @@ function render() {
   const app = $('#app'); if (!app) return;
   if (Store.mode === 'remote' && (!Store.session || ui.recovering)) { app.innerHTML = loginHtml(); return; }
   if (Store.mode === 'remote' && Store.session.roleChecked && !Store.session.role && !Store.session.legacy) { app.innerHTML = noRoleHtml(); return; }
+  if (Store.mode === 'remote' && ui.loadErr) { app.innerHTML = `<div class="card" style="max-width:520px;margin:60px auto"><h2>Could not load the planner</h2><p>The connection dropped while the figures were loading, so nothing is shown and nothing is saved.</p><p class="note">${esc(ui.loadErr)}</p><div class="btns"><button class="btn primary" onclick="location.reload()">Try again</button></div></div>`; return; }
   if (!CFG()) { app.innerHTML = '<p style="padding:20px">Loading…</p>'; return; }
   const ms = months(), selM = selectableMonths(); if (!ui.ym || !selM.includes(ui.ym)) ui.ym = ms.includes(thisYm()) ? thisYm() : ms[0];
   if (ui.scope.kind !== 'group' && !(ui.scope.kind === 'unit' ? unitById(ui.scope.id) : regionById(ui.scope.id))) ui.scope = { kind: 'group' };
@@ -5629,7 +5631,7 @@ document.addEventListener('click', async e => {
       const old = x.old_value !== undefined ? x.old_value : (await (await Store.api(`/rest/v1/kv_history?select=old_value&id=eq.${x.id}`)).json())[0].old_value;
       if (old == null) await Store.del(x.key); else await Store.set(x.key, old); toast('Restored.'); ui.hist.loaded = false; return go(); }
     case 'sample': if (!await needUnlock('Loading sample data replaces the current set-up.')) return; if (!await askConfirm('Replace everything with the sample data?')) return; { const sd = await sampleData(CFG().pinHash); sd.config.opsHash = CFG().opsHash; await Store.replaceAll(sd); await Store.del('migr:v9'); await migrateV9(); await migrateV10(); await Store.del('bak:v8'); await saveCfg(c => { c.disc = Object.fromEntries(c.regions.filter(r => r.kind !== 'restaurants').map(r => [r.id, Object.fromEntries(catsOfKind('bakery').map(k => [k.id, 30]))])); }); } toast('Sample data loaded.'); ui.scope = { kind: 'group' }; return go();
-    case 'clear-all': if (!await needUnlock('Clearing all data needs the director PIN.')) return; if (!await askConfirm('Delete ALL data: structure, base figures, plans, budgets, actuals and tasks? Download a backup first.')) return; { const nc = defaultConfig(CFG().pinHash); nc.opsHash = CFG().opsHash; await Store.replaceAll({ config: nc }); } ui.scope = { kind: 'group' }; toast('All data cleared.'); return go();
+    case 'clear-all': if (!await needUnlock('Clearing all data needs the director PIN.')) return; if (!await askConfirm('Delete ALL data: structure, base figures, plans, budgets, actuals and tasks? Download a backup first.')) return; { const nc = defaultConfig(CFG().pinHash); nc.opsHash = CFG().opsHash; Store.allowEmptyConfig = true; try { await Store.replaceAll({ config: nc }); } finally { Store.allowEmptyConfig = false; } } ui.scope = { kind: 'group' }; toast('All data cleared.'); return go();
   }
 });
 async function decToTask(key) {
@@ -5971,6 +5973,7 @@ async function ensureConfig() {
       if (!CFG() || num(CFG().ver) < 10) toast('A director needs to open the planner once to set it up or bring the data up to date.');
       return;
     }
+    if (!CFG() && Store.mode === 'remote') { toast('The set-up was not found in the database, so nothing was changed. Reload the page.'); return; } // never write an empty set-up over the shared database
     if (!CFG()) await Store.set('config', { ...defaultConfig(await sha256(PIN_SALT + DEFAULT_PIN)), ver: 10 });
     const m9 = await migrateV9(), m10 = await migrateV10();
     if (m9) toast('Your data was converted to the new version. A full copy of the old data is kept; see Set-up › Settings for the before/after check.');
@@ -5984,7 +5987,7 @@ async function startRemote() {
   Store.mode = 'remote'; render();
   await Store.fetchRole(); if (!Store.session) return render();
   if (!Store.session.role && !Store.session.legacy) return render();
-  try { await Store.loadRemote(); } catch (e) { if (/401|JWT/.test(e.message)) { Store.saveSession(null); return render(); } Store.error = 'Could not load: ' + e.message; }
+  try { await Store.loadRemote(); ui.loadErr = ''; } catch (e) { if (/401|JWT/.test(e.message)) { Store.saveSession(null); return render(); } Store.error = 'Could not load: ' + e.message; ui.loadErr = e.message; return render(); }
   await ensureConfig(); render();
   Store.applyOutbox(); render();
   tmTick(); clearInterval(startRemote.tm); startRemote.tm = setInterval(() => { if (document.visibilityState === 'visible') tmTick(); }, 120000);
