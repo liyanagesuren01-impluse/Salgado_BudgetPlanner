@@ -185,6 +185,8 @@ const personName = e => { const p = S.people.find(x => x.email === e); return p 
 const branchName = id => { const b = S.branches.find(x => x.id === id); return b ? b.name : id; };
 const respKey = t => t.assign_type === 'branch' ? 'b:' + t.branch_id : 'p:' + t.assignee;
 const respName = t => t.assign_type === 'branch' ? (t.branch_name || branchName(t.branch_id)) : personName(t.assignee);
+const BUDGET_ITEMS = ['Sales', 'Raw material', 'Wastage', 'Gas & packing', 'Branch expenses', 'Production staff', 'Sales & service staff', 'Staff incentives', 'Branch overheads', 'Maintenance', 'Capex', 'Back office staff', 'Compliance cost', 'HO fees', 'Regional manager', 'Other regional cost', 'Prices', 'New opening', 'Other'];
+const bItem = t => ((t.src || {}).item || '');
 const byId = id => S.tasks.find(t => t.id === id);
 // The counter (same rules as the planner's Task Manager button): my tasks are those given to me, those I am a team member of, and branch tasks for the operations head.
 const forMe = t => (t.assign_type === 'staff' && (t.assignee === S.me || t.team.includes(S.me))) || (t.assign_type === 'branch' && S.role === 'ops');
@@ -326,7 +328,7 @@ function listCard(title, L, o = {}) {
 function taskCard(t) {
   const b = bucket(t), cls = BUCKETS[b][1], subs = subsOf(t), done = subs.filter(s => s.status === 'completed').length, par = byId(t.parent_id), lr = lastRemark(t), open = S.open.has(t.id);
   return `<div class="task ${cls}" id="task-${t.id}"><div class="head" data-act="open" data-id="${t.id}">
-      <div class="t">${t.status === 'blocked' ? '⛔ ' : ''}${esc(t.title)}${t.priority === 'high' ? '<span class="hi">HIGH</span>' : ''}${isNew(t) ? '<span class="newpill">NEW</span>' : ''}${t.title_si ? `<div class="si note">${esc(t.title_si)}</div>` : ''}</div>
+      <div class="t">${t.status === 'blocked' ? '⛔ ' : ''}${esc(t.title)}${t.priority === 'high' ? '<span class="hi">HIGH</span>' : ''}${isNew(t) ? '<span class="newpill">NEW</span>' : ''}${bItem(t) ? ` <span class="pill">${esc(bItem(t))}</span>` : ''}${t.title_si ? `<div class="si note">${esc(t.title_si)}</div>` : ''}</div>
       <div class="due">${esc(dueLabel(t))}</div>
       <div class="meta"><span>👤 ${esc(respName(t))}</span><span class="pill st-${t.status}">${STATUS_ICON[t.status]} ${STATUS[t.status]}</span>
         ${par ? `<span>↳ part of <a href="#" data-act="open" data-id="${par.id}">${esc(par.title)}</a></span>` : ''}
@@ -346,6 +348,7 @@ function detailHtml(t) {
     ['Priority', t.priority === 'high' ? 'High' : 'Normal'], ['Approval', t.needs_approval ? `Needed from ${esc(personName(t.created_by))}` : 'Not needed'],
     ['Assigned', `${esc(personName(t.created_by))}, ${fmtTs(t.created_at)}`],
     ...(t.submitted_at ? [['Sent for approval', fmtTs(t.submitted_at)]] : []), ...(t.completed_at ? [['Completed', fmtTs(t.completed_at) + (t.approved_by ? ` · approved by ${esc(personName(t.approved_by))}` : '')]] : []),
+    ...(t.source === 'budget' ? [['Budget item', esc(bItem(t)) || '<span class="note">not given</span>']] : []),
     ...(t.source === 'budget' ? [['From the budget', esc([t.src.section, t.src.unit ? branchName(t.src.unit) : '', t.src.ym ? fmt(t.src.ym + '-01').replace(/^1 /, '') : ''].filter(Boolean).join(' · ') || 'Budget') + (t.src.auto ? ' <span class="note">(made by the planner from the plan; it follows plan changes until work starts)</span>' : '') + ' · <a href="index.html">open the planner</a>']] : []),
     ...(t.wa.length ? [['WhatsApp', t.wa.map(esc).join(', ')]] : []),
     ...(par ? [['Main task', `<a href="#" data-act="open" data-id="${par.id}">${esc(par.title)}</a>`]] : [])];
@@ -492,6 +495,7 @@ function newHtml() {
   return `<div class="card"><h2>Assign a task</h2><p class="note">Required: title, responsible, start and deadline. Everything else is optional.</p>
     ${d.source === 'budget' ? `<div class="budnote"><b>Budget task</b><span>${esc([d.src.unit ? branchName(d.src.unit) : 'Group', d.src.ym ? fmt(d.src.ym + '-01').replace(/^1 /, '') : ''].filter(Boolean).join(' · '))}</span><span class="note">Shows in the planner under Tasks &amp; Actions and in the budget print.</span><button class="btn sm" data-act="draftgen">Make it a general task</button></div>` : ''}
     <div class="form" style="margin-top:8px">
+      ${d.source === 'budget' ? `<label class="fld wide"><span>Budget item (which part of the budget it is about)</span><input class="txt" list="tm-bitems" data-ch="d" data-k="item" value="${esc(d.item || '')}" placeholder="e.g. Sales · Cakes, Production staff, Capex"><datalist id="tm-bitems">${BUDGET_ITEMS.map(x => `<option value="${esc(x)}">`).join('')}</datalist></label>` : ''}
       <label class="fld wide"><span>Task</span><input class="txt" data-ch="d" data-k="title" value="${esc(d.title)}" placeholder="e.g. Open new Salgado outlet"></label>
       <label class="fld"><span>Responsible person or branch</span>${respSelect('', d.resp, { attrs: 'data-ch="d" data-k="resp"' })}</label>
       <label class="fld"><span>Start</span><input type="date" class="txt" data-ch="d" data-k="start" value="${esc(d.start)}"></label>
@@ -518,7 +522,7 @@ async function createTask() {
   for (const [i, s] of d.subs.entries()) { if (!s.title.trim()) return toast(`Subtask ${i + 1} needs a title (or remove it).`, true); const st = s.start || d.start, du = s.due || d.due; if (st > du) return toast(`Subtask ${i + 1}: the start is after the deadline.`, true); }
   const late = d.subs.filter(s => (s.due || d.due) > d.due);
   if (late.length && !await ask({ title: 'Check deadlines', text: `${late.length} subtask${late.length === 1 ? ' is' : 's are'} due after the main task's deadline (${fmt(d.due)}). Assign anyway?`, ok: 'Assign anyway' })) return;
-  const main = { ...(d.source === 'budget' ? { source: 'budget', src: d.src } : {}), title: d.title, title_si: d.title_si, description: d.description, priority: d.priority, needs_approval: d.approval, team: d.team, start_date: d.start, due_date: d.due, wa: d.resp.startsWith('b:') ? waList(d.wa) : [], ...respJson(d.resp) };
+  const main = { ...(d.source === 'budget' ? { source: 'budget', src: { ...d.src, item: (d.item || '').trim() || null } } : {}), title: d.title, title_si: d.title_si, description: d.description, priority: d.priority, needs_approval: d.approval, team: d.team, start_date: d.start, due_date: d.due, wa: d.resp.startsWith('b:') ? waList(d.wa) : [], ...respJson(d.resp) };
   const subs = d.subs.map(s => ({ title: s.title, title_si: s.title_si, needs_approval: s.approval, start_date: s.start || d.start, due_date: s.due || d.due, wa: (s.resp || d.resp).startsWith('b:') ? waList(s.wa) : [], ...respJson(s.resp || d.resp) }));
   const id = await act(() => API.rpc('tm_create', { task: main, subtasks: subs }), 'Task assigned.');
   if (id) { S.draft = null; S.open = new Set([id]); S.view = 'list'; S.f = { who: '', bucket: '', status: '', source: '', q: '', show: 'out' }; render(); const el = document.getElementById('task-' + id); if (el) el.scrollIntoView({ block: 'center' }); }
@@ -648,6 +652,7 @@ async function editTask(t) {
   const isBr = t.assign_type === 'branch', curResp = isBr ? 'b:' + t.branch_id : 'p:' + t.assignee;
   const teamHtml = `<div class="tick-list">${S.people.filter(p => p.assignable).map(p => `<label class="check"><input type="checkbox" data-multi value="${esc(p.email)}" ${t.team.includes(p.email) ? 'checked' : ''}> ${esc(p.name)}</label>`).join('')}</div>`;
   const v = await ask({ title: 'Edit task', ok: 'Save', fields: [
+    ...(t.source === 'budget' ? [{ id: 'item', label: 'Budget item', value: bItem(t) }] : []),
     { id: 'title', label: 'Task', value: t.title }, { id: 'title_si', label: 'In Sinhala (optional)', value: t.title_si || '', si: true },
     { id: 'resp', label: 'Responsible', type: 'html', html: respSelect('q-resp', curResp) },
     { id: 'description', label: 'Description', type: 'textarea', value: t.description || '' },
@@ -659,6 +664,7 @@ async function editTask(t) {
   if (!v) return;
   const patch = { title: v.title, title_si: v.title_si, description: v.description, priority: v.priority, needs_approval: v.approval, start_date: v.start, team: v.multi || [] };
   if (v.wa !== undefined) patch.wa = waList(v.wa);
+  if (v.item !== undefined) patch.budget_item = v.item;
   if (v.resp && v.resp !== curResp) Object.assign(patch, respJson(v.resp));
   return act(() => API.rpc('tm_edit', { id: t.id, patch }), 'Saved.');
 }
