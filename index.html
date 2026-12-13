@@ -1431,6 +1431,7 @@ const isOps = () => ['director', 'ops', 'exec'].includes(myRole());     // plann
 const isApprover = () => ['director', 'ops'].includes(myRole());       // approving budgets and incentives, reopening submitted months
 const isBaseEd = () => ['director', 'ops'].includes(myRole());         // base figures and sales history (Set-up): never the Director role
 const isMarketing = () => online() && myRole() === 'marketing';         // view only; no Set-up, no incentives
+const noSetup = () => online() && ['marketing', 'accountant', 'hr'].includes(myRole()); // these logins don't see Set-up at all
 const can = {
   plan: () => online() ? isOps() : true,
   actuals: () => online() ? ['director', 'ops', 'exec', 'accountant'].includes(myRole()) : true,
@@ -1510,7 +1511,8 @@ function render() {
   const act = document.activeElement, focusId = act && act.id, sel = act && act.selectionStart != null ? [act.selectionStart, act.selectionEnd] : null;
   const y = window.scrollY, asideTop = ($('aside.levers') || {}).scrollTop || 0;
   const twPos = [...document.querySelectorAll('#main .tw')].map(e => [e.scrollLeft, e.scrollTop]);
-  if (isMarketing()) { if (ui.setup) ui.setup = null; if (ui.tab === 'incentives') ui.tab = 'overview'; } // Marketing: no Set-up, no incentives
+  if (noSetup() && ui.setup) ui.setup = null; // accountants, HR and marketing: no Set-up
+  if (isMarketing()) { if (ui.tab === 'incentives') ui.tab = 'overview'; } // Marketing: no incentives
   if (ui.setup === 'logins' && !(online() && isUnlocked())) ui.setup = 'users';
   let body;
   if (ui.setup) body = `<main class="shell full"><section>${setupHtml()}</section></main>`;
@@ -1618,7 +1620,7 @@ function menuHtml() {
     <h4>View</h4>${GROUPS.map(([id, l]) => `<button class="${ui.scope.kind === 'group' && (ui.scope.id || null) === id ? 'cur' : ''}" data-act="scope" data-kind="group"${id ? ` data-id="${id}"` : ''}>${l}</button>`).join('')}
     <h4>Regions</h4>${bak.length ? bak.map(regBtn).join('') : '<p class="note" style="padding:0 10px;color:#cfe8dc">No regions yet: add them under Set-up › Group structure.</p>'}
     <h4>Restaurants</h4>${rest.length ? rest.map(regBtn).join('') : '<p class="note" style="padding:0 10px;color:#cfe8dc">No restaurant cluster yet.</p>'}
-    ${isMarketing() ? '' : `<details ${ui.setupOpen || ui.setup ? 'open' : ''} data-setupfold><summary>Set-up</summary>${SETUP.filter(([id]) => id !== 'logins' || (online() && isUnlocked())).map(([id, l]) => `<button class="l2${ui.setup === id ? ' cur' : ''}" data-act="setup" data-id="${id}">${esc(l)}</button>`).join('')}</details>`}</div>${side}`;
+    ${noSetup() ? '' : `<details ${ui.setupOpen || ui.setup ? 'open' : ''} data-setupfold><summary>Set-up</summary>${SETUP.filter(([id]) => id !== 'logins' || (online() && isUnlocked())).map(([id, l]) => `<button class="l2${ui.setup === id ? ' cur' : ''}" data-act="setup" data-id="${id}">${esc(l)}</button>`).join('')}</details>`}</div>${side}`;
 }
 
 // ---------- Shared pieces ----------
@@ -5834,7 +5836,7 @@ document.addEventListener('click', async e => {
     case 'undo': { const lab = await Undo.undo(); toast(lab ? `Undone: ${lab}` : 'Nothing to undo.'); return go(); }
     case 'menu': ui.menu = !ui.menu; return go();
     case 'menu-close': ui.menu = false; return go();
-    case 'setup': ui.setup = d.id; ui.menu = false; return go();
+    case 'setup': if (noSetup()) return; ui.setup = d.id; ui.menu = false; return go();
     case 'leave-setup': ui.setup = null; return go();
     case 'scope': ui.scope = d.kind === 'group' ? (d.id ? { kind: 'group', id: d.id } : { kind: 'group' }) : { kind: d.kind, id: d.id }; ui.menu = false; ui.setup = null; return go();
     case 'tab': ui.tab = d.id; return go();
