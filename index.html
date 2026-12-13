@@ -2909,7 +2909,7 @@ async function loginsCall(body) {
   const r = await fetch(SUPABASE_URL + '/functions/v1/' + encodeURIComponent(fn), { method: 'POST', headers: Store.hdr(), body: JSON.stringify(body) }).catch(() => null);
   if (!r) throw new Error(`Could not reach the "${fn}" function in Supabase. In Supabase › Edge Functions, check that its URL ends in /functions/v1/${fn}; if it ends in another name, put that name in config.js as adminFunction.`);
   const j = await r.json().catch(() => ({}));
-  if (!r.ok || j.error) throw new Error(r.status === 404 ? `No Edge Function called "${fn}" in Supabase: check the last part of its URL and set adminFunction in config.js.` : r.status === 401 ? 'Supabase refused the sign-in token: in Supabase › Edge Functions › this function › Details, turn off "Verify JWT with legacy secret" (the function checks the caller itself).' : j.error || j.message || j.msg || `Error ${r.status}`);
+  if (!r.ok || j.error) throw new Error(r.status === 404 ? `No Edge Function called "${fn}" in Supabase: check the last part of its URL and set adminFunction in config.js.` : r.status === 401 && /not signed in/i.test(j.error || '') ? 'Your sign-in has ended (this happens after your own password is changed): sign out and sign in again.' : r.status === 401 ? 'Supabase refused the sign-in token: in Supabase › Edge Functions › this function › Details, turn off "Verify JWT with legacy secret" (the function checks the caller itself).' : j.error || j.message || j.msg || `Error ${r.status}`);
   return j;
 }
 async function pwReqLoad() { const L = ui.logins = ui.logins || {}; try { const r = await Store.api('/rest/v1/rpc/tm_pw_list', { method: 'POST', body: '{}' }); L.reqs = await r.json(); } catch (e) { L.reqs = []; } return L.reqs; }
@@ -2926,7 +2926,9 @@ async function loginsAct(d) {
   try {
     if (d.act === 'lg-reload') { ui.logins = {}; return render(); }
     if (d.act === 'lg-reqdone') { await Store.api('/rest/v1/rpc/tm_pw_done', { method: 'POST', body: JSON.stringify({ p_login: d.login }) }); await pwReqLoad(); return render(); }
-    if (d.act === 'lg-pw') { const pw = ($('#lgpw-' + d.i) || {}).value || ''; if (pw.length < 8) return toast('At least 8 characters.'); await loginsCall({ action: 'password', email: d.email, password: pw }); return done(`Password set for ${d.email}. Tell them the new password.`); }
+    if (d.act === 'lg-pw') { const pw = ($('#lgpw-' + d.i) || {}).value || ''; if (pw.length < 8) return toast('At least 8 characters.'); await loginsCall({ action: 'password', email: d.email, password: pw });
+      if (String(d.email).toLowerCase() === String((Store.session && Store.session.user) || '').toLowerCase()) { toast('Your password is changed. Supabase signs you out when your own password changes: sign in again with the new password.'); return setTimeout(() => { const b = document.querySelector('[data-act=signout]'); if (b) b.click(); }, 1500); }
+      return done(`Password set for ${d.email}. Tell them the new password.`); }
     if (d.act === 'lg-del') { if (!await askConfirm(`Remove the login ${d.email}? They can no longer sign in; nothing they entered is deleted.`)) return; await loginsCall({ action: 'delete', email: d.email }); return done('Login removed.'); }
     if (d.act === 'lg-create') {
       let e = $('#lgn-email').value.trim().toLowerCase(); const name = $('#lgn-name').value.trim(), role = $('#lgn-role').value, pw = $('#lgn-pw').value;
