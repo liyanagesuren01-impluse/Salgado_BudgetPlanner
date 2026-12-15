@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="si"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Salgado · කළමනාකරු · Manager</title>
+<script src="config.js" onerror="void 0"></script>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+Sinhala:wght@400;600;700&display=swap">
+<style>
+:root { --brown: #5c3317; --bg: #f3f4f1; --surface: #fff; --surface-2: #eceee9; --ink: #16201d; --muted: #5b6662; --line: #d6dad3;
+  --accent: #0d6b5e; --accent-soft: #d9ece7; --red: #c0362f; --red-soft: #f8dedb; --amber: #b86200; --amber-soft: #fde8c8; --green: #0a7a3a; --green-soft: #dcf1e3; --purple: #6b3fa0; --purple-soft: #ece3f7;
+  --body: 'Noto Sans Sinhala', 'Iskoola Pota', 'Nirmala UI', 'Sinhala Sangam MN', system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif; }
+* { box-sizing: border-box; } html, body { margin: 0; }
+body { background: var(--bg); color: var(--ink); font: 15px/1.5 var(--body); }
+h1, h2, h3 { margin: 0; } h1 { font-size: 18px; color: var(--brown); } h2 { font-size: 17px; margin-bottom: 6px; }
+button, input, textarea { font: inherit; color: inherit; }
+.note { color: var(--muted); font-size: 13px; }
+header.top { position: sticky; top: 0; z-index: 5; background: var(--surface); border-bottom: 1px solid var(--line); }
+.bar { display: flex; gap: 10px; align-items: center; padding: 10px 14px; flex-wrap: wrap; } .bar .who { margin-left: auto; display: flex; gap: 8px; align-items: center; font-size: 13px; color: var(--muted); }
+nav.tabs { display: flex; gap: 4px; overflow-x: auto; padding: 0 10px; }
+nav.tabs button { border: 0; background: none; padding: 9px 11px; cursor: pointer; color: var(--muted); font-weight: 600; white-space: nowrap; border-bottom: 3px solid transparent; }
+nav.tabs button.on { color: var(--accent); border-bottom-color: var(--accent); }
+main { max-width: 1100px; margin: 0 auto; padding: 12px; }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 14px; margin-bottom: 12px; }
+.btn { border: 1px solid var(--line); background: var(--surface); border-radius: 8px; padding: 7px 12px; cursor: pointer; } .btn.primary { background: var(--accent); color: #fff; border-color: var(--accent); } .btn.sm { padding: 3px 9px; font-size: 13px; }
+.txt { width: 100%; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; background: #fff; }
+.task { border: 1px solid var(--line); border-left: 5px solid var(--accent); border-radius: 8px; padding: 10px 12px; margin-bottom: 8px; background: #fff; }
+.task.red { border-left-color: var(--red); } .task.amber { border-left-color: var(--amber); } .task.purple { border-left-color: var(--purple); } .task.green { border-left-color: var(--green); }
+.task .t { font-weight: 600; } .task .meta { display: flex; gap: 12px; flex-wrap: wrap; font-size: 13px; color: var(--muted); margin-top: 4px; }
+.tick { display: flex; gap: 8px; align-items: center; margin-top: 8px; font-weight: 600; cursor: pointer; } .tick input { width: 22px; height: 22px; }
+.pill { display: inline-block; border-radius: 10px; padding: 1px 8px; font-size: 12px; font-weight: 600; background: var(--surface-2); }
+.pill.purple { background: var(--purple-soft); color: var(--purple); } .pill.green { background: var(--green-soft); color: var(--green); } .pill.red { background: var(--red-soft); color: var(--red); }
+.back { background: var(--red-soft); color: var(--red); border-radius: 6px; padding: 4px 8px; margin-top: 6px; font-size: 13px; }
+.login { max-width: 420px; margin: 60px auto; padding: 0 12px; } .login label { display: block; margin-top: 10px; font-size: 14px; }
+iframe.page { width: 100%; height: 78vh; border: 0; background: #fff; }
+#toast { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); background: #16201d; color: #fff; padding: 8px 14px; border-radius: 8px; font-size: 14px; display: none; z-index: 30; max-width: 90vw; } #toast.on { display: block; } #toast.err { background: var(--red); }
+.modal-back { position: fixed; inset: 0; background: rgba(0,0,0,.35); display: flex; align-items: center; justify-content: center; z-index: 40; padding: 12px; }
+.modal { background: #fff; border-radius: 10px; padding: 16px; max-width: 460px; width: 100%; }
+</style></head>
+<body><div id="app"></div><div id="toast"></div>
+<script>
+'use strict';
+// =====================================================================
+// Salgado · page for branch managers and regional managers (same login and database as the Budget Planner).
+// They see only their own tasks (and report them done), and the Sinhala budget and budget-vs-actual pages
+// the operations head publishes for their branch (regional managers: their region). The database checks every rule.
+// =====================================================================
+const CONF = window.SALGADO_CONFIG || {};
+const URL0 = String(CONF.url || 'https://fsvdtgzkzjngykdetwah.supabase.co').trim().replace(/\/+$/, '');
+const KEY0 = String(CONF.key || 'sb_publishable_iUePfwGqClXW6k2ETtIGdQ_kwaWio_F').trim();
+const LOGIN_DOMAIN = 'salgado-planner.app';
+const $ = s => document.querySelector(s);
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const today = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Colombo' });
+const fmt = d => { if (!d) return '—'; const s = String(d).slice(0, 10); return `${+s.slice(8, 10)} ${MON[+s.slice(5, 7) - 1]} ${s.slice(0, 4)}`; };
+const days = (a, b) => Math.round((Date.parse(b + 'T00:00:00Z') - Date.parse(a + 'T00:00:00Z')) / 864e5);
+function toast(msg, err) { const t = $('#toast'); t.textContent = msg; t.className = 'on' + (err ? ' err' : ''); clearTimeout(toast.h); toast.h = setTimeout(() => { t.className = ''; }, 4000); }
+
+// ---------- Session (shared with the planner on the same site) ----------
+const Auth = {
+  get() { try { return JSON.parse(localStorage.getItem('sgp-session') || 'null'); } catch (e) { return null; } },
+  set(s) { try { if (s) localStorage.setItem('sgp-session', JSON.stringify(s)); else localStorage.removeItem('sgp-session'); } catch (e) { /* ignore */ } },
+  async token(body, grant) {
+    const r = await fetch(`${URL0}/auth/v1/token?grant_type=${grant}`, { method: 'POST', headers: { apikey: KEY0, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error_description || j.msg || j.message || 'Sign-in failed');
+    this.set({ access_token: j.access_token, refresh_token: j.refresh_token, expires_at: Date.now() + (j.expires_in || 3600) * 1000, user: (j.user && j.user.email) || body.email || '' });
+  },
+  login(user, pass) { const email = user.includes('@') ? user.trim() : `${user.trim().toLowerCase()}@${LOGIN_DOMAIN}`; return this.token({ email, password: pass }, 'password'); },
+  async fresh() { const s = this.get(); if (s && Date.now() > s.expires_at - 60000) await this.token({ refresh_token: s.refresh_token }, 'refresh_token'); }
+};
+async function rpc(fn, args, retry = true) {
+  await Auth.fresh().catch(() => {});
+  const s = Auth.get();
+  const r = await fetch(`${URL0}/rest/v1/rpc/${fn}`, { method: 'POST', headers: { apikey: KEY0, 'Content-Type': 'application/json', ...(s ? { Authorization: 'Bearer ' + s.access_token } : {}) }, body: JSON.stringify(args || {}) });
+  if (r.status === 401 && retry && s) { try { await Auth.token({ refresh_token: s.refresh_token }, 'refresh_token'); return rpc(fn, args, false); } catch (e) { Auth.set(null); render(); throw new Error('Please sign in again · නැවත ඇතුළු වන්න.'); } }
+  const txt = await r.text(); let j = null; try { j = txt ? JSON.parse(txt) : null; } catch (e) { j = txt; }
+  if (!r.ok) throw new Error((j && (j.message || j.hint)) || `Error ${r.status}`);
+  return j;
+}
+
+// ---------- State ----------
+const S = { me: null, tasks: [], pages: [], view: 'tasks', loaded: false, err: null };
+const KIND = { bm: 'ශාඛා කළමනාකරු · Branch manager', rm: 'කලාප කළමනාකරු · Regional manager' };
+async function load(quiet) {
+  try {
+    const me = await rpc('mgr_me');
+    if (!me || !me.length) { S.me = null; S.loaded = true; S.err = null; return render(); }
+    const [tasks, pages] = await Promise.all([rpc('mgr_tasks'), rpc('mgr_pages')]);
+    S.me = me[0]; S.tasks = tasks || []; S.pages = pages || []; S.loaded = true; S.err = null;
+  } catch (e) { S.err = e.message; S.loaded = true; if (!quiet) toast(e.message, true); }
+  render();
+}
+const cls = t => t.status === 'completed' ? 'green' : t.reported_at ? 'purple' : days(today(), t.due_date) < 0 ? 'red' : days(today(), t.due_date) <= 3 ? 'amber' : '';
+function dueText(t) {
+  if (t.status === 'completed') return `✓ තහවුරු කළා · Confirmed ${fmt(t.completed_at)}`;
+  const d = days(today(), t.due_date);
+  return d < 0 ? `දින ${-d}ක් ප්‍රමාදයි · ${-d} day${d === -1 ? '' : 's'} overdue` : d === 0 ? 'අද · Due today' : `අවසන් දිනය · Deadline ${fmt(t.due_date)}`;
+}
+
+// ---------- Screens ----------
+function render() {
+  const app = $('#app');
+  if (!Auth.get()) { app.innerHTML = loginHtml(); return; }
+  if (!S.loaded) { app.innerHTML = '<div class="login"><div class="card"><h1>Salgado</h1><p class="note">Loading… · පූරණය වෙමින්</p></div></div>'; return; }
+  if (!S.me) {
+    app.innerHTML = `<div class="login"><div class="card"><h1>Salgado</h1><p>${S.err ? esc(S.err) : 'This page is for branch managers and regional managers. Your login is not linked to one. Head office staff: <a href="index.html">open the Budget planner</a>.'}</p><div style="display:flex;gap:8px;margin-top:10px"><button class="btn" data-act="reload">Try again</button><button class="btn" data-act="signout">Sign out</button></div></div></div>`;
+    return;
+  }
+  const open = S.tasks.filter(t => t.status !== 'completed');
+  const tabs = [['tasks', `මගේ වැඩ · My tasks${open.length ? ` (${open.length})` : ''}`], ['bud', 'අයවැය · Budget'], ['var', 'අයවැය සහ සත්‍ය · Budget vs actual']];
+  app.innerHTML = `<header class="top"><div class="bar"><h1>Salgado</h1><div class="who"><span>${esc(S.me.name)} · ${KIND[S.me.kind] || ''}${S.me.place ? ' · ' + esc(S.me.place) : ''}</span><button class="btn sm" data-act="reload" title="Refresh">↻</button><button class="btn sm" data-act="signout">Sign out</button></div></div>
+    <nav class="tabs">${tabs.map(([k, l]) => `<button class="${S.view === k ? 'on' : ''}" data-act="view" data-v="${k}">${l}</button>`).join('')}</nav></header>
+    <main>${S.view === 'tasks' ? tasksHtml() : pageHtml(S.view)}</main>`;
+}
+function tasksHtml() {
+  const open = S.tasks.filter(t => t.status !== 'completed'), done = S.tasks.filter(t => t.status === 'completed');
+  const card = t => `<div class="task ${cls(t)}"><div class="t">${esc(t.title_si || t.title)}${t.priority === 'high' ? ' <span class="pill red">HIGH</span>' : ''}</div>${t.title_si ? `<div class="note">${esc(t.title)}</div>` : ''}
+    ${t.description ? `<div class="note" style="white-space:pre-line;margin-top:4px">${esc(t.description)}</div>` : ''}
+    <div class="meta"><span>${esc(dueText(t))}</span>${t.parent_title ? `<span>↳ ${esc(t.parent_title)}</span>` : ''}<span>${esc(t.branch_name || '')}</span><span>පවරුවේ · From ${esc(t.assigned_by || '')}</span></div>
+    ${t.last_remark && !t.reported_at && t.status !== 'completed' ? `<div class="back">💬 ${esc(t.last_remark)}</div>` : ''}
+    ${t.status === 'completed' ? '' : t.reported_at ? `<div style="margin-top:8px"><span class="pill purple">📩 කළා ලෙස දැනුම් දුන්නා · Reported done ${fmt(t.reported_at)}</span> <span class="note">මෙහෙයුම් ප්‍රධානියා තහවුරු කරයි · The operations head will confirm.</span> <button class="btn sm" data-act="undo" data-id="${t.id}">Undo</button></div>`
+      : `<label class="tick"><input type="checkbox" data-act="done" data-id="${t.id}"> කළා · Done</label>`}</div>`;
+  return `<div class="card"><h2>මගේ වැඩ · My tasks</h2><p class="note">වැඩය අවසන් වූ විට සලකුණු කරන්න. මෙහෙයුම් ප්‍රධානියා එය තහවුරු කරයි. · Tick a task when it is done; the operations head confirms it.</p>
+    ${open.length ? open.map(card).join('') : '<p class="note">කළ යුතු වැඩ නැත · No open tasks.</p>'}</div>
+    ${done.length ? `<div class="card"><h2>තහවුරු කළ වැඩ · Confirmed (last 30 days)</h2>${done.map(card).join('')}</div>` : ''}`;
+}
+function pageHtml(kind) {
+  const p = S.pages.find(x => x.kind === kind);
+  if (!p) return '<div class="card"><p>තවම ප්‍රකාශ කර නැත · Not published yet.</p><p class="note">The operations head publishes these pages from the Budget planner.</p></div>';
+  const css = "body{font-family:'Noto Sans Sinhala','Iskoola Pota','Nirmala UI',system-ui,sans-serif;color:#16201d;margin:12px;font-size:14px}h1{font-size:18px;margin:0 0 2px}.meta{color:#5b6662;font-size:12px;margin-bottom:8px}h2,.sih2{font-size:15px;margin:14px 0 6px}table{border-collapse:collapse;width:100%;margin-bottom:10px}td,th{border-bottom:1px solid #d6dad3;padding:4px 6px;text-align:right;white-space:nowrap}th{background:#eceee9;font-weight:600}td.l,th.l{text-align:left;white-space:normal}tr.total td{font-weight:700;background:#f7f7f2}.neg{color:#c0362f}.good{color:#0a7a3a;font-weight:600}.bad{color:#c0362f;font-weight:600}.note{color:#5b6662;font-size:12px}.pdoc{margin-bottom:26px;padding-bottom:10px;border-bottom:2px solid #d6dad3}.tw{overflow-x:auto}";
+  const doc = `<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+Sinhala:wght@400;600;700&display=swap"><style>${css}</style>${p.html}`;
+  return `<div class="card"><iframe class="page" sandbox="allow-same-origin allow-modals" srcdoc="${esc(doc)}" title="${esc(p.title || '')}"></iframe><p class="note">ප්‍රකාශ කළේ · Published ${fmt(p.published_at)}. <button class="btn sm" data-act="print">Print</button></p></div>`;
+}
+function loginHtml() {
+  return `<div class="login"><div class="card"><h1>Salgado</h1><p class="note">ශාඛා / කලාප කළමනාකරුවන් සඳහා · For branch and regional managers. Use the login name and password from the operations head.</p>
+    <form id="login-form"><label>Login name · පිවිසුම් නම<input class="txt" id="lg-user" autocomplete="username" autocapitalize="none"></label><label>Password · මුරපදය<input class="txt" type="password" id="lg-pass" autocomplete="current-password"></label>
+    <p class="note" id="lg-err" style="color:var(--red)"></p><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn primary" type="submit">Sign in · ඇතුළු වන්න</button><button class="btn" type="button" data-act="forgot">Forgot password?</button></div></form></div></div>`;
+}
+function ask(title, label) {
+  return new Promise(resolve => {
+    const b = document.createElement('div'); b.className = 'modal-back';
+    b.innerHTML = `<div class="modal"><h3>${esc(title)}</h3><label class="note" style="display:block;margin-top:8px">${esc(label)}<textarea class="txt" id="q-n" rows="3"></textarea></label><div style="display:flex;gap:8px;margin-top:10px"><button class="btn primary" id="q-ok">OK</button><button class="btn" id="q-no">Cancel · අවලංගු කරන්න</button></div></div>`;
+    document.body.appendChild(b); const done = v => { b.remove(); resolve(v); };
+    b.querySelector('#q-no').onclick = () => done(null); b.querySelector('#q-ok').onclick = () => done(b.querySelector('#q-n').value); b.querySelector('#q-n').focus();
+  });
+}
+
+// ---------- Events ----------
+document.addEventListener('click', async e => {
+  const el = e.target.closest('[data-act]'); if (!el) return;
+  const d = el.dataset;
+  switch (d.act) {
+    case 'view': S.view = d.v; window.scrollTo(0, 0); return render();
+    case 'reload': S.err = null; return load();
+    case 'signout': Auth.set(null); Object.assign(S, { me: null, tasks: [], pages: [], loaded: false, view: 'tasks' }); return render();
+    case 'print': { const f = document.querySelector('iframe.page'); if (f && f.contentWindow) f.contentWindow.print(); return; }
+    case 'forgot': { const u = ($('#lg-user') || {}).value || ''; if (!u.trim()) return toast('Type your login name first · පිවිසුම් නම ලියන්න.', true);
+      try { await fetch(`${URL0}/rest/v1/rpc/tm_pw_request`, { method: 'POST', headers: { apikey: KEY0, 'Content-Type': 'application/json' }, body: JSON.stringify({ p_login: u.includes('@') ? u.trim().toLowerCase() : `${u.trim().toLowerCase()}@${LOGIN_DOMAIN}` }) }); } catch (x) { /* nothing to add */ }
+      return toast('The super admin has been asked to set a new password for you · නව මුරපදයක් සඳහා ඉල්ලීම යවා ඇත.'); }
+    case 'done': {
+      e.preventDefault();
+      const t = S.tasks.find(x => x.id === d.id); if (!t) return;
+      const note = await ask('කළා · Done', 'කළ දේ ගැන කෙටි සටහනක් (විකල්ප) · A short note on what was done (optional)'); if (note == null) return render();
+      try { await rpc('tm_report_done', { id: t.id, note: note.trim() || null, undo: false }); toast('දැනුම් දුන්නා · Reported done. The operations head will confirm.'); } catch (x) { toast(x.message, true); }
+      return load(true);
+    }
+    case 'undo': { try { await rpc('tm_report_done', { id: d.id, note: null, undo: true }); } catch (x) { toast(x.message, true); } return load(true); }
+  }
+});
+document.addEventListener('submit', async e => {
+  if (e.target.id !== 'login-form') return; e.preventDefault();
+  const err = $('#lg-err'); err.textContent = '';
+  try { await Auth.login($('#lg-user').value, $('#lg-pass').value); S.loaded = false; render(); load(); } catch (x) { err.textContent = x.message === 'Invalid login credentials' ? 'Wrong login name or password · පිවිසුම් නම හෝ මුරපදය වැරදියි.' : x.message; }
+});
+setInterval(() => { if (Auth.get() && S.me && document.visibilityState === 'visible' && !document.querySelector('.modal-back')) load(true); }, 120000);
+render(); if (Auth.get()) load();
+</script>
+</body></html>

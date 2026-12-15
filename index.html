@@ -1421,7 +1421,8 @@ const SETUP = [['logins', 'Logins & passwords'], ['users', 'Users and roles'], [
 // Who may do what. Online (shared database): each person signs in with their own account, and their role comes from
 // the database, which also enforces it. Demo mode (this computer only): the director PIN and operations head password.
 // Role keys as stored in Supabase: 'director' = the super admin (kept so existing set-ups need no change), 'exec' = Director.
-const ROLE_NAME = { director: 'Super admin', exec: 'Director', ops: 'Operations head', accountant: 'Head office accountant', hr: 'HR executive', marketing: 'Marketing' };
+const ROLE_NAME = { director: 'Super admin', exec: 'Director', ops: 'Operations head', accountant: 'Head office accountant', hr: 'HR executive', marketing: 'Marketing', bm: 'Branch manager', rm: 'Regional manager' };
+const OFFICE_ROLES = ['director', 'exec', 'ops', 'accountant', 'hr', 'marketing']; // branch and regional managers get their own page (manager.html)
 // "online" = roles in force: connected to the shared database AND its users table exists. Until the roles script has been run,
 // the shared database keeps the old behaviour (director PIN / operations head password).
 const online = () => Store.mode === 'remote' && !(Store.session && Store.session.legacy);
@@ -2312,7 +2313,7 @@ VIEWS.budgets = {
     const Ls = ms.map(m => scopeL(sc, m, kindOf(m))), T = sumL(Ls.filter(Boolean));
     const mixed = b && ms.some(m => !inB(m)), same = b && ms.length === b.months.length && ms.every(inB);
     const head = `<div class="card"><header><div><h2>${same ? 'Budget' : b && !mixed ? 'Budget' : b && ms.some(inB) ? 'Budget and plan' : 'Plan'} · ${perLabel('bud')}</h2><p class="note">${b ? `Approved budget: <b>${esc(b.name)}</b> (${monthLabel(b.months[0])} – ${monthLabel(b.months[b.months.length - 1])}), approved ${fmtDate(b.approvedAt)}${b.approvedBy ? ' by ' + esc(b.approvedBy) : ''}, locked. ` : 'No approved budget yet: below is the Monthly plan for the chosen months. '}${esc(scopeName(sc))}.</p></div>
-      <div class="btns"><button class="btn" data-act="print-budget">Print (with tasks)</button><button class="btn" data-act="print-budget-si">Print in Sinhala · සිංහලෙන්</button>${online() && !isApprover() ? '<span class="note">Budgets are approved by the super admin or the operations head.</span>' : same ? '<button class="btn primary" data-act="approve">Approve a new budget</button>' : `<button class="btn primary" data-act="approve">${b ? 'Replace the budget with the plan for ' : 'Approve the plan as the budget for '}${perLabel('bud')}</button>`}</div></header>
+      <div class="btns"><button class="btn" data-act="print-budget">Print (with tasks)</button><button class="btn" data-act="print-budget-si">Print in Sinhala · සිංහලෙන්</button>${isApprover() ? `<button class="btn" data-act="mgr-publish" title="Sends the Sinhala budget and budget-vs-actual pages to the branch and regional managers. Each sees only their own branch or region.">Publish to managers</button>` : ''}${online() && !isApprover() ? '<span class="note">Budgets are approved by the super admin or the operations head.</span>' : same ? '<button class="btn primary" data-act="approve">Approve a new budget</button>' : `<button class="btn primary" data-act="approve">${b ? 'Replace the budget with the plan for ' : 'Approve the plan as the budget for '}${perLabel('bud')}</button>`}</div></header>
       ${mixed ? `<div class="callout warn">Months outside the approved budget (${ms.filter(m => !inB(m)).map(monthLabel).join(', ')}) show the plan.</div>` : ''}
       <p class="note">Branch manager pay is inside branch overheads, regional manager pay inside back office staff, chef pay inside production staff.</p></div>`;
     const table = `<div class="card"><header><h2>${b && !mixed ? 'Budget' : b ? 'Budget and plan' : 'Plan'} · ${perLabel('bud')}${ui.daily ? ' · per day' : ''}</h2>${daySeg()}</header>${monthlyTable(Ls, T, { staff: true, rest: scopeAllRest(sc), months: ms })}</div>`;
@@ -2648,7 +2649,7 @@ VIEWS.variance = {
     return `<h2>Reports</h2><div class="list" style="margin-top:8px">${VAR_REPORTS.map(([n, l]) => `<label class="tick" style="font-size:13.5px;color:var(--ink)"><input type="radio" name="vr" data-ch="varrep" value="${n}" ${ui.varRep === n ? 'checked' : ''}> ${n}. ${esc(l)}</label>`).join('')}</div>
       ${perPicker('var', 'Months')}
       <div class="lv-h">Printing</div><label class="tick" style="font-size:13px;color:var(--ink)"><input type="checkbox" data-ch="varsep" ${ui.varSep ? 'checked' : ''}> Also print each branch on its own page</label>
-      <div class="btns" style="margin-top:8px"><button class="btn primary" data-act="print-var">Print this report</button></div>
+      <div class="btns" style="margin-top:8px"><button class="btn primary" data-act="print-var">Print this report</button>${isApprover() ? `<button class="btn" data-act="mgr-publish">Publish to managers (Sinhala)</button>` : ''}</div>
       <div class="lv-h">Alert levels</div><p class="note">Watch beyond ${al.amber}% off, Act beyond ${al.red}% off (Set-up › Benchmarks).</p>
       <p class="note">Benchmark P&L = this month's actual sales with the benchmark ratios applied.</p>`;
   },
@@ -2735,7 +2736,7 @@ const SI_ROWS = [
   [['capex'], 'ප්‍රාග්ධන වියදම් (උපකරණ ආදිය)', '', true],
   [['pac'], 'ප්‍රාග්ධන වියදම් පසු ලාභය', 'total']];
 function siTiming(due) { if (!due) return SI.open; const d = Math.round((new Date(todayStr() + 'T00:00:00') - new Date(due + 'T00:00:00')) / 864e5); return d > 0 ? SI.late(d) : SI.open; }
-function siBudgetDoc(s, ms, kindOf, b) {
+function siBudgetDoc(s, ms, kindOf, b, opt = {}) {
   const Ls = ms.map(m => scopeL(s, m, kindOf(m))), T = sumL(Ls.filter(Boolean)), cols = [...Ls, ...(ms.length > 1 ? [T] : [])];
   const v = (L, ks) => L ? sum(ks.map(k => getV(L, k) || 0)) : null;
   const rows = SI_ROWS.filter(([ks, , , opt]) => !opt || cols.some(L => L && Math.abs(v(L, ks)) >= 0.5));
@@ -2747,7 +2748,54 @@ function siBudgetDoc(s, ms, kindOf, b) {
   const TK = budgetTasks(s, ms, true), lab = g => g === 'early' ? SI.early(monthLabel(ms[0])) : g === 'none' ? SI.nodate : monthLabel(g);
   const tasks = TK.length ? `<table class="zebra sitab"><thead><tr><th class="l">${SI.task}</th><th class="l">${SI.event}</th><th class="l">${SI.owner}</th><th>${SI.due}</th><th class="l">${SI.status}</th></tr></thead><tbody>
     ${TK.map(({ g, rows }) => `<tr class="total"><td class="l" colspan="5">${esc(lab(g))}</td></tr>` + rows.map(({ t, i, due }) => `<tr><td class="l" style="white-space:normal">${esc(i.si)}</td><td class="l" style="white-space:normal">${esc(t.si || t.title)}</td><td class="l">${esc(i.owner || '')}</td><td>${fmtDate(due)}</td><td class="l">${i.done ? `✓ ${SI.done} ${fmtDate(i.doneAt)}` : siTiming(due)}</td></tr>`).join('')).join('')}</tbody></table>` : `<p class="note">${SI.none}</p>`;
-  return { bare: true, cls: 'si sipage', title: '', meta: '', html: `<h1>${SI.budget} · ${esc(scopeName(s))}</h1><div class="meta">${b ? esc(b.name) : SI.plan} · ${esc(perLabel('bud'))} · ${SI.rs} · ${SI.printed} ${fmtDate(todayStr())}</div>${table}<h2 class="sih2">${SI.tasks}</h2>${tasks}` };
+  return { bare: true, cls: 'si sipage', title: '', meta: '', html: `<h1>${SI.budget} · ${esc(scopeName(s))}</h1><div class="meta">${b ? esc(b.name) : SI.plan} · ${esc(perLabel('bud'))} · ${SI.rs} · ${SI.printed} ${fmtDate(todayStr())}</div>${table}${opt.noTasks ? '' : `<h2 class="sih2">${SI.tasks}</h2>${tasks}`}` };
+}
+// ---------- Budget vs actual in Sinhala (for branch and regional managers) ----------
+const SIV = { title: 'අයවැය සහ සත්‍ය', bud: 'අයවැය', act: 'සත්‍ය', diff: 'වෙනස', pct: '%', month: m => `${m} මාසය`, sofar: (a, b) => `මෙතෙක් (${a} – ${b})`,
+  none: 'මෙම අයවැය කාලයට තවම සත්‍ය සංඛ්‍යා නැත.', legend: 'කොළ = අයවැයට වඩා හොඳයි · රතු = අවධානය යොමු කරන්න (විකුණුම් සහ ලාභ අඩුයි, නැතහොත් වියදම් වැඩියි).' };
+function siVarDoc(s, b) {
+  const all = b ? b.months : perMonths('bud'), kindOf = m => b && b.months.includes(m) && scopeL(s, m, 'budget') ? 'budget' : 'plan';
+  const ms = all.filter(m => m <= thisYm() && scopeL(s, m, 'actual') && (s.kind !== 'unit' || !isIncomplete(unitById(s.id), m)));
+  const head = `<h1>${SIV.title} · ${esc(scopeName(s))}</h1><div class="meta">${b ? esc(b.name) : SI.plan} · ${SI.rs} · ${SI.printed} ${fmtDate(todayStr())}</div>`;
+  if (!ms.length) return { bare: true, cls: 'si sipage', title: '', meta: '', html: head + `<p class="note">${SIV.none}</p>` };
+  const v = (L, ks) => L ? sum(ks.map(k => getV(L, k) || 0)) : null;
+  const table = (label, mm) => {
+    const B = sumL(mm.map(m => scopeL(s, m, kindOf(m))).filter(Boolean)), A = sumL(mm.map(m => scopeL(s, m, 'actual')).filter(Boolean));
+    const rows = SI_ROWS.filter(([ks, , , opt]) => !opt || Math.abs(v(B, ks)) >= 0.5 || Math.abs(v(A, ks)) >= 0.5);
+    const pre = (t, k) => t === 'total' ? (k === 'sales' ? '' : '= ') : t === 'inc' ? '(+) ' : '(−) ';
+    return `<h2 class="sih2">${label}</h2><div class="tw"><table class="zebra sitab"><thead><tr><th class="l">${SI.line}</th><th>${SIV.bud}</th><th>${SIV.act}</th><th>${SIV.diff}</th><th>${SIV.pct}</th></tr></thead><tbody>
+      ${rows.map(([ks, lab, t]) => { const x = v(B, ks), y = v(A, ks), d = y - x, up = t === 'total' || t === 'inc', cls = Math.abs(d) < 0.5 ? '' : (d > 0) === up ? 'good' : 'bad';
+        return `<tr class="${t || ''}"><td class="l">${pre(t, ks[0])}${lab}</td><td>${full(x)}</td><td>${full(y)}</td><td class="${cls}">${d > 0 ? '+' : ''}${full(d)}</td><td class="${cls}">${x ? (d > 0 ? '+' : '') + pct(d / Math.abs(x), 1) : '—'}</td></tr>`; }).join('')}
+      <tr><td class="l">${SI.npPct}</td><td>${B.sales ? pct(B.np / B.sales, 1) : '—'}</td><td>${A.sales ? pct(A.np / A.sales, 1) : '—'}</td><td></td><td></td></tr></tbody></table></div>`;
+  };
+  const last = ms[ms.length - 1];
+  return { bare: true, cls: 'si sipage', title: '', meta: '', html: head + table(SIV.month(monthLabel(last)), [last]) + (ms.length > 1 ? table(SIV.sofar(monthLabel(ms[0]), monthLabel(last)), ms) : '') + `<p class="note">${SIV.legend}</p>` };
+}
+// "Publish to managers": a ready-made Sinhala copy for each branch (its manager) and each region (its regional manager).
+// Managers see only these copies, never the planner's figures. Manager pay stays folded into overheads, as on every print.
+function mgrBuildPages() {
+  const b = currentBudget(), ms = b ? b.months : perMonths('bud'), kindOf = m => b && b.months.includes(m) ? 'budget' : 'plan';
+  const page = docs => docs.map(d => `<div class="pdoc">${d.html}</div>`).join('');
+  const out = [];
+  withFolded(() => {
+    const us = CFG().units.filter(u => ms.some(m => openIn(u, m)));
+    for (const u of us) { const s = { kind: 'unit', id: u.id };
+      out.push({ scope: 'u:' + u.id, kind: 'bud', title: u.name, html: page([siBudgetDoc(s, ms, kindOf, b, { noTasks: true })]) });
+      out.push({ scope: 'u:' + u.id, kind: 'var', title: u.name, html: page([siVarDoc(s, b)]) }); }
+    for (const r of CFG().regions) { const s = { kind: 'region', id: r.id }, ru = us.filter(u => u.regionId === r.id); if (!ru.length) continue;
+      out.push({ scope: 'r:' + r.id, kind: 'bud', title: r.name, html: page([siBudgetDoc(s, ms, kindOf, b, { noTasks: true }), ...ru.map(u => siBudgetDoc({ kind: 'unit', id: u.id }, ms, kindOf, b, { noTasks: true }))]) });
+      out.push({ scope: 'r:' + r.id, kind: 'var', title: r.name, html: page([siVarDoc(s, b), ...ru.map(u => siVarDoc({ kind: 'unit', id: u.id }, b))]) }); }
+  });
+  return { pages: out, budget: b ? b.name : 'Plan (no approved budget)', units: out.filter(x => x.scope.startsWith('u:')).length / 2, regions: out.filter(x => x.scope.startsWith('r:')).length / 2 };
+}
+const MGR_CSS = `body{font-family:'Noto Sans Sinhala','Iskoola Pota','Nirmala UI',system-ui,sans-serif;color:#16201d;margin:12px;font-size:14px}h1{font-size:18px;margin:0 0 2px}.meta{color:#5b6662;font-size:12px;margin-bottom:8px}h2,.sih2{font-size:15px;margin:14px 0 6px}table{border-collapse:collapse;width:100%;margin-bottom:10px}td,th{border-bottom:1px solid #d6dad3;padding:4px 6px;text-align:right;white-space:nowrap}th{background:#eceee9;font-weight:600}td.l,th.l{text-align:left;white-space:normal}tr.total td{font-weight:700;background:#f7f7f2}.neg{color:#c0362f}.good{color:#0a7a3a;font-weight:600}.bad{color:#c0362f;font-weight:600}.note{color:#5b6662;font-size:12px}.pdoc{margin-bottom:26px;padding-bottom:10px;border-bottom:2px solid #d6dad3}.tw{overflow-x:auto}`;
+async function mgrPublish() {
+  if (!isApprover()) return noRight('publish to managers');
+  let last = null; try { const r = await Store.api('/rest/v1/rpc/mgr_status', { method: 'POST', body: '{}' }); last = ((await r.json()) || [])[0]; } catch (e) { return toast('Publishing needs the version 5 database update (task-manager-setup.sql).'); }
+  const B = mgrBuildPages();
+  if (!await askConfirm(`Publish the Sinhala budget (${B.budget}) and budget-vs-actual pages to the managers? ${B.units} branch pages and ${B.regions} region pages; each manager sees only their own branch or region. This replaces what was published ${last && last.published_at ? 'on ' + fmtDate(String(last.published_at).slice(0, 10)) : 'before'}.`)) return;
+  try { const r = await Store.api('/rest/v1/rpc/mgr_publish', { method: 'POST', body: JSON.stringify({ items: B.pages }) }); const n = await r.json(); toast(`Published: ${n} pages. Managers see them when they next open their page.`); }
+  catch (e) { toast('Could not publish: ' + e.message); }
 }
 async function printBudgetSi() {
   await TM.load();
@@ -2914,6 +2962,16 @@ async function loginsCall(body) {
   if (!r.ok || j.error) throw new Error(r.status === 404 ? `No Edge Function called "${fn}" in Supabase: check the last part of its URL and set adminFunction in config.js.` : r.status === 401 && /not signed in/i.test(j.error || '') ? 'Your sign-in has ended (this happens after your own password is changed): sign out and sign in again.' : r.status === 401 ? 'Supabase refused the sign-in token: in Supabase › Edge Functions › this function › Details, turn off "Verify JWT with legacy secret" (the function checks the caller itself).' : j.error || j.message || j.msg || `Error ${r.status}`);
   return j;
 }
+async function bpLoad() { const L = ui.logins = ui.logins || {}; try { const r = await Store.api('/rest/v1/rpc/tm_bpeople_list', { method: 'POST', body: '{}' }); L.bp = await r.json(); } catch (e) { L.bp = null; } return L.bp; }
+// Logins for branch managers and regional managers (from the Task Manager's Branch people list): they see only manager.html.
+function mgrLoginsCard() {
+  const L = ui.logins || {}, bp = L.bp; if (bp === undefined) { bpLoad().then(() => render()); return ''; }
+  if (bp === null) return '<div class="card"><h2>Logins for branch and regional managers</h2><p class="note">Needs the version 5 database update (task-manager-setup.sql).</p></div>';
+  const K = { bm: 'Branch manager', rm: 'Regional manager' }, act = bp.filter(x => x.active);
+  return `<div class="card"><h2>Logins for branch and regional managers</h2><p class="note">People come from the Task Manager › Branch people (the operations head keeps that list). With a login they open their own page only: their tasks, and the Sinhala budget and budget-vs-actual for their branch (regional managers: their region), as last published by the operations head. They never see the planner.</p>
+    ${act.length ? `<div class="tw"><table class="zebra" style="max-width:1100px"><thead><tr><th class="l">Person</th><th class="l">Role</th><th class="l">Branch or region</th><th class="l">Login</th><th class="l"></th></tr></thead><tbody>${act.map((x, i) => `<tr><td class="l">${esc(x.name)}</td><td class="l">${K[x.kind]}</td><td class="l">${esc(x.place || '')}</td>
+      ${x.login ? `<td class="l">${esc(x.login.endsWith('@' + LOGIN_DOMAIN) ? x.login.slice(0, -LOGIN_DOMAIN.length - 1) : x.login)}</td><td class="l note">Set the password above under Logins & passwords</td>` : `<td class="l"><input class="txt" style="width:150px" id="bpl-u-${i}" placeholder="login name" autocomplete="off" value="${esc(x.name.toLowerCase().replace(/[^a-z0-9]+/g, '.').replace(/^\.|\.$/g, ''))}"></td><td class="l"><input class="txt" type="password" style="width:150px" id="bpl-p-${i}" placeholder="password (8+)" autocomplete="new-password"> <button class="btn sm primary" data-act="bpl-create" data-i="${i}" data-id="${x.id}">Create login</button></td>`}</tr>`).join('')}</tbody></table></div>` : '<p class="note">No branch people yet: add them in the Task Manager under Branch people.</p>'}</div>`;
+}
 async function pwReqLoad() { const L = ui.logins = ui.logins || {}; try { const r = await Store.api('/rest/v1/rpc/tm_pw_list', { method: 'POST', body: '{}' }); L.reqs = await r.json(); } catch (e) { L.reqs = []; } return L.reqs; }
 async function loginsLoad() {
   const L = ui.logins = ui.logins || {}; L.busy = true;
@@ -2932,6 +2990,13 @@ async function loginsAct(d) {
       if (String(d.email).toLowerCase() === String((Store.session && Store.session.user) || '').toLowerCase()) { toast('Your password is changed. Supabase signs you out when your own password changes: sign in again with the new password.'); return setTimeout(() => { const b = document.querySelector('[data-act=signout]'); if (b) b.click(); }, 1500); }
       return done(`Password set for ${d.email}. Tell them the new password.`); }
     if (d.act === 'lg-del') { if (!await askConfirm(`Remove the login ${d.email}? They can no longer sign in; nothing they entered is deleted.`)) return; await loginsCall({ action: 'delete', email: d.email }); return done('Login removed.'); }
+    if (d.act === 'bpl-create') {
+      const x = ((ui.logins || {}).bp || []).find(z => z.id === d.id); if (!x) return;
+      let e = ($('#bpl-u-' + d.i) || {}).value.trim().toLowerCase(); const pw = ($('#bpl-p-' + d.i) || {}).value || '';
+      if (!e) return toast('Give a login name.'); if (!e.includes('@')) e = `${e}@${LOGIN_DOMAIN}`;
+      if (pw.length < 8) return toast('The password needs at least 8 characters.');
+      await loginsCall({ action: 'create', email: e, name: x.name, role: x.kind, password: pw, person_id: x.id }); return done(`Login made for ${x.name} (${ROLE_NAME[x.kind]}). Give them the login name and password; they open the planner's address and are taken to their page.`);
+    }
     if (d.act === 'lg-create') {
       let e = $('#lgn-email').value.trim().toLowerCase(); const name = $('#lgn-name').value.trim(), role = $('#lgn-role').value, pw = $('#lgn-pw').value;
       if (!e) return toast('Give an email or a login name.'); if (!e.includes('@')) e = `${e}@${LOGIN_DOMAIN}`;
@@ -3009,7 +3074,7 @@ const SETUP_VIEWS = {
   users() {
     if (!online()) return `<div class="card"><h2>Users and roles</h2><p class="note">Each person's own sign-in and role apply when the planner is connected to the shared database. In demo mode (this computer only), the director PIN and operations head password are used instead.</p></div>`;
     if (!ui.usersLoaded) { loadUsers(); return '<div class="card"><h2>Users and roles</h2><p class="note">Loading…</p></div>'; }
-    const roleSel = (id, cur, attrs) => `<select id="${id}" ${attrs} ${dis()}>${Object.entries(ROLE_NAME).map(([k, l]) => `<option value="${k}"${k === cur ? ' selected' : ''}>${l}</option>`).join('')}</select>`;
+    const roleSel = (id, cur, attrs) => `<select id="${id}" ${attrs} ${dis()}>${Object.entries(ROLE_NAME).filter(([k]) => OFFICE_ROLES.includes(k) || k === cur).map(([k, l]) => `<option value="${k}"${k === cur ? ' selected' : ''}>${l}</option>`).join('')}</select>`;
     return `<div class="card"><h2>Users and roles</h2>${lockBar()}
       <table class="zebra" style="max-width:860px"><thead><tr><th class="l">Email</th><th class="l">Name</th><th class="l">Role</th><th></th></tr></thead><tbody>
       ${(ui.users || []).map((x, i) => `<tr><td class="l">${esc(x.email)}</td><td class="l"><input class="txt" style="width:160px" id="un-nm-${i}" data-ch="user-name" data-email="${esc(x.email)}" value="${esc(x.name || '')}" ${dis()}></td><td class="l">${roleSel('ur-' + i, x.role, `data-ch="user-role" data-email="${esc(x.email)}"`)}</td><td>${x.email === (Store.session.user || '').toLowerCase() ? '<span class="note">you</span>' : `<button class="btn sm danger" data-act="user-del" data-email="${esc(x.email)}" ${dis()}>Remove</button>`}</td></tr>`).join('')}</tbody></table>
@@ -3031,7 +3096,7 @@ const SETUP_VIEWS = {
     if (!L.loaded && !L.busy) { loginsLoad(); return '<div class="card"><h2>Logins & passwords</h2><p class="note">Loading…</p></div>'; }
     if (L.err) return `<div class="card"><h2>Logins & passwords</h2><div class="callout warn">${esc(L.err)}</div><p class="note">This screen needs the "admin-users" Edge Function in Supabase (one-off: Supabase › Edge Functions › Deploy a new function › Via Editor › name it <b>admin-users</b> › paste supabase-admin-users.ts › Deploy).</p><div class="btns"><button class="btn" data-act="lg-reload">Try again</button></div></div>`;
     const roles = Object.fromEntries((ui.users || []).map(x => [x.email.toLowerCase(), x])), mine = (Store.session.user || '').toLowerCase();
-    const roleOpts = cur => Object.entries(ROLE_NAME).map(([k, l]) => `<option value="${k}"${k === cur ? ' selected' : ''}>${l}</option>`).join('');
+    const roleOpts = cur => Object.entries(ROLE_NAME).filter(([k]) => OFFICE_ROLES.includes(k)).map(([k, l]) => `<option value="${k}"${k === cur ? ' selected' : ''}>${l}</option>`).join('');
     const rows = (L.users || []).sort((a, b) => (a.email || '').localeCompare(b.email || '')).map((u, i) => { const e = (u.email || '').toLowerCase(), r = roles[e];
       return `<tr><td class="l">${esc(e.endsWith('@' + LOGIN_DOMAIN) ? e.slice(0, -LOGIN_DOMAIN.length - 1) + ' (login name)' : e)}</td><td class="l">${r ? esc(ROLE_NAME[r.role] || r.role) : '<span class="pill warn">no role: sees nothing</span>'}</td><td class="note">${u.last ? fmtDate(u.last.slice(0, 10)) : 'never'}</td>
         <td class="l"><input class="txt" type="password" style="width:170px" id="lgpw-${i}" placeholder="new password" autocomplete="new-password"> <button class="btn sm" data-act="lg-pw" data-email="${esc(e)}" data-i="${i}">Set password</button></td>
@@ -3040,6 +3105,7 @@ const SETUP_VIEWS = {
     return `${reqs.length ? `<div class="card"><h2>Password reset requests</h2><p class="note">People who pressed "Forgot password?". Set a new password for them below, tell them, then mark the request done.</p><div class="list">${reqs.map(r => `<div class="item"><span class="t">${esc(r.login)}</span> <span class="note">asked ${fmtDate(String(r.requested_at).slice(0, 10))}${r.times > 1 ? ` (${r.times} times)` : ''}</span> <button class="btn sm" data-act="lg-reqdone" data-login="${esc(r.login)}">Done</button></div>`).join('')}</div></div>` : ''}
     <div class="card"><h2>Logins & passwords</h2><p class="note">Only you (super admin) see this. Set anyone's password here: no email is sent, so tell them the new password yourself. Change roles under Users and roles.</p>
       <div class="tw"><table class="zebra" style="max-width:1100px"><thead><tr><th class="l">Sign-in</th><th class="l">Role</th><th>Last signed in</th><th class="l">Password</th><th></th></tr></thead><tbody>${rows || '<tr><td colspan="5">No logins.</td></tr>'}</tbody></table></div></div>
+    ${mgrLoginsCard()}
     <div class="card"><h2>Create a login</h2><p class="note">An email address, or just a login name (e.g. <i>marketing</i>; it becomes marketing@${LOGIN_DOMAIN}, signs in with the name, but can't receive a "forgot password" email). At least 8 characters for the password.</p>
       <div class="form" style="max-width:1000px"><label class="fld"><span>Email or login name</span><input class="txt" id="lgn-email" autocomplete="off"></label><label class="fld"><span>Name</span><input class="txt" id="lgn-name" autocomplete="off"></label>
         <label class="fld"><span>Role</span><select id="lgn-role">${roleOpts('marketing')}</select></label><label class="fld"><span>Password</span><input class="txt" type="password" id="lgn-pw" autocomplete="new-password"></label></div>
@@ -5931,6 +5997,7 @@ document.addEventListener('click', async e => {
     case 'print-budget': await TM.load(); return withFolded(printBudget);
     case 'print-budget-si': return printBudgetSi();
     case 'print-var': return withFolded(printVariance);
+    case 'mgr-publish': return mgrPublish();
     // Actuals
     case 'flush': { const ok = await Store.flush(); toast(ok ? 'All changes saved.' : `Still not saved. ${/Failed to fetch|NetworkError|Load failed/i.test(Store.error) || !Store.error ? 'No connection to the database' : 'Supabase answered: ' + Store.error.replace(/^Not saved: /, '').slice(0, 300)}. They are kept on this computer and will be sent again.`, 15000); return go(); }
     case 'act-submit': {
@@ -5972,7 +6039,7 @@ document.addEventListener('click', async e => {
     }
     case 'backup': { const blob = new Blob([JSON.stringify({ app: 'salgado-planner', at: new Date().toISOString(), data: Object.fromEntries(Object.entries(Store.data).filter(([k]) => !k.startsWith('bak:'))) }, null, 1)], { type: 'application/json' }); const url = URL.createObjectURL(blob); const el = document.createElement('a'); el.href = url; el.download = `salgado-planner-backup-${todayStr()}.json`; document.body.appendChild(el); el.click(); el.remove(); setTimeout(() => URL.revokeObjectURL(url), 2000); return; }
     case 'dl-old': { const b = Store.get('bak:v8'); if (!b) return toast('No old copy kept.'); const blob = new Blob([JSON.stringify({ app: 'salgado-planner', at: b.at, data: b.data })], { type: 'application/json' }); const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'salgado-planner-before-v9.json'; a.click(); return; }
-    case 'lg-pw': case 'lg-del': case 'lg-create': case 'lg-reload': case 'lg-reqdone': return loginsAct(d);
+    case 'lg-pw': case 'lg-del': case 'lg-create': case 'lg-reload': case 'lg-reqdone': case 'bpl-create': return loginsAct(d);
     case 'forgot': ui.forgot = true; return render();
     case 'forgot-back': ui.forgot = false; return render();
     case 'user-add': { let email = ($('#nu-email').value || '').trim().toLowerCase(); const name = ($('#nu-name').value || '').trim(), role = $('#nu-role').value, pw = ($('#nu-pw') || {}).value || '';
@@ -6372,6 +6439,7 @@ async function ensureConfig() {
 async function startRemote() {
   Store.mode = 'remote'; render();
   await Store.fetchRole(); if (!Store.session) return render();
+  if (['bm', 'rm'].includes(Store.session.role)) { location.replace('manager.html'); return; }
   if (!Store.session.role && !Store.session.legacy) return render();
   try { await Store.loadRemote(); ui.loadErr = ''; } catch (e) { if (/401|JWT/.test(e.message)) { Store.saveSession(null); return render(); } Store.error = 'Could not load: ' + e.message; ui.loadErr = e.message; return render(); }
   await ensureConfig(); render();
