@@ -177,7 +177,7 @@ const API = {
 };
 
 // ---------- State ----------
-const S = { bp: [], me: '', role: null, people: [], branches: [], regions: [], tasks: [], logs: [], loaded: false, view: 'home', open: new Set(), f: { who: '', bucket: '', status: '', source: '', q: '', show: 'out' }, cal: null, sel: new Set(), draft: null, prevSeen: null, seenDone: false };
+const S = { bp: [], pwa: {}, me: '', role: null, people: [], branches: [], regions: [], tasks: [], logs: [], loaded: false, view: 'home', open: new Set(), f: { who: '', bucket: '', status: '', source: '', q: '', show: 'out' }, cal: null, sel: new Set(), draft: null, prevSeen: null, seenDone: false };
 const isMgr = () => ['director', 'exec', 'ops'].includes(S.role);
 const isAdmin = () => S.role === 'director';
 const canExtend = () => ['director', 'ops'].includes(S.role);
@@ -236,6 +236,7 @@ async function load(quiet) {
     if (['bm', 'rm'].includes(S.role)) { location.replace('manager.html'); return; }
     if (!S.role) { try { const m = await API.rpc('mgr_me'); if (m && m.length) { location.replace('manager.html'); return; } } catch (e) { /* not set up yet */ } }
     try { S.bp = (await API.rpc('tm_bpeople_list')) || []; } catch (e) { S.bp = []; }
+    try { S.pwa = Object.fromEntries(((isMgr() && await API.rpc('tm_people_wa')) || []).map(x => [x.email, x.wa])); } catch (e) { S.pwa = {}; }
     S.tasks = tasks || []; S.logs = logs || [];
     if (!S.branches.length) {
       try { const c = await API.get('kv?select=value&key=eq.config'); const v = c && c[0] && c[0].value; if (v) { S.branches = (v.units || []).map(u => ({ id: u.id, name: u.name, regionId: u.regionId })); S.regions = v.regions || []; } } catch (e) { /* branch list optional */ }
@@ -320,7 +321,7 @@ function viewHtml() {
     case 'br': return pickView('br');
     case 'cal': return calHtml();
     case 'new': return newHtml();
-    case 'appr': return listCard('Waiting for your approval', itemsFor({ who: 'appr', show: 'all' }), { flat: true, empty: 'Nothing is waiting for your approval.' });
+    case 'appr': return listCard('Waiting for your approval', itemsFor({ who: 'appr', show: 'all' }), { flat: true, empty: 'Nothing is waiting for your approval.' }) + apprOthersHtml();
     case 'done': return doneHtml();
     case 'cfg': return cfgHtml();
     case 'bp': return bpHtml();
@@ -444,7 +445,7 @@ function listView(title, filters) {
     ${f.bucket ? `<p><span class="chip ${BUCKETS[f.bucket][1]}">${BUCKETS[f.bucket][0]} <button class="lk" style="border:0;background:none;cursor:pointer" data-act="clearb">✕</button></span></p>` : ''}
     ${f.id ? `<p><span class="chip blue">One task (from the planner) <button class="lk" style="border:0;background:none;cursor:pointer" data-act="clearid">✕ show all</button></span></p>` : ''}`;
   const w = f.who === 'me' ? 'Me' : f.who === 'rep' ? 'Reported done (to confirm)' : f.who.startsWith('bp:') ? bpName(f.who.slice(3)) : f.who === 'mine-ops' ? 'Mine and the branches' : f.who.startsWith('p:') ? personName(f.who.slice(2)) : f.who.startsWith('b:') ? branchName(f.who.slice(2)) : '';
-  return (filters ? `<div class="card">${bar}</div>` : '') + listCard(`${title}${w ? ' · ' + w : ''} (${L.length})`, L, { empty: 'No tasks match.', right: f.who.startsWith('b:') ? branchWaBtns(f.who.slice(2)) : f.who.startsWith('bp:') ? personWaBtn(f.who.slice(3)) : '' });
+  return (filters ? `<div class="card">${bar}</div>` : '') + listCard(`${title}${w ? ' · ' + w : ''} (${L.length})`, L, { empty: 'No tasks match.', right: f.who.startsWith('b:') ? branchWaBtns(f.who.slice(2)) : f.who.startsWith('bp:') ? personWaBtn(f.who.slice(3)) : f.who.startsWith('p:') ? hoWaBtn(f.who.slice(2)) : '' });
 }
 // Head office or Branches: pick one, then its list.
 function pickView(kind) {
@@ -469,6 +470,21 @@ function branchWaBtns(bid) {
   const open = S.tasks.filter(t => t.assign_type === 'branch' && t.branch_id === bid && !['completed', 'pending_approval'].includes(t.status));
   const nums = [...new Set(open.flatMap(t => t.wa))];
   return nums.map(n => `<a class="btn sm" target="_blank" rel="noopener" href="${waLink(n, waTaskText(open.filter(t => t.wa.includes(n)).sort((a, b) => a.due_date.localeCompare(b.due_date))))}">WhatsApp list to ${esc(n)}</a>`).join(' ');
+}
+// Head office: one message with the person's open tasks, or with the tasks waiting for their approval.
+const hoText = (ts, who, head, foot) => `*SALGADO – ${head}*\n${who} · ${fmt(today())}\n\n${ts.map(t => `• ${t.title}${t.branch_name ? ' (' + t.branch_name + ')' : ''}\n   Deadline: ${fmt(t.due_date)}${bucket(t) === 'overdue' ? ` — ${-days(today(), t.due_date)} day(s) overdue` : bucket(t) === 'today' ? ' — today' : ''}`).join('\n')}\n\n${foot}`;
+function hoWaBtn(email) {
+  const n = S.pwa[email], who = personName(email);
+  const L = S.tasks.filter(t => t.assign_type === 'staff' && (t.assignee === email || (t.team || []).includes(email)) && !['completed', 'pending_approval'].includes(t.status)).sort((a, b) => a.due_date.localeCompare(b.due_date));
+  if (!n) return isAdmin() ? '<span class="note">No WhatsApp number for this person (add it under Settings).</span>' : '<span class="note">No WhatsApp number for this person (the super admin adds it under Settings).</span>';
+  if (!L.length) return '<span class="note">No open tasks.</span>';
+  return `<a class="btn sm" target="_blank" rel="noopener" href="${waLink(n, hoText(L, who, 'Your open tasks', 'Please update progress in the Task Manager.'))}">WhatsApp all ${L.length} open task${L.length === 1 ? '' : 's'} to ${esc(who)}</a>`;
+}
+// Tasks waiting for someone else's approval (super admin, directors, operations head): one reminder per approver.
+function apprOthersHtml() {
+  const by = {}; S.tasks.filter(t => t.status === 'pending_approval' && t.created_by !== S.me).forEach(t => (by[t.created_by] = by[t.created_by] || []).push(t));
+  const ks = Object.keys(by); if (!ks.length) return '';
+  return `<div class="card"><h2>Waiting for other people's approval</h2><div class="tw"><table><thead><tr><th>Approver</th><th>Tasks</th><th></th></tr></thead><tbody>${ks.map(e => `<tr><td>${esc(personName(e))}</td><td>${by[e].length}</td><td>${S.pwa[e] ? `<a class="btn sm" target="_blank" rel="noopener" href="${waLink(S.pwa[e], hoText(by[e], personName(e), 'Waiting for your approval', 'Please approve or return them in the Task Manager.'))}">WhatsApp reminder</a>` : '<span class="note">No WhatsApp number</span>'}</td></tr>`).join('')}</tbody></table></div></div>`;
 }
 // One message to a branch person with all their open tasks.
 function personWaBtn(id, short) {
@@ -578,7 +594,9 @@ function cfgHtml() {
   const can = S.people.filter(p => ['ops', 'hr', 'marketing', 'accountant'].includes(p.role));
   return `<div class="card"><h2>Who tasks can be given to</h2><p class="note">Head office logins with the operations head, HR, marketing or accountant role (from the planner's Users list). Untick anyone who should no longer receive new tasks, such as a temporary login or someone who has left. Their existing tasks stay with them: reassign those one by one with Edit.</p>
     <div class="tick-list" style="margin-top:8px">${can.map(p => `<label class="check"><input type="checkbox" data-ch="people" value="${esc(p.email)}" ${off.has(p.email) ? '' : 'checked'}> ${esc(p.name)} · ${esc(ROLE_NAME[p.role])} <span class="note">${esc(p.email)}</span></label>`).join('')}</div>
-    <p class="note" style="margin-top:10px">People, names and roles are managed in the Budget planner under Settings › Users. Branches come from the planner's group structure.</p></div>`;
+    <p class="note" style="margin-top:10px">People, names and roles are managed in the Budget planner under Settings › Users. Branches come from the planner's group structure.</p></div>
+  <div class="card"><h2>WhatsApp numbers (head office)</h2><p class="note">Used only by you, the directors and the operations head to WhatsApp someone their open tasks (All tasks › choose the person) or the tasks waiting for their approval (Pending approval). Nobody else sees these numbers. Branch and regional managers' numbers are kept under Branch people.</p>
+    <div class="tw"><table><thead><tr><th>Name</th><th>Role</th><th>WhatsApp</th></tr></thead><tbody>${S.people.slice().sort((a, b) => a.name.localeCompare(b.name)).map(p => `<tr><td>${esc(p.name)}</td><td>${esc(ROLE_NAME[p.role] || p.role)}</td><td><input class="txt" style="max-width:180px" data-ch="pwa" data-email="${esc(p.email)}" value="${esc(S.pwa[p.email] || '')}" placeholder="077 123 4567"></td></tr>`).join('')}</tbody></table></div></div>`;
 }
 
 // ---------- Branch people: branch managers and regional managers ----------
@@ -692,6 +710,8 @@ document.addEventListener('change', async e => {
     case 'team': { const s = new Set(S.draft.team); if (el.checked) s.add(el.value); else s.delete(el.value); S.draft.team = [...s]; return; }
     case 'sub': S.draft.subs[+d.i][d.k] = v; if (d.k === 'resp') render(); return;
     case 'sel': if (el.checked) S.sel.add(el.value); else S.sel.delete(el.value); return render();
+    case 'pwa': { const m = { ...S.pwa }, n = v.trim(); if (n && !/^[0-9+ ()-]{6,20}$/.test(n)) { toast('Check the number: digits only, e.g. 077 123 4567.', true); return render(); }
+      if (n) m[d.email] = n; else delete m[d.email]; return act(() => API.rpc('tm_set_setting', { k: 'people_wa', v: m }), 'WhatsApp number saved.'); }
     case 'person': return act(() => API.rpc('tm_set_person', { id: d.id, pid: v || null }), v ? 'Person in charge set.' : 'Removed.');
     case 'people': {
       const off = S.people.filter(p => ['ops', 'hr', 'marketing', 'accountant'].includes(p.role) && !p.assignable).map(p => p.email).filter(x => x !== el.value);
