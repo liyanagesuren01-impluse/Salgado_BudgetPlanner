@@ -119,6 +119,7 @@ td.red b { color: var(--red); } td.amber b { color: var(--amber); } td.blue b { 
 .tick-list { display: flex; flex-wrap: wrap; gap: 4px 12px; }
 .pill.rep{background:#efe7fb;color:#5b3a8c}
 a.btn.home { background: var(--accent); color: #fff; border-color: var(--accent); text-decoration: none; font-weight: 600; }
+.pill.proof{background:#fde8c8;color:#8a4b00}
 </style></head>
 <body>
 <div id="app"></div>
@@ -177,7 +178,7 @@ const API = {
 };
 
 // ---------- State ----------
-const S = { bp: [], pwa: {}, me: '', role: null, people: [], branches: [], regions: [], tasks: [], logs: [], loaded: false, view: 'home', open: new Set(), f: { who: '', bucket: '', status: '', source: '', q: '', show: 'out' }, cal: null, sel: new Set(), draft: null, prevSeen: null, seenDone: false };
+const S = { bp: [], pwa: {}, files: [], me: '', role: null, people: [], branches: [], regions: [], tasks: [], logs: [], loaded: false, view: 'home', open: new Set(), f: { who: '', bucket: '', status: '', source: '', q: '', show: 'out' }, cal: null, sel: new Set(), draft: null, prevSeen: null, seenDone: false };
 const isMgr = () => ['director', 'exec', 'ops'].includes(S.role);
 const isAdmin = () => S.role === 'director';
 const canExtend = () => ['director', 'ops'].includes(S.role);
@@ -192,6 +193,36 @@ const bItem = t => ((t.src || {}).item || '');
 const byId = id => S.tasks.find(t => t.id === id);
 // Branch people (branch managers and regional managers) named as the person in charge of a branch task
 const bpById = id => S.bp.find(x => x.id === id);
+// ---------- Photos and documents on tasks (private storage; images are shrunk before upload) ----------
+const filesOf = t => S.files.filter(f => f.task_id === t.id);
+const canAttach = t => isMgr() || t.assignee === S.me || (t.team || []).includes(S.me) || t.created_by === S.me;
+const FILE_ACCEPT = 'image/*,.pdf,.doc,.docx,.xls,.xlsx';
+async function prepFile(f) {
+  if (/^image\/(jpeg|png|webp)$/.test(f.type)) {
+    try {
+      const bmp = await createImageBitmap(f), s = Math.min(1, 1600 / Math.max(bmp.width, bmp.height)), c = document.createElement('canvas');
+      c.width = Math.round(bmp.width * s); c.height = Math.round(bmp.height * s); c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+      const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.82));
+      if (blob) return { blob, name: f.name.replace(/\.[^.]+$/, '') + '.jpg', type: 'image/jpeg' };
+    } catch (e) { /* send the original */ }
+  }
+  return { blob: f, name: f.name, type: f.type || 'application/octet-stream' };
+}
+async function uploadTo(tid, f) {
+  const x = await prepFile(f);
+  if (x.blob.size > 10 * 1024 * 1024) throw new Error('Files can be up to 10 MB.');
+  const safe = x.name.replace(/[^A-Za-z0-9._-]+/g, '_').slice(-80) || 'file', path = `${tid}/${Date.now().toString(36)}-${safe}`;
+  await Auth.fresh().catch(() => {}); const s = Auth.get();
+  const r = await fetch(`${URL0}/storage/v1/object/tm-proof/${path}`, { method: 'POST', headers: { apikey: KEY0, Authorization: 'Bearer ' + s.access_token, 'Content-Type': x.type, 'x-upsert': 'false' }, body: x.blob });
+  if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error('Upload failed: ' + (j.message || j.error || r.status)); }
+  await API.rpc('tm_attach', { tid, path, name: x.name, mime: x.type, size: x.blob.size });
+}
+const pickFile = () => new Promise(res => { const i = document.createElement('input'); i.type = 'file'; i.accept = FILE_ACCEPT; i.onchange = () => res(i.files[0] || null); i.click(); });
+async function openFile(path) {
+  const w = window.open('', '_blank');
+  try { const j = await API.call('/storage/v1/object/sign/tm-proof/' + path, { method: 'POST', body: JSON.stringify({ expiresIn: 600 }) }); const u = URL0 + '/storage/v1' + (j.signedURL || j.signedUrl); if (w) w.location = u; else location.href = u; }
+  catch (e) { if (w) w.close(); toast('Could not open the file: ' + e.message, true); }
+}
 const bpName = id => { const x = bpById(id); return x ? x.name : ''; };
 const BPK = { bm: 'Branch manager', rm: 'Regional manager' };
 const bpLabel = x => `${x.name} · ${BPK[x.kind]}${x.place ? ', ' + x.place : ''}`;
@@ -236,6 +267,7 @@ async function load(quiet) {
     if (['bm', 'rm'].includes(S.role)) { location.replace('manager.html'); return; }
     if (!S.role) { try { const m = await API.rpc('mgr_me'); if (m && m.length) { location.replace('manager.html'); return; } } catch (e) { /* not set up yet */ } }
     try { S.bp = (await API.rpc('tm_bpeople_list')) || []; } catch (e) { S.bp = []; }
+    try { S.files = (await API.get('tm_files?select=*&order=created_at.asc')) || []; } catch (e) { S.files = []; }
     try { S.pwa = Object.fromEntries(((isMgr() && await API.rpc('tm_people_wa')) || []).map(x => [x.email, x.wa])); } catch (e) { S.pwa = {}; }
     S.tasks = tasks || []; S.logs = logs || [];
     if (!S.branches.length) {
@@ -347,7 +379,7 @@ function taskCard(t) {
   return `<div class="task ${cls}" id="task-${t.id}"><div class="head" data-act="open" data-id="${t.id}">
       <div class="t">${t.status === 'blocked' ? '⛔ ' : ''}${esc(t.title)}${t.priority === 'high' ? '<span class="hi">HIGH</span>' : ''}${isNew(t) ? '<span class="newpill">NEW</span>' : ''}${bItem(t) ? ` <span class="pill">${esc(bItem(t))}</span>` : ''}${t.title_si ? `<div class="si note">${esc(t.title_si)}</div>` : ''}</div>
       <div class="due">${esc(dueLabel(t))}</div>
-      <div class="meta"><span>👤 ${esc(respName(t))}${t.person_id ? ' · ' + esc(bpName(t.person_id)) : ''}</span>${t.reported_at && t.status !== 'completed' ? `<span class="pill rep" title="${esc(t.reported_note || '')}">📩 Reported done ${esc(fmtTs(t.reported_at))}</span>` : ''}<span class="pill st-${t.status}">${STATUS_ICON[t.status]} ${STATUS[t.status]}</span>
+      <div class="meta"><span>👤 ${esc(respName(t))}${t.person_id ? ' · ' + esc(bpName(t.person_id)) : ''}</span>${t.reported_at && t.status !== 'completed' ? `<span class="pill rep" title="${esc(t.reported_note || '')}">📩 Reported done ${esc(fmtTs(t.reported_at))}</span>` : ''}<span class="pill st-${t.status}">${STATUS_ICON[t.status]} ${STATUS[t.status]}</span>${filesOf(t).length ? `<span class="pill">📎 ${filesOf(t).length}</span>` : ''}${t.proof_needed && !filesOf(t).length && t.status !== 'completed' ? '<span class="pill proof">📷 proof needed</span>' : ''}
         ${par ? `<span>↳ part of <a href="#" data-act="open" data-id="${par.id}">${esc(par.title)}</a></span>` : ''}
         ${subs.length ? `<span>${done}/${subs.length} subtasks <span class="bar-p"><i style="width:${Math.round(done / subs.length * 100)}%"></i></span></span>` : ''}
         <span>by ${esc(personName(t.created_by))}</span><span class="pill src ${t.source}">${t.source === 'budget' ? ((t.src || {}).auto ? 'From the plan' : 'Budget') : 'General'}${t.source === 'budget' && t.branch_name && t.assign_type === 'staff' ? ' · ' + esc(t.branch_name) : ''}</span>
@@ -365,6 +397,8 @@ function detailHtml(t) {
     ...(t.team.length ? [['Team members', esc(t.team.map(personName).join(', '))]] : []),
     ['Start', fmt(t.start_date)], ['Deadline', `<b>${fmt(t.due_date)}</b>${t.orig_due !== t.due_date ? ` <span class="note">(original ${fmt(t.orig_due)}; changed ${dl.length}×)</span>` : ''}`],
     ['Priority', t.priority === 'high' ? 'High' : 'Normal'], ['Approval', t.needs_approval ? `Needed from ${esc(personName(t.created_by))}` : 'Not needed'],
+    ['Proof needed', (canEdit(t) || isMgr()) && t.status !== 'completed' ? `<label class="check"><input type="checkbox" data-ch="proof" data-id="${t.id}" ${t.proof_needed ? 'checked' : ''}> A photo or document before it can be completed</label>` : t.proof_needed ? 'Yes: a photo or document before it can be completed' : 'No'],
+    ['Photos & documents', `${filesOf(t).map(f => `<a href="#" data-act="file" data-path="${esc(f.path)}">📎 ${esc(f.name)}</a> <span class="note">${esc(personName(f.by_email))}, ${esc(fmtTs(f.created_at))}</span>`).join('<br>') || '<span class="note">none</span>'}${canAttach(t) && t.status !== 'completed' ? ` <button class="btn sm" data-act="attach" data-id="${t.id}">📎 Attach</button>` : ''}`],
     ['Assigned', `${esc(personName(t.created_by))}, ${fmtTs(t.created_at)}`],
     ...(t.submitted_at ? [['Sent for approval', fmtTs(t.submitted_at)]] : []), ...(t.completed_at ? [['Completed', fmtTs(t.completed_at) + (t.approved_by ? ` · approved by ${esc(personName(t.approved_by))}` : '')]] : []),
     ...(t.source === 'budget' ? [['Budget item', esc(bItem(t)) || '<span class="note">not given</span>']] : []),
@@ -398,7 +432,8 @@ function logText(l) {
   const d = l.data || {};
   switch (l.kind) {
     case 'create': return `Assigned, deadline ${fmt(d.due)}`;
-    case 'edit': if ((d.changed || []).includes('person')) return d.person ? `Person in charge at the branch: ${d.person}` : 'Person in charge at the branch removed';
+    case 'edit': if ((d.changed || []).includes('proof')) return d.proof ? 'Proof needed: a photo or document' : 'Proof no longer needed';
+      if ((d.changed || []).includes('person')) return d.person ? `Person in charge at the branch: ${d.person}` : 'Person in charge at the branch removed';
       return `Details changed${(d.changed || []).length ? ' (' + d.changed.join(', ') + ')' : ''}${(d.changed || []).includes('responsible') ? ': now ' + (d.assignee ? personName(d.assignee) : d.branch || '') : ''}`;
     case 'remark': return l.text;
     case 'status': return `${STATUS[d.from] || d.from} → ${STATUS[d.to] || d.to}${l.text ? ': ' + l.text : ''}`;
@@ -408,6 +443,7 @@ function logText(l) {
     case 'return': return `Returned: ${l.text}`;
     case 'reopen': return `Reopened: ${l.text}`;
     case 'deadline': return `Deadline ${fmt(d.prev)} → ${fmt(d.new)} (original ${fmt(d.orig)}): ${l.text}`;
+    case 'file': return `Attached: ${l.text}`;
     case 'reported': return `Reported done by ${d.by || 'the branch'}${l.text ? ': ' + l.text : ''}`;
   }
   return l.text || l.kind;
@@ -555,6 +591,7 @@ function newHtml() {
       <label class="fld wide"><span>Short description (optional)</span><textarea class="txt" rows="2" data-ch="d" data-k="description">${esc(d.description)}</textarea></label>
       <div class="fld wide"><span>Other team members (optional, can view only)</span><div class="tick-list">${S.people.filter(p => p.assignable).map(p => `<label class="check"><input type="checkbox" data-ch="team" value="${esc(p.email)}" ${d.team.includes(p.email) ? 'checked' : ''}> ${esc(p.name)}</label>`).join('')}</div></div>
       <label class="check"><input type="checkbox" data-ch="d" data-k="approval" ${d.approval ? 'checked' : ''}> Completion needs my approval</label>
+      <label class="check"><input type="checkbox" data-ch="d" data-k="proof" ${d.proof ? 'checked' : ''}> Proof needed: a photo or document before it can be completed</label>
     </div>
     <h3 style="margin:14px 0 6px">Subtasks</h3>${d.subs.map(sub).join('')}
     <div class="btns"><button class="btn" data-act="subadd">+ Add a subtask</button></div>
@@ -575,6 +612,7 @@ async function createTask() {
   const subs = d.subs.map(s => ({ title: s.title, title_si: s.title_si, needs_approval: s.approval, start_date: s.start || d.start, due_date: s.due || d.due, wa: (s.resp || d.resp).startsWith('b:') ? waList(s.wa) : [], ...respJson(s.resp || d.resp) }));
   const id = await act(() => API.rpc('tm_create', { task: main, subtasks: subs }), 'Task assigned.');
   if (id && d.person && d.resp.startsWith('b:')) await act(() => API.rpc('tm_set_person', { id, pid: d.person }), null);
+  if (id && d.proof) await act(() => API.rpc('tm_set_proof', { id, needed: true }), null);
   if (id) { S.draft = null; S.open = new Set([id]); S.view = 'list'; S.f = { who: '', bucket: '', status: '', source: '', q: '', show: 'out' }; render(); const el = document.getElementById('task-' + id); if (el) el.scrollIntoView({ block: 'center' }); }
 }
 
@@ -629,12 +667,12 @@ function ask(o) {
   return new Promise(resolve => {
     const back = document.createElement('div'); back.className = 'modal-back';
     back.innerHTML = `<div class="modal" role="dialog" aria-modal="true"><h3 style="margin-bottom:8px">${esc(o.title || '')}</h3>${o.text ? `<p>${esc(o.text)}</p>` : ''}
-      ${(o.fields || []).map(f => `<label class="fld"><span>${esc(f.label)}</span>${f.type === 'textarea' ? `<textarea class="txt ${f.si ? 'si' : ''}" rows="3" id="q-${f.id}">${esc(f.value || '')}</textarea>` : f.type === 'select' ? `<select id="q-${f.id}">${f.options}</select>` : f.type === 'check' ? `<span class="check"><input type="checkbox" id="q-${f.id}" ${f.value ? 'checked' : ''}> ${esc(f.hint || '')}</span>` : f.type === 'html' ? f.html : `<input class="txt ${f.si ? 'si' : ''}" type="${f.type || 'text'}" id="q-${f.id}" value="${esc(f.value || '')}">`}</label>`).join('')}
+      ${(o.fields || []).map(f => `<label class="fld"><span>${esc(f.label)}</span>${f.type === 'textarea' ? `<textarea class="txt ${f.si ? 'si' : ''}" rows="3" id="q-${f.id}">${esc(f.value || '')}</textarea>` : f.type === 'select' ? `<select id="q-${f.id}">${f.options}</select>` : f.type === 'check' ? `<span class="check"><input type="checkbox" id="q-${f.id}" ${f.value ? 'checked' : ''}> ${esc(f.hint || '')}</span>` : f.type === 'html' ? f.html : f.type === 'file' ? `<input type="file" id="q-${f.id}" accept="${FILE_ACCEPT}">` : `<input class="txt ${f.si ? 'si' : ''}" type="${f.type || 'text'}" id="q-${f.id}" value="${esc(f.value || '')}">`}</label>`).join('')}
       <div class="btns" style="margin-top:6px"><button class="btn primary" id="q-ok">${esc(o.ok || 'OK')}</button><button class="btn" id="q-no">Cancel</button></div></div>`;
     document.body.appendChild(back);
     const done = v => { back.remove(); resolve(v); };
     back.querySelector('#q-no').onclick = () => done(null);
-    back.querySelector('#q-ok').onclick = () => { const v = {}; (o.fields || []).forEach(f => { const el = back.querySelector('#q-' + f.id); if (el) v[f.id] = f.type === 'check' ? el.checked : el.value; }); if ((o.fields || []).some(f => f.multi)) v.multi = [...back.querySelectorAll('[data-multi]:checked')].map(x => x.value); done(o.fields ? v : true); };
+    back.querySelector('#q-ok').onclick = () => { const v = {}; (o.fields || []).forEach(f => { const el = back.querySelector('#q-' + f.id); if (el) v[f.id] = f.type === 'check' ? el.checked : f.type === 'file' ? (el.files[0] || null) : el.value; }); if ((o.fields || []).some(f => f.multi)) v.multi = [...back.querySelectorAll('[data-multi]:checked')].map(x => x.value); done(o.fields ? v : true); };
     const first = back.querySelector('input,textarea,select'); if (first) first.focus();
   });
 }
@@ -663,11 +701,19 @@ document.addEventListener('click', async e => {
       if (!t) return;
       let note = null;
       if (d.s === 'blocked') { const v = await ask({ title: 'Blocked', fields: [{ id: 'n', label: 'Why is it blocked?', type: 'textarea' }], ok: 'Mark blocked' }); if (!v) return; if (!v.n.trim()) return toast('Say why it is blocked.', true); note = v.n; }
-      if (d.s === 'completed') { const v = await ask({ title: t.needs_approval ? 'Send for approval' : 'Mark completed', text: t.needs_approval ? `${personName(t.created_by)} will be asked to approve it.` : 'The completion date and time are recorded.', fields: [{ id: 'n', label: 'Remark (optional)', type: 'textarea' }], ok: t.needs_approval ? 'Send for approval' : 'Mark completed' }); if (!v) return; note = v.n; }
+      if (d.s === 'completed') {
+        const need = t.proof_needed && !filesOf(t).length;
+        const v = await ask({ title: t.reported_at ? 'Confirm completed' : t.needs_approval ? 'Send for approval' : 'Mark completed', text: t.needs_approval && !t.reported_at ? `${personName(t.created_by)} will be asked to approve it.` : 'The completion date and time are recorded.', fields: [{ id: 'n', label: 'Remark (optional)', type: 'textarea' }, ...(t.reported_at && filesOf(t).length ? [] : [{ id: 'f', label: need ? 'Photo or document (needed for this task)' : 'Photo or document (optional)', type: 'file' }])], ok: t.reported_at ? 'Confirm completed' : t.needs_approval ? 'Send for approval' : 'Mark completed' });
+        if (!v) return; note = v.n;
+        if (need && !v.f) return toast('This task needs a photo or document: attach one.', true);
+        if (v.f) { try { toast('Uploading…'); await uploadTo(t.id, v.f); } catch (x) { return toast(x.message, true); } }
+      }
       const r = await act(() => API.rpc('tm_set_status', { id: t.id, status: d.s, note }));
       if (r) toast(r === 'pending_approval' ? 'Sent for approval.' : 'Updated.');
       return;
     }
+    case 'attach': { if (!t) return; const f = await pickFile(); if (!f) return; try { toast('Uploading…'); await uploadTo(t.id, f); toast('Attached.'); } catch (x) { return toast(x.message, true); } return load(); }
+    case 'file': return openFile(d.path);
     case 'remark': { const v = await ask({ title: 'Progress remark', fields: [{ id: 'n', label: 'Remark', type: 'textarea' }], ok: 'Save' }); if (!v || !v.n.trim()) return; return act(() => API.rpc('tm_remark', { id: t.id, note: v.n }), 'Remark saved.'); }
     case 'approve': { const v = await ask({ title: 'Approve completion', fields: [{ id: 'n', label: 'Remark (optional)', type: 'textarea' }], ok: 'Approve' }); if (!v) return; return act(() => API.rpc('tm_approve', { id: t.id, ok: true, note: v.n }), 'Approved.'); }
     case 'return': { const v = await ask({ title: 'Return to ' + respName(t), fields: [{ id: 'n', label: 'What still needs doing?', type: 'textarea' }], ok: 'Return' }); if (!v) return; if (!v.n.trim()) return toast('Say why it is being returned.', true); return act(() => API.rpc('tm_approve', { id: t.id, ok: false, note: v.n }), 'Returned.'); }
@@ -710,6 +756,7 @@ document.addEventListener('change', async e => {
     case 'team': { const s = new Set(S.draft.team); if (el.checked) s.add(el.value); else s.delete(el.value); S.draft.team = [...s]; return; }
     case 'sub': S.draft.subs[+d.i][d.k] = v; if (d.k === 'resp') render(); return;
     case 'sel': if (el.checked) S.sel.add(el.value); else S.sel.delete(el.value); return render();
+    case 'proof': return act(() => API.rpc('tm_set_proof', { id: d.id, needed: el.checked }), el.checked ? 'A photo or document is now needed to complete it.' : 'No longer needed.');
     case 'pwa': { const m = { ...S.pwa }, n = v.trim(); if (n && !/^[0-9+ ()-]{6,20}$/.test(n)) { toast('Check the number: digits only, e.g. 077 123 4567.', true); return render(); }
       if (n) m[d.email] = n; else delete m[d.email]; return act(() => API.rpc('tm_set_setting', { k: 'people_wa', v: m }), 'WhatsApp number saved.'); }
     case 'person': return act(() => API.rpc('tm_set_person', { id: d.id, pid: v || null }), v ? 'Person in charge set.' : 'Removed.');

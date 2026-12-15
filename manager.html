@@ -26,7 +26,7 @@ main { max-width: 1100px; margin: 0 auto; padding: 12px; }
 .task .t { font-weight: 600; } .task .meta { display: flex; gap: 12px; flex-wrap: wrap; font-size: 13px; color: var(--muted); margin-top: 4px; }
 .tick { display: flex; gap: 8px; align-items: center; margin-top: 8px; font-weight: 600; cursor: pointer; } .tick input { width: 22px; height: 22px; }
 .pill { display: inline-block; border-radius: 10px; padding: 1px 8px; font-size: 12px; font-weight: 600; background: var(--surface-2); }
-.pill.purple { background: var(--purple-soft); color: var(--purple); } .pill.green { background: var(--green-soft); color: var(--green); } .pill.red { background: var(--red-soft); color: var(--red); }
+.pill.amber { background: var(--amber-soft); color: var(--amber); } .pill.purple { background: var(--purple-soft); color: var(--purple); } .pill.green { background: var(--green-soft); color: var(--green); } .pill.red { background: var(--red-soft); color: var(--red); }
 .back { background: var(--red-soft); color: var(--red); border-radius: 6px; padding: 4px 8px; margin-top: 6px; font-size: 13px; }
 .login { max-width: 420px; margin: 60px auto; padding: 0 12px; } .login label { display: block; margin-top: 10px; font-size: 14px; }
 iframe.page { width: 100%; height: 78vh; border: 0; background: #fff; }
@@ -77,6 +77,28 @@ async function rpc(fn, args, retry = true) {
   return j;
 }
 
+// ---------- Photos and documents (images shrunk before upload) ----------
+async function prepFile(f) {
+  if (/^image\/(jpeg|png|webp)$/.test(f.type)) {
+    try {
+      const bmp = await createImageBitmap(f), s = Math.min(1, 1600 / Math.max(bmp.width, bmp.height)), c = document.createElement('canvas');
+      c.width = Math.round(bmp.width * s); c.height = Math.round(bmp.height * s); c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+      const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.82));
+      if (blob) return { blob, name: f.name.replace(/\.[^.]+$/, '') + '.jpg', type: 'image/jpeg' };
+    } catch (e) { /* send the original */ }
+  }
+  return { blob: f, name: f.name, type: f.type || 'application/octet-stream' };
+}
+async function uploadTo(tid, f) {
+  const x = await prepFile(f);
+  if (x.blob.size > 10 * 1024 * 1024) throw new Error('Files can be up to 10 MB · ගොනුව විශාල වැඩියි.');
+  const safe = x.name.replace(/[^A-Za-z0-9._-]+/g, '_').slice(-80) || 'file', path = `${tid}/${Date.now().toString(36)}-${safe}`;
+  await Auth.fresh().catch(() => {}); const s = Auth.get();
+  const r = await fetch(`${URL0}/storage/v1/object/tm-proof/${path}`, { method: 'POST', headers: { apikey: KEY0, Authorization: 'Bearer ' + s.access_token, 'Content-Type': x.type, 'x-upsert': 'false' }, body: x.blob });
+  if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error('Upload failed: ' + (j.message || j.error || r.status)); }
+  await rpc('tm_attach', { tid, path, name: x.name, mime: x.type, size: x.blob.size });
+}
+
 // ---------- State ----------
 const S = { me: null, tasks: [], pages: [], view: 'tasks', loaded: false, err: null };
 const KIND = { bm: 'ශාඛා කළමනාකරු · Branch manager', rm: 'කලාප කළමනාකරු · Regional manager' };
@@ -115,10 +137,10 @@ function tasksHtml() {
   const open = S.tasks.filter(t => t.status !== 'completed'), done = S.tasks.filter(t => t.status === 'completed');
   const card = t => `<div class="task ${cls(t)}"><div class="t">${esc(t.title_si || t.title)}${t.priority === 'high' ? ' <span class="pill red">HIGH</span>' : ''}</div>${t.title_si ? `<div class="note">${esc(t.title)}</div>` : ''}
     ${t.description ? `<div class="note" style="white-space:pre-line;margin-top:4px">${esc(t.description)}</div>` : ''}
-    <div class="meta"><span>${esc(dueText(t))}</span>${t.parent_title ? `<span>↳ ${esc(t.parent_title)}</span>` : ''}<span>${esc(t.branch_name || '')}</span><span>පවරුවේ · From ${esc(t.assigned_by || '')}</span></div>
+    <div class="meta"><span>${esc(dueText(t))}</span>${t.files ? `<span>📎 ${t.files}</span>` : ''}${t.proof_needed && !t.files && t.status !== 'completed' ? '<span class="pill amber">📷 ඡායාරූපයක් අවශ්‍යයි · Photo needed</span>' : ''}${t.parent_title ? `<span>↳ ${esc(t.parent_title)}</span>` : ''}<span>${esc(t.branch_name || '')}</span><span>පවරුවේ · From ${esc(t.assigned_by || '')}</span></div>
     ${t.last_remark && !t.reported_at && t.status !== 'completed' ? `<div class="back">💬 ${esc(t.last_remark)}</div>` : ''}
     ${t.status === 'completed' ? '' : t.reported_at ? `<div style="margin-top:8px"><span class="pill purple">📩 කළා ලෙස දැනුම් දුන්නා · Reported done ${fmt(t.reported_at)}</span> <span class="note">මෙහෙයුම් ප්‍රධානියා තහවුරු කරයි · The operations head will confirm.</span> <button class="btn sm" data-act="undo" data-id="${t.id}">Undo</button></div>`
-      : `<label class="tick"><input type="checkbox" data-act="done" data-id="${t.id}"> කළා · Done</label>`}</div>`;
+      : `<div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap"><label class="tick"><input type="checkbox" data-act="done" data-id="${t.id}"> කළා · Done</label><button class="btn sm" data-act="attach" data-id="${t.id}" style="margin-top:8px">📎 ඡායාරූපය / ලේඛනය · Add photo</button></div>`}</div>`;
   return `<div class="card"><h2>මගේ වැඩ · My tasks</h2><p class="note">වැඩය අවසන් වූ විට සලකුණු කරන්න. මෙහෙයුම් ප්‍රධානියා එය තහවුරු කරයි. · Tick a task when it is done; the operations head confirms it.</p>
     ${open.length ? open.map(card).join('') : '<p class="note">කළ යුතු වැඩ නැත · No open tasks.</p>'}</div>
     ${done.length ? `<div class="card"><h2>තහවුරු කළ වැඩ · Confirmed (last 30 days)</h2>${done.map(card).join('')}</div>` : ''}`;
@@ -135,12 +157,12 @@ function loginHtml() {
     <form id="login-form"><label>Login name · පිවිසුම් නම<input class="txt" id="lg-user" autocomplete="username" autocapitalize="none"></label><label>Password · මුරපදය<input class="txt" type="password" id="lg-pass" autocomplete="current-password"></label>
     <p class="note" id="lg-err" style="color:var(--red)"></p><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn primary" type="submit">Sign in · ඇතුළු වන්න</button><button class="btn" type="button" data-act="forgot">Forgot password?</button></div></form></div></div>`;
 }
-function ask(title, label) {
+function ask(title, label, fileLabel) {
   return new Promise(resolve => {
     const b = document.createElement('div'); b.className = 'modal-back';
-    b.innerHTML = `<div class="modal"><h3>${esc(title)}</h3><label class="note" style="display:block;margin-top:8px">${esc(label)}<textarea class="txt" id="q-n" rows="3"></textarea></label><div style="display:flex;gap:8px;margin-top:10px"><button class="btn primary" id="q-ok">OK</button><button class="btn" id="q-no">Cancel · අවලංගු කරන්න</button></div></div>`;
+    b.innerHTML = `<div class="modal"><h3>${esc(title)}</h3><label class="note" style="display:block;margin-top:8px">${esc(label)}<textarea class="txt" id="q-n" rows="3"></textarea></label>${fileLabel ? `<label class="note" style="display:block;margin-top:8px">${esc(fileLabel)}<input type="file" id="q-f" accept="image/*,.pdf,.doc,.docx,.xls,.xlsx" style="display:block;margin-top:4px"></label>` : ''}<div style="display:flex;gap:8px;margin-top:10px"><button class="btn primary" id="q-ok">OK</button><button class="btn" id="q-no">Cancel · අවලංගු කරන්න</button></div></div>`;
     document.body.appendChild(b); const done = v => { b.remove(); resolve(v); };
-    b.querySelector('#q-no').onclick = () => done(null); b.querySelector('#q-ok').onclick = () => done(b.querySelector('#q-n').value); b.querySelector('#q-n').focus();
+    b.querySelector('#q-no').onclick = () => done(null); b.querySelector('#q-ok').onclick = () => { const n = b.querySelector('#q-n').value, fi = b.querySelector('#q-f'); done(fileLabel ? { note: n, file: fi && fi.files[0] || null } : n); }; b.querySelector('#q-n').focus();
   });
 }
 
@@ -159,10 +181,16 @@ document.addEventListener('click', async e => {
     case 'done': {
       e.preventDefault();
       const t = S.tasks.find(x => x.id === d.id); if (!t) return;
-      const note = await ask('කළා · Done', 'කළ දේ ගැන කෙටි සටහනක් (විකල්ප) · A short note on what was done (optional)'); if (note == null) return render();
-      try { await rpc('tm_report_done', { id: t.id, note: note.trim() || null, undo: false }); toast('දැනුම් දුන්නා · Reported done. The operations head will confirm.'); } catch (x) { toast(x.message, true); }
+      const need = t.proof_needed && !t.files;
+      const res = await ask('කළා · Done', 'කළ දේ ගැන කෙටි සටහනක් (විකල්ප) · A short note on what was done (optional)', need ? 'ඡායාරූපය හෝ ලේඛනය (අවශ්‍යයි) · Photo or document (needed)' : 'ඡායාරූපය හෝ ලේඛනය (විකල්ප) · Photo or document (optional)'); if (res == null) return render();
+      const note = res.note;
+      if (need && !res.file) { toast('මෙම වැඩයට ඡායාරූපයක් හෝ ලේඛනයක් අවශ්‍යයි · This task needs a photo or document.', true); return render(); }
+      try { if (res.file) { toast('Uploading… · උඩුගත කරමින්'); await uploadTo(t.id, res.file); }
+        await rpc('tm_report_done', { id: t.id, note: note.trim() || null, undo: false }); toast('දැනුම් දුන්නා · Reported done. The operations head will confirm.'); } catch (x) { toast(x.message, true); }
       return load(true);
     }
+    case 'attach': { const i = document.createElement('input'); i.type = 'file'; i.accept = 'image/*,.pdf,.doc,.docx,.xls,.xlsx';
+      i.onchange = async () => { const f = i.files[0]; if (!f) return; try { toast('Uploading… · උඩුගත කරමින්'); await uploadTo(d.id, f); toast('Attached · එකතු කළා.'); } catch (x) { toast(x.message, true); } load(true); }; i.click(); return; }
     case 'undo': { try { await rpc('tm_report_done', { id: d.id, note: null, undo: true }); } catch (x) { toast(x.message, true); } return load(true); }
   }
 });
