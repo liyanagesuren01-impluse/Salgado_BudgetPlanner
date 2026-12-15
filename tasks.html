@@ -118,6 +118,7 @@ td.red b { color: var(--red); } td.amber b { color: var(--amber); } td.blue b { 
 .subrow { border: 1px dashed var(--line); border-radius: 8px; padding: 10px; margin-bottom: 8px; background: #fcfcfb; }
 .tick-list { display: flex; flex-wrap: wrap; gap: 4px 12px; }
 .pill.rep{background:#efe7fb;color:#5b3a8c}
+a.btn.home { background: var(--accent); color: #fff; border-color: var(--accent); text-decoration: none; font-weight: 600; }
 </style></head>
 <body>
 <div id="app"></div>
@@ -297,7 +298,7 @@ function render() {
   const appr = S.tasks.filter(t => t.status === 'pending_approval' && t.created_by === S.me).length;
   const tabs = [['home', 'My tasks'], ...(isMgr() ? [['dash', 'Dashboard'], ['list', 'All tasks'], ['ho', 'Head office'], ['br', 'Branches']] : [['list', 'Search']]), ['cal', 'Calendar'], ...(isMgr() ? [['new', '+ Assign task'], ['appr', 'Pending approval'], ['bp', 'Branch people']] : []), ['done', 'Completed'], ...(isAdmin() ? [['cfg', 'Settings']] : [])];
   if (!tabs.some(t => t[0] === S.view)) S.view = 'home';
-  app.innerHTML = `<header class="top"><div class="bar"><h1>Salgado Task Manager</h1><div class="who"><span>${esc(personName(S.me))} · ${esc(ROLE_NAME[S.role] || S.role)}</span><a href="index.html">Budget planner</a><button class="btn sm" data-act="reload" title="Refresh">↻</button><button class="btn sm" data-act="signout">Sign out</button></div></div>
+  app.innerHTML = `<header class="top"><div class="bar"><a class="btn home" href="index.html" title="Back to the Budget planner">⌂ ← Budget planner</a><h1>Salgado Task Manager</h1><div class="who"><span>${esc(personName(S.me))} · ${esc(ROLE_NAME[S.role] || S.role)}</span><button class="btn sm" data-act="reload" title="Refresh">↻</button><button class="btn sm" data-act="signout">Sign out</button></div></div>
     <nav class="tabs">${tabs.map(([k, l]) => `<button class="${S.view === k ? 'on' : ''}" data-act="view" data-v="${k}">${l}${k === 'appr' && appr ? `<span class="badge">${appr}</span>` : ''}${k === 'home' && myCount() ? `<span class="badge red">${myCount()}</span>` : ''}</button>`).join('')}</nav></header>
     <main>${summaryStrip()}${viewHtml()}</main>`;
 }
