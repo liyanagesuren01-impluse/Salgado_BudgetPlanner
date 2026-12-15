@@ -490,7 +490,7 @@ function pickView(kind) {
   const pick = `<div class="card"><label class="fld"><span>${kind === 'ho' ? 'Head office staff member' : 'Branch'}</span><select data-ch="pick" data-kind="${kind}"><option value="">${kind === 'ho' ? 'All head office staff' : 'All branches'}</option>${opts.map(([v, l]) => `<option value="${esc(v)}"${cur === v ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></label></div>`;
   const L = cur ? itemsFor({ ...S.f, who: cur, bucket: '', show: 'all' }) : itemsFor({ who: kind, show: 'out' });
   const title = cur ? (kind === 'ho' ? personName(cur.slice(2)) : branchName(cur.slice(2))) : kind === 'ho' ? 'Head office tasks (not completed)' : 'Branch tasks (not completed)';
-  return pick + listCard(title, L.filter(t => bucket(t) !== 'done' || days((t.completed_at || '').slice(0, 10) || today(), today()) <= 30), { empty: 'No tasks.', note: cur ? 'Completed tasks show here for 30 days, then under Completed.' : '', right: kind === 'br' && cur ? branchWaBtns(cur.slice(2)) : '' });
+  return pick + listCard(title, L.filter(t => bucket(t) !== 'done' || days((t.completed_at || '').slice(0, 10) || today(), today()) <= 30), { empty: 'No tasks.', note: cur ? 'Completed tasks show here for 30 days, then under Completed.' : '', right: kind === 'br' && cur ? branchWaBtns(cur.slice(2)) : kind === 'ho' && cur ? hoWaBtn(cur.slice(2)) : '' });
 }
 
 // ---------- WhatsApp (manual: opens WhatsApp with the message typed; you press Send) and Google Calendar links ----------
