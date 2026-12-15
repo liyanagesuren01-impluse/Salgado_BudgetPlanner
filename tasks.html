@@ -68,6 +68,8 @@ td.red b { color: var(--red); } td.amber b { color: var(--amber); } td.blue b { 
 .grp.red { color: var(--red); } .grp.red .dot { background: var(--red); } .grp.amber { color: var(--amber); } .grp.amber .dot { background: var(--amber); }
 .grp.blue { color: var(--blue); } .grp.blue .dot { background: var(--blue); } .grp.purple { color: var(--purple); } .grp.purple .dot { background: var(--purple); }
 .grp.green { color: var(--green); } .grp.green .dot { background: var(--green); } .grp.grey { color: var(--grey); } .grp.grey .dot { background: var(--grey); }
+.hright { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; justify-content: flex-end; }
+.task.has-pick { position: relative; padding-left: 34px; } .wpick { position: absolute; left: 9px; top: 12px; } .wpick input { width: 18px; height: 18px; cursor: pointer; }
 .task { background: var(--surface); border: 1px solid var(--line); border-left: 5px solid var(--grey); border-radius: 10px; margin-bottom: 8px; }
 .task.red { border-left-color: var(--red); } .task.amber { border-left-color: var(--amber); } .task.blue { border-left-color: var(--blue); } .task.purple { border-left-color: var(--purple); } .task.green { border-left-color: var(--green); }
 .task .head { padding: 10px 12px; cursor: pointer; display: grid; grid-template-columns: 1fr auto; gap: 4px 10px; }
@@ -178,7 +180,7 @@ const API = {
 };
 
 // ---------- State ----------
-const S = { bp: [], pwa: {}, files: [], me: '', role: null, people: [], branches: [], regions: [], tasks: [], logs: [], loaded: false, view: 'home', open: new Set(), f: { who: '', bucket: '', status: '', source: '', q: '', show: 'out' }, cal: null, sel: new Set(), draft: null, prevSeen: null, seenDone: false };
+const S = { wsel: new Set(), bp: [], pwa: {}, files: [], me: '', role: null, people: [], branches: [], regions: [], tasks: [], logs: [], loaded: false, view: 'home', open: new Set(), f: { who: '', bucket: '', status: '', source: '', q: '', show: 'out' }, cal: null, sel: new Set(), draft: null, prevSeen: null, seenDone: false };
 const isMgr = () => ['director', 'exec', 'ops'].includes(S.role);
 const isAdmin = () => S.role === 'director';
 const canExtend = () => ['director', 'ops'].includes(S.role);
@@ -371,12 +373,13 @@ function homeHtml() {
 // Groups a list by urgency, earliest deadline first.
 function listCard(title, L, o = {}) {
   const groups = ['overdue', 'today', 'soon', 'later', 'pending', 'done'].map(b => [b, L.filter(t => bucket(t) === b).sort((a, c) => a.due_date.localeCompare(c.due_date) || (c.priority === 'high') - (a.priority === 'high'))]).filter(g => g[1].length);
-  return `<div class="card"><header><h2>${esc(title)}</h2>${o.right || ''}</header>${o.note ? `<p class="note">${o.note}</p>` : ''}
-    ${groups.length ? groups.map(([b, ts]) => `${o.flat && groups.length === 1 ? '' : `<div class="grp ${BUCKETS[b][1]}"><span class="dot"></span>${BUCKETS[b][0]} (${ts.length})</div>`}${ts.map(taskCard).join('')}`).join('') : `<p class="empty">${esc(o.empty || 'Nothing here.')}</p>`}</div>`;
+  return `<div class="card"><header><h2>${esc(title)}</h2>${o.right ? `<span class="hright">${o.right}</span>` : ''}</header>${o.note ? `<p class="note">${o.note}</p>` : ''}
+    ${groups.length ? groups.map(([b, ts]) => `${o.flat && groups.length === 1 ? '' : `<div class="grp ${BUCKETS[b][1]}"><span class="dot"></span>${BUCKETS[b][0]} (${ts.length})</div>`}${ts.map(t => taskCard(t, o.wa)).join('')}`).join('') : `<p class="empty">${esc(o.empty || 'Nothing here.')}</p>`}</div>`;
 }
-function taskCard(t) {
+function taskCard(t, wa) {
   const b = bucket(t), cls = BUCKETS[b][1], subs = subsOf(t), done = subs.filter(s => s.status === 'completed').length, par = byId(t.parent_id), lr = lastRemark(t), open = S.open.has(t.id);
-  return `<div class="task ${cls}" id="task-${t.id}"><div class="head" data-act="open" data-id="${t.id}">
+  const pick = wa && !['completed', 'pending_approval'].includes(t.status);
+  return `<div class="task ${cls}${pick ? ' has-pick' : ''}" id="task-${t.id}">${pick ? `<label class="wpick" title="Tick to send in the WhatsApp message"><input type="checkbox" data-ch="wsel" value="${t.id}" ${S.wsel.has(t.id) ? 'checked' : ''}></label>` : ''}<div class="head" data-act="open" data-id="${t.id}">
       <div class="t">${t.status === 'blocked' ? '⛔ ' : ''}${esc(t.title)}${t.priority === 'high' ? '<span class="hi">HIGH</span>' : ''}${isNew(t) ? '<span class="newpill">NEW</span>' : ''}${bItem(t) ? ` <span class="pill">${esc(bItem(t))}</span>` : ''}${t.title_si ? `<div class="si note">${esc(t.title_si)}</div>` : ''}</div>
       <div class="due">${esc(dueLabel(t))}</div>
       <div class="meta"><span>👤 ${esc(respName(t))}${t.person_id ? ' · ' + esc(bpName(t.person_id)) : ''}</span>${t.reported_at && t.status !== 'completed' ? `<span class="pill rep" title="${esc(t.reported_note || '')}">📩 Reported done ${esc(fmtTs(t.reported_at))}</span>` : ''}<span class="pill st-${t.status}">${STATUS_ICON[t.status]} ${STATUS[t.status]}</span>${filesOf(t).length ? `<span class="pill">📎 ${filesOf(t).length}</span>` : ''}${t.proof_needed && !filesOf(t).length && t.status !== 'completed' ? '<span class="pill proof">📷 proof needed</span>' : ''}
@@ -481,7 +484,7 @@ function listView(title, filters) {
     ${f.bucket ? `<p><span class="chip ${BUCKETS[f.bucket][1]}">${BUCKETS[f.bucket][0]} <button class="lk" style="border:0;background:none;cursor:pointer" data-act="clearb">✕</button></span></p>` : ''}
     ${f.id ? `<p><span class="chip blue">One task (from the planner) <button class="lk" style="border:0;background:none;cursor:pointer" data-act="clearid">✕ show all</button></span></p>` : ''}`;
   const w = f.who === 'me' ? 'Me' : f.who === 'rep' ? 'Reported done (to confirm)' : f.who.startsWith('bp:') ? bpName(f.who.slice(3)) : f.who === 'mine-ops' ? 'Mine and the branches' : f.who.startsWith('p:') ? personName(f.who.slice(2)) : f.who.startsWith('b:') ? branchName(f.who.slice(2)) : '';
-  return (filters ? `<div class="card">${bar}</div>` : '') + listCard(`${title}${w ? ' · ' + w : ''} (${L.length})`, L, { empty: 'No tasks match.', right: f.who.startsWith('b:') ? branchWaBtns(f.who.slice(2)) : f.who.startsWith('bp:') ? personWaBtn(f.who.slice(3)) : f.who.startsWith('p:') ? hoWaBtn(f.who.slice(2)) : '' });
+  return (filters ? `<div class="card">${bar}</div>` : '') + listCard(`${title}${w ? ' · ' + w : ''} (${L.length})`, L, { empty: 'No tasks match.', right: f.who.startsWith('b:') ? branchWaBtns(f.who.slice(2)) : f.who.startsWith('bp:') ? personWaBtn(f.who.slice(3)) : f.who.startsWith('p:') ? hoWaBtn(f.who.slice(2)) : '', wa: isMgr() && /^(b|bp|p):/.test(f.who) });
 }
 // Head office or Branches: pick one, then its list.
 function pickView(kind) {
@@ -490,7 +493,7 @@ function pickView(kind) {
   const pick = `<div class="card"><label class="fld"><span>${kind === 'ho' ? 'Head office staff member' : 'Branch'}</span><select data-ch="pick" data-kind="${kind}"><option value="">${kind === 'ho' ? 'All head office staff' : 'All branches'}</option>${opts.map(([v, l]) => `<option value="${esc(v)}"${cur === v ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></label></div>`;
   const L = cur ? itemsFor({ ...S.f, who: cur, bucket: '', show: 'all' }) : itemsFor({ who: kind, show: 'out' });
   const title = cur ? (kind === 'ho' ? personName(cur.slice(2)) : branchName(cur.slice(2))) : kind === 'ho' ? 'Head office tasks (not completed)' : 'Branch tasks (not completed)';
-  return pick + listCard(title, L.filter(t => bucket(t) !== 'done' || days((t.completed_at || '').slice(0, 10) || today(), today()) <= 30), { empty: 'No tasks.', note: cur ? 'Completed tasks show here for 30 days, then under Completed.' : '', right: kind === 'br' && cur ? branchWaBtns(cur.slice(2)) : kind === 'ho' && cur ? hoWaBtn(cur.slice(2)) : '' });
+  return pick + listCard(title, L.filter(t => bucket(t) !== 'done' || days((t.completed_at || '').slice(0, 10) || today(), today()) <= 30), { empty: 'No tasks.', note: cur ? 'Completed tasks show here for 30 days, then under Completed.' : '', wa: isMgr() && !!cur, right: kind === 'br' && cur ? branchWaBtns(cur.slice(2)) : kind === 'ho' && cur ? hoWaBtn(cur.slice(2)) : '' });
 }
 
 // ---------- WhatsApp (manual: opens WhatsApp with the message typed; you press Send) and Google Calendar links ----------
@@ -505,16 +508,21 @@ function waTaskText(ts, who) {
 function branchWaBtns(bid) {
   const open = S.tasks.filter(t => t.assign_type === 'branch' && t.branch_id === bid && !['completed', 'pending_approval'].includes(t.status));
   const nums = [...new Set(open.flatMap(t => t.wa))];
-  return nums.map(n => `<a class="btn sm" target="_blank" rel="noopener" href="${waLink(n, waTaskText(open.filter(t => t.wa.includes(n)).sort((a, b) => a.due_date.localeCompare(b.due_date))))}">WhatsApp list to ${esc(n)}</a>`).join(' ');
+  return (nums.length ? waTickBtns() : '') + nums.map(n => { const L = open.filter(t => t.wa.includes(n)).sort((a, b) => a.due_date.localeCompare(b.due_date)), P = waPick(L); return `<a class="btn sm primary" target="_blank" rel="noopener" href="${waLink(n, waTaskText(P))}">${S.wsel.size && P.length < L.length ? `WhatsApp ${P.length} ticked to ${esc(n)}` : `WhatsApp list to ${esc(n)}`}</a>`; }).join(' ');
 }
 // Head office: one message with the person's open tasks, or with the tasks waiting for their approval.
 const hoText = (ts, who, head, foot) => `*SALGADO – ${head}*\n${who} · ${fmt(today())}\n\n${ts.map(t => `• ${t.title}${t.branch_name ? ' (' + t.branch_name + ')' : ''}\n   Deadline: ${fmt(t.due_date)}${bucket(t) === 'overdue' ? ` — ${-days(today(), t.due_date)} day(s) overdue` : bucket(t) === 'today' ? ' — today' : ''}`).join('\n')}\n\n${foot}`;
+// Ticked tasks: if any are ticked, the WhatsApp message carries only those; otherwise all open tasks.
+const waPick = L => { const T = L.filter(t => S.wsel.has(t.id)); return T.length ? T : L; };
+const waLabel = (L, all, who) => S.wsel.size && L.length < all ? `WhatsApp the ${L.length} ticked task${L.length === 1 ? '' : 's'}${who ? ' to ' + esc(who) : ''}` : `WhatsApp all ${L.length} open task${L.length === 1 ? '' : 's'}${who ? ' to ' + esc(who) : ''}`;
+const waTickBtns = () => `<button class="btn sm" data-act="wsel-all">Tick all</button>${S.wsel.size ? `<button class="btn sm" data-act="wsel-none">Clear ticks (${S.wsel.size})</button>` : ''}`;
 function hoWaBtn(email) {
   const n = S.pwa[email], who = personName(email);
   const L = S.tasks.filter(t => t.assign_type === 'staff' && (t.assignee === email || (t.team || []).includes(email)) && !['completed', 'pending_approval'].includes(t.status)).sort((a, b) => a.due_date.localeCompare(b.due_date));
   if (!n) return isAdmin() ? '<span class="note">No WhatsApp number for this person (add it under Settings).</span>' : '<span class="note">No WhatsApp number for this person (the super admin adds it under Settings).</span>';
   if (!L.length) return '<span class="note">No open tasks.</span>';
-  return `<a class="btn sm" target="_blank" rel="noopener" href="${waLink(n, hoText(L, who, 'Your open tasks', 'Please update progress in the Task Manager.'))}">WhatsApp all ${L.length} open task${L.length === 1 ? '' : 's'} to ${esc(who)}</a>`;
+  const P = waPick(L);
+  return `${waTickBtns()}<a class="btn sm primary" target="_blank" rel="noopener" href="${waLink(n, hoText(P, who, 'Your open tasks', 'Please update progress in the Task Manager.'))}">${waLabel(P, L.length, who)}</a>`;
 }
 // Tasks waiting for someone else's approval (super admin, directors, operations head): one reminder per approver.
 function apprOthersHtml() {
@@ -527,7 +535,9 @@ function personWaBtn(id, short) {
   const x = bpById(id), L = bpOpen(id); if (!x) return '';
   if (!x.wa) return '<span class="note">No WhatsApp number for this person (add it under Branch people).</span>';
   if (!L.length) return '<span class="note">No open tasks.</span>';
-  return `<a class="btn sm" target="_blank" rel="noopener" href="${waLink(x.wa, waTaskText(L, x.name))}">${short ? `WhatsApp ${L.length} task${L.length === 1 ? '' : 's'}` : `WhatsApp all ${L.length} open task${L.length === 1 ? '' : 's'} to ${esc(x.name)}`}</a>`;
+  if (short) return `<a class="btn sm" target="_blank" rel="noopener" href="${waLink(x.wa, waTaskText(L, x.name))}">WhatsApp ${L.length} task${L.length === 1 ? '' : 's'}</a>`;
+  const P = waPick(L);
+  return `${waTickBtns()}<a class="btn sm primary" target="_blank" rel="noopener" href="${waLink(x.wa, waTaskText(P, x.name))}">${waLabel(P, L.length, x.name)}</a>`;
 }
 function gcalLink(t) {
   const d = t.due_date.replace(/-/g, ''), d2 = addDays(t.due_date, 1).replace(/-/g, '');
@@ -683,7 +693,9 @@ document.addEventListener('click', async e => {
   const d = el.dataset, t = d.id ? byId(d.id) : null;
   if (el.tagName === 'A' && el.getAttribute('href') === '#') e.preventDefault();
   switch (d.act) {
-    case 'view': S.view = d.v; if (d.v === 'ho' || d.v === 'br' || d.v === 'list') S.f = { who: '', bucket: '', status: '', source: '', q: '', show: 'out' }; window.scrollTo(0, 0); return render();
+    case 'wsel-all': document.querySelectorAll('input[data-ch=wsel]').forEach(x => S.wsel.add(x.value)); return render();
+    case 'wsel-none': S.wsel.clear(); return render();
+    case 'view': S.wsel.clear(); S.view = d.v; if (d.v === 'ho' || d.v === 'br' || d.v === 'list') S.f = { who: '', bucket: '', status: '', source: '', q: '', show: 'out' }; window.scrollTo(0, 0); return render();
     case 'reload': S.err = null; return load();
     case 'signout': Auth.set(null); Object.assign(S, { prevSeen: null, seenDone: false, loaded: false, role: null, me: '', tasks: [], logs: [], view: 'home', open: new Set(), sel: new Set(), draft: null, calF: null, calOpen: null, cal: null, f: { who: '', bucket: '', status: '', source: '', q: '', show: 'out' } }); return render();
     case 'open': if (!t) return; if (S.open.has(t.id) && !d.solo) S.open.delete(t.id); else S.open.add(t.id);
@@ -749,9 +761,10 @@ document.addEventListener('change', async e => {
   const el = e.target, d = el.dataset; if (!d.ch) return;
   const v = el.type === 'checkbox' ? el.checked : el.value;
   switch (d.ch) {
-    case 'f': S.f[d.k] = v; if (d.k !== 'q') S.f.bucket = ''; return render();
+    case 'f': S.f[d.k] = v; if (d.k !== 'q') S.f.bucket = ''; if (d.k === 'who') S.wsel.clear(); return render();
+    case 'wsel': if (el.checked) S.wsel.add(el.value); else S.wsel.delete(el.value); return render();
     case 'calf': S.calF[d.k] = v; return render();
-    case 'pick': S.f = { who: v, bucket: '', status: '', source: '', q: '', show: 'all' }; return render();
+    case 'pick': S.wsel.clear(); S.f = { who: v, bucket: '', status: '', source: '', q: '', show: 'all' }; return render();
     case 'd': S.draft[d.k] = v; if (['resp', 'start', 'due'].includes(d.k)) render(); return;
     case 'team': { const s = new Set(S.draft.team); if (el.checked) s.add(el.value); else s.delete(el.value); S.draft.team = [...s]; return; }
     case 'sub': S.draft.subs[+d.i][d.k] = v; if (d.k === 'resp') render(); return;
