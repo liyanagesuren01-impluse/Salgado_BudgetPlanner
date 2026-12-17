@@ -190,7 +190,7 @@ const personName = e => { const p = S.people.find(x => x.email === e); return p 
 const branchName = id => { const b = S.branches.find(x => x.id === id); return b ? b.name : id; };
 const respKey = t => t.assign_type === 'branch' ? 'b:' + t.branch_id : 'p:' + t.assignee;
 const respName = t => t.assign_type === 'branch' ? (t.branch_name || branchName(t.branch_id)) : personName(t.assignee);
-const BUDGET_ITEMS = ['Sales', 'Raw material', 'Wastage', 'Gas & packing', 'Branch expenses', 'Production staff', 'Sales & service staff', 'Staff incentives', 'Branch overheads', 'Maintenance', 'Capex', 'Back office staff', 'Compliance cost', 'HO fees', 'Regional manager', 'Other regional cost', 'Prices', 'New opening', 'Other'];
+const BUDGET_ITEMS = ['Sales', 'Raw material', 'Wastage', 'Gas & packing', 'Branch expenses', 'Production staff', 'Sales & service staff', 'Staff incentives', 'Branch overheads', 'Regional manager salary', 'Branch accountant salary', 'Store keeper salary', 'Head office fee', 'Audit & secretarial fees', 'System cost', 'Branch visits', 'Other costs', 'Maintenance', 'Capex', 'Regional costs', 'Prices', 'New opening', 'Other'];
 const bItem = t => ((t.src || {}).item || '');
 const byId = id => S.tasks.find(t => t.id === id);
 // Branch people (branch managers and regional managers) named as the person in charge of a branch task
