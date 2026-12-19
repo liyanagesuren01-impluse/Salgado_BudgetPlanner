@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="si"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Salgado · කළමනාකරු · Manager</title>
+<title>SB Planner · කළමනාකරු · Manager</title>
 <script src="config.js" onerror="void 0"></script>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+Sinhala:wght@400;600;700&display=swap">
 <style>
@@ -38,7 +38,7 @@ iframe.page { width: 100%; height: 78vh; border: 0; background: #fff; }
 <script>
 'use strict';
 // =====================================================================
-// Salgado · page for branch managers and regional managers (same login and database as the Budget Planner).
+// SB Planner · page for branch managers and regional managers (same login and database as the Budget Planner).
 // They see only their own tasks (and report them done), and the Sinhala budget and budget-vs-actual pages
 // the operations head publishes for their branch (regional managers: their region). The database checks every rule.
 // =====================================================================
@@ -122,14 +122,14 @@ function dueText(t) {
 function render() {
   const app = $('#app');
   if (!Auth.get()) { app.innerHTML = loginHtml(); return; }
-  if (!S.loaded) { app.innerHTML = '<div class="login"><div class="card"><h1>Salgado</h1><p class="note">Loading… · පූරණය වෙමින්</p></div></div>'; return; }
+  if (!S.loaded) { app.innerHTML = '<div class="login"><div class="card"><h1>SB Planner</h1><p class="note">Loading… · පූරණය වෙමින්</p></div></div>'; return; }
   if (!S.me) {
-    app.innerHTML = `<div class="login"><div class="card"><h1>Salgado</h1><p>${S.err ? esc(S.err) : 'This page is for branch managers and regional managers. Your login is not linked to one. Head office staff: <a href="index.html">open the Budget planner</a>.'}</p><div style="display:flex;gap:8px;margin-top:10px"><button class="btn" data-act="reload">Try again</button><button class="btn" data-act="signout">Sign out</button></div></div></div>`;
+    app.innerHTML = `<div class="login"><div class="card"><h1>SB Planner</h1><p>${S.err ? esc(S.err) : 'This page is for branch managers and regional managers. Your login is not linked to one. Head office staff: <a href="index.html">open the Budget planner</a>.'}</p><div style="display:flex;gap:8px;margin-top:10px"><button class="btn" data-act="reload">Try again</button><button class="btn" data-act="signout">Sign out</button></div></div></div>`;
     return;
   }
   const open = S.tasks.filter(t => t.status !== 'completed');
   const tabs = [['tasks', `මගේ වැඩ · My tasks${open.length ? ` (${open.length})` : ''}`], ['bud', 'අයවැය · Budget'], ['var', 'අයවැය සහ සත්‍ය · Budget vs actual']];
-  app.innerHTML = `<header class="top"><div class="bar"><h1>Salgado</h1><div class="who"><span>${esc(S.me.name)} · ${KIND[S.me.kind] || ''}${S.me.place ? ' · ' + esc(S.me.place) : ''}</span><button class="btn sm" data-act="reload" title="Refresh">↻</button><button class="btn sm" data-act="signout">Sign out</button></div></div>
+  app.innerHTML = `<header class="top"><div class="bar"><h1>SB Planner</h1><div class="who"><span>${esc(S.me.name)} · ${KIND[S.me.kind] || ''}${S.me.place ? ' · ' + esc(S.me.place) : ''}</span><button class="btn sm" data-act="reload" title="Refresh">↻</button><button class="btn sm" data-act="signout">Sign out</button></div></div>
     <nav class="tabs">${tabs.map(([k, l]) => `<button class="${S.view === k ? 'on' : ''}" data-act="view" data-v="${k}">${l}</button>`).join('')}</nav></header>
     <main>${S.view === 'tasks' ? tasksHtml() : pageHtml(S.view)}</main>`;
 }
@@ -153,7 +153,7 @@ function pageHtml(kind) {
   return `<div class="card"><iframe class="page" sandbox="allow-same-origin allow-modals" srcdoc="${esc(doc)}" title="${esc(p.title || '')}"></iframe><p class="note">ප්‍රකාශ කළේ · Published ${fmt(p.published_at)}. <button class="btn sm" data-act="print">Print</button></p></div>`;
 }
 function loginHtml() {
-  return `<div class="login"><div class="card"><h1>Salgado</h1><p class="note">ශාඛා / කලාප කළමනාකරුවන් සඳහා · For branch and regional managers. Use the login name and password from the operations head.</p>
+  return `<div class="login"><div class="card"><h1>SB Planner</h1><p class="note">ශාඛා / කලාප කළමනාකරුවන් සඳහා · For branch and regional managers. Use the login name and password from the operations head.</p>
     <form id="login-form"><label>Login name · පිවිසුම් නම<input class="txt" id="lg-user" autocomplete="username" autocapitalize="none"></label><label>Password · මුරපදය<input class="txt" type="password" id="lg-pass" autocomplete="current-password"></label>
     <p class="note" id="lg-err" style="color:var(--red)"></p><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn primary" type="submit">Sign in · ඇතුළු වන්න</button><button class="btn" type="button" data-act="forgot">Forgot password?</button></div></form></div></div>`;
 }

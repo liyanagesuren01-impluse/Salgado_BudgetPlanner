@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Salgado Task Manager</title>
+<title>SB Task Manager</title>
 <script src="config.js" onerror="void 0"></script>
 <style>
 :root {
@@ -129,7 +129,7 @@ a.btn.home { background: var(--accent); color: #fff; border-color: var(--accent)
 <script>
 'use strict';
 // =====================================================================
-// Salgado Task Manager · same login and database as the Budget Planner.
+// SB Task Manager · same login and database as the Budget Planner.
 // Tasks are kept in their own tables (tm_tasks, tm_log); every change goes through checked server
 // functions (task-manager-setup.sql), so the rules below on the screen are only for convenience.
 // =====================================================================
@@ -275,6 +275,7 @@ async function load(quiet) {
     if (!S.branches.length) {
       try { const c = await API.get('kv?select=value&key=eq.config'); const v = c && c[0] && c[0].value; if (v) { S.branches = (v.units || []).map(u => ({ id: u.id, name: u.name, regionId: u.regionId })); S.regions = v.regions || []; } } catch (e) { /* branch list optional */ }
     }
+    S.tasks.forEach(t => { const b = S.branches.find(x => x.id === t.branch_id); if (b) t.branch_name = b.name; }); // always the branch's current name
     S.loaded = true; S.err = null;
     if (!S.seenDone) { S.seenDone = true; try { const p = await API.rpc('tm_mark_seen'); S.prevSeen = p || new Date(Date.now() - 7 * 864e5).toISOString(); } catch (e) { /* counter not set up yet */ } fromLink(); }
   } catch (e) { S.err = e.message; if (!quiet) toast(e.message, true); }
@@ -328,12 +329,12 @@ const counts = L => { const c = { overdue: 0, today: 0, soon: 0, later: 0, pendi
 function render() {
   const app = $('#app');
   if (!Auth.get()) { app.innerHTML = loginHtml(); return; }
-  if (!S.loaded) { app.innerHTML = `<div class="login"><div class="card"><h1>Salgado Task Manager</h1><p class="note">${S.err ? esc(S.err) : 'Loading…'}</p>${S.err ? '<div class="btns"><button class="btn" data-act="reload">Try again</button><button class="btn" data-act="signout">Sign out</button></div>' : ''}</div></div>`; return; }
-  if (!S.role) { app.innerHTML = `<div class="login"><div class="card"><h1>Salgado Task Manager</h1><p>${esc(S.me)} has no role in the planner yet. Ask the super admin to add you under Settings › Users.</p><button class="btn" data-act="signout">Sign out</button></div></div>`; return; }
+  if (!S.loaded) { app.innerHTML = `<div class="login"><div class="card"><h1>SB Task Manager</h1><p class="note">${S.err ? esc(S.err) : 'Loading…'}</p>${S.err ? '<div class="btns"><button class="btn" data-act="reload">Try again</button><button class="btn" data-act="signout">Sign out</button></div>' : ''}</div></div>`; return; }
+  if (!S.role) { app.innerHTML = `<div class="login"><div class="card"><h1>SB Task Manager</h1><p>${esc(S.me)} has no role in the planner yet. Ask the super admin to add you under Settings › Users.</p><button class="btn" data-act="signout">Sign out</button></div></div>`; return; }
   const appr = S.tasks.filter(t => t.status === 'pending_approval' && t.created_by === S.me).length;
   const tabs = [['home', 'My tasks'], ...(isMgr() ? [['dash', 'Dashboard'], ['list', 'All tasks'], ['ho', 'Head office'], ['br', 'Branches']] : [['list', 'Search']]), ['cal', 'Calendar'], ...(isMgr() ? [['new', '+ Assign task'], ['appr', 'Pending approval'], ['bp', 'Branch people']] : []), ['done', 'Completed'], ...(isAdmin() ? [['cfg', 'Settings']] : [])];
   if (!tabs.some(t => t[0] === S.view)) S.view = 'home';
-  app.innerHTML = `<header class="top"><div class="bar"><a class="btn home" href="index.html" title="Back to the Budget planner">⌂ ← Budget planner</a><h1>Salgado Task Manager</h1><div class="who"><span>${esc(personName(S.me))} · ${esc(ROLE_NAME[S.role] || S.role)}</span><button class="btn sm" data-act="reload" title="Refresh">↻</button><button class="btn sm" data-act="signout">Sign out</button></div></div>
+  app.innerHTML = `<header class="top"><div class="bar"><a class="btn home" href="index.html" title="Back to the Budget planner">⌂ ← Budget planner</a><h1>SB Task Manager</h1><div class="who"><span>${esc(personName(S.me))} · ${esc(ROLE_NAME[S.role] || S.role)}</span><button class="btn sm" data-act="reload" title="Refresh">↻</button><button class="btn sm" data-act="signout">Sign out</button></div></div>
     <nav class="tabs">${tabs.map(([k, l]) => `<button class="${S.view === k ? 'on' : ''}" data-act="view" data-v="${k}">${l}${k === 'appr' && appr ? `<span class="badge">${appr}</span>` : ''}${k === 'home' && myCount() ? `<span class="badge red">${myCount()}</span>` : ''}</button>`).join('')}</nav></header>
     <main>${summaryStrip()}${viewHtml()}</main>`;
 }
@@ -502,7 +503,7 @@ const waLink = (num, text) => { let n = String(num).replace(/[^\d]/g, ''); if (/
 function waTaskText(ts, who) {
   const line = t => `• ${t.title_si || t.title}\n   අවසන් දිනය (Deadline): ${fmt(t.due_date)}${bucket(t) === 'overdue' ? ` — දින ${-days(today(), t.due_date)}ක් ප්‍රමාදයි (overdue)` : bucket(t) === 'today' ? ' — අද (today)' : ''}`;
   const br = ts[0] ? (ts[0].branch_name || branchName(ts[0].branch_id)) : '';
-  return `*SALGADO – කළ යුතු වැඩ (Tasks)*\n${who ? who + ' · ' : ''}${br}\n${today() ? fmt(today()) : ''}\n\n${ts.map(line).join('\n')}\n\nකරුණාකර නියමිත දිනට පෙර සම්පූර්ණ කර මෙහෙයුම් ප්‍රධානියාට දන්වන්න.\n(Please complete these and inform the Operations Head.)`;
+  return `*SB – කළ යුතු වැඩ (Tasks)*\n${who ? who + ' · ' : ''}${br}\n${today() ? fmt(today()) : ''}\n\n${ts.map(line).join('\n')}\n\nකරුණාකර නියමිත දිනට පෙර සම්පූර්ණ කර මෙහෙයුම් ප්‍රධානියාට දන්වන්න.\n(Please complete these and inform the Operations Head.)`;
 }
 // One message per WhatsApp number, with every open task of the branch linked to that number.
 function branchWaBtns(bid) {
@@ -511,7 +512,7 @@ function branchWaBtns(bid) {
   return (nums.length ? waTickBtns() : '') + nums.map(n => { const L = open.filter(t => t.wa.includes(n)).sort((a, b) => a.due_date.localeCompare(b.due_date)), P = waPick(L); return `<a class="btn sm primary" target="_blank" rel="noopener" href="${waLink(n, waTaskText(P))}">${S.wsel.size && P.length < L.length ? `WhatsApp ${P.length} ticked to ${esc(n)}` : `WhatsApp list to ${esc(n)}`}</a>`; }).join(' ');
 }
 // Head office: one message with the person's open tasks, or with the tasks waiting for their approval.
-const hoText = (ts, who, head, foot) => `*SALGADO – ${head}*\n${who} · ${fmt(today())}\n\n${ts.map(t => `• ${t.title}${t.branch_name ? ' (' + t.branch_name + ')' : ''}\n   Deadline: ${fmt(t.due_date)}${bucket(t) === 'overdue' ? ` — ${-days(today(), t.due_date)} day(s) overdue` : bucket(t) === 'today' ? ' — today' : ''}`).join('\n')}\n\n${foot}`;
+const hoText = (ts, who, head, foot) => `*SB – ${head}*\n${who} · ${fmt(today())}\n\n${ts.map(t => `• ${t.title}${t.branch_name ? ' (' + t.branch_name + ')' : ''}\n   Deadline: ${fmt(t.due_date)}${bucket(t) === 'overdue' ? ` — ${-days(today(), t.due_date)} day(s) overdue` : bucket(t) === 'today' ? ' — today' : ''}`).join('\n')}\n\n${foot}`;
 // Ticked tasks: if any are ticked, the WhatsApp message carries only those; otherwise all open tasks.
 const waPick = L => { const T = L.filter(t => S.wsel.has(t.id)); return T.length ? T : L; };
 const waLabel = (L, all, who) => S.wsel.size && L.length < all ? `WhatsApp the ${L.length} ticked task${L.length === 1 ? '' : 's'}${who ? ' to ' + esc(who) : ''}` : `WhatsApp all ${L.length} open task${L.length === 1 ? '' : 's'}${who ? ' to ' + esc(who) : ''}`;
@@ -542,7 +543,7 @@ function personWaBtn(id, short) {
 function gcalLink(t) {
   const d = t.due_date.replace(/-/g, ''), d2 = addDays(t.due_date, 1).replace(/-/g, '');
   const det = `Responsible: ${respName(t)}\nStart: ${fmt(t.start_date)}\nDeadline: ${fmt(t.due_date)}\nStatus: ${STATUS[t.status]}\nSource: ${t.source === 'budget' ? 'Budget' : 'General'}${t.parent_id && byId(t.parent_id) ? '\nPart of: ' + byId(t.parent_id).title : ''}\n${location.href.split('#')[0]}`;
-  return `https://calendar.google.com/calendar/render?action=TEMPLATE&text=${encodeURIComponent('Salgado: ' + t.title + ' (' + respName(t) + ')')}&dates=${d}/${d2}&details=${encodeURIComponent(det)}`;
+  return `https://calendar.google.com/calendar/render?action=TEMPLATE&text=${encodeURIComponent('SB: ' + t.title + ' (' + respName(t) + ')')}&dates=${d}/${d2}&details=${encodeURIComponent(det)}`;
 }
 
 // ---------- Calendar ----------
@@ -590,7 +591,7 @@ function newHtml() {
     ${d.source === 'budget' ? `<div class="budnote"><b>Budget task</b><span>${esc([d.src.unit ? branchName(d.src.unit) : 'Group', d.src.ym ? fmt(d.src.ym + '-01').replace(/^1 /, '') : ''].filter(Boolean).join(' · '))}</span><span class="note">Shows in the planner under Tasks &amp; Actions and in the budget print.</span><button class="btn sm" data-act="draftgen">Make it a general task</button></div>` : ''}
     <div class="form" style="margin-top:8px">
       ${d.source === 'budget' ? `<label class="fld wide"><span>Budget item (which part of the budget it is about)</span><input class="txt" list="tm-bitems" data-ch="d" data-k="item" value="${esc(d.item || '')}" placeholder="e.g. Sales · Cakes, Production staff, Capex"><datalist id="tm-bitems">${BUDGET_ITEMS.map(x => `<option value="${esc(x)}">`).join('')}</datalist></label>` : ''}
-      <label class="fld wide"><span>Task</span><input class="txt" data-ch="d" data-k="title" value="${esc(d.title)}" placeholder="e.g. Open new Salgado outlet"></label>
+      <label class="fld wide"><span>Task</span><input class="txt" data-ch="d" data-k="title" value="${esc(d.title)}" placeholder="e.g. Open a new outlet"></label>
       <label class="fld"><span>Responsible person or branch</span>${respSelect('', d.resp, { attrs: 'data-ch="d" data-k="resp"' })}</label>
       <label class="fld"><span>Start</span><input type="date" class="txt" data-ch="d" data-k="start" value="${esc(d.start)}"></label>
       <label class="fld"><span>Deadline</span><input type="date" class="txt" data-ch="d" data-k="due" value="${esc(d.due)}"></label>
@@ -787,7 +788,7 @@ document.addEventListener('submit', async e => {
   try { await Auth.login($('#lg-user').value, $('#lg-pass').value); S.loaded = false; render(); load(); } catch (x) { err.textContent = x.message === 'Invalid login credentials' ? 'Wrong login name or password.' : x.message; }
 });
 function loginHtml() {
-  return `<div class="login"><div class="card"><h1>Salgado Task Manager</h1><p class="note">Sign in with the same login name and password as the Budget planner.</p>
+  return `<div class="login"><div class="card"><h1>SB Task Manager</h1><p class="note">Sign in with the same login name and password as the Budget planner.</p>
     <form id="login-form"><label>Login name<input class="txt" id="lg-user" autocomplete="username" autocapitalize="none"></label><label>Password<input class="txt" type="password" id="lg-pass" autocomplete="current-password"></label>
     <p class="note" id="lg-err" style="color:var(--red)"></p><button class="btn primary" type="submit">Sign in</button></form></div></div>`;
 }

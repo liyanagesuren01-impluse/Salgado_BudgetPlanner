@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Salgado Budget Planner</title><style>
+<title>SB Planner</title><style>
 :root {
   --brown: #5c3317; --dbrown: #4a2c17; --green: #0b5d3b; --shadeA: #fbf6ec; --shadeB: #edf5ee;
   --bg: #f3f4f1; --surface: #ffffff; --surface-2: #eceee9; --ink: #16201d; --muted: #5b6662;
@@ -291,7 +291,7 @@ section[id^="ovs"] { scroll-margin-top: 150px; }
 </style><script src="config.js"></script></head><body><div id="app"></div><script>
 'use strict';
 /* =====================================================================
-   Salgado Budget Planner · core: settings, storage and the P&L engine
+   SB Planner · core: settings, storage and the P&L engine
    ===================================================================== */
 
 // ---------- Connection settings: filled in when the planner is hosted (Supabase) ----------
@@ -520,7 +520,7 @@ function defaultCats() {
   return [
     ['bakery', 'Bakery items', 'bakery'], ['bread', 'Bread', 'bakery', true], ['cakes', 'Cakes', 'cakes'], ['short', 'Short eats', 'short'], ['hotkitchen', 'Hot kitchen (rice, kottu)', 'hot'],
     ['rice', 'Rice & curry', 'rice'], ['roti', 'Roti & hoppers', 'roti'], ['tea', 'Tea', 'tea'], ['juice', 'Fruit juice & desserts', 'juice'], ['biscuits', 'Biscuits & cookies', 'biscuits'],
-    ['buysell', 'Buying & selling (resale)', ''], ['delivery', 'PickMe / Uber orders', ''], ['transfer', 'Items from Salgado bakeries', ''],
+    ['buysell', 'Buying & selling (resale)', ''], ['delivery', 'PickMe / Uber orders', ''], ['transfer', 'Items from group bakeries', ''],
   ].map(([id, name, section, exempt]) => ({ id, name, section, kind: 'bakery', vatExempt: !!exempt, inputVat: 40 })).concat(defaultRestCats());
 }
 function defaultRestCats() {
@@ -611,10 +611,10 @@ function scopeUnits(scope) {
 function scopeName(scope) {
   if (scope.kind === 'unit') { const u = unitById(scope.id); return u ? u.name : '—'; }
   if (scope.kind === 'region') { const r = regionById(scope.id); return r ? `${r.name} (overall)` : '—'; }
-  return scope.id === 'rest' ? 'Salgado Group (restaurants)' : scope.id === 'bake' ? 'Salgado Group (bakers)' : 'Salgado Group (all)';
+  return scope.id === 'rest' ? 'SB Group (restaurants)' : scope.id === 'bake' ? 'SB Group (bakers)' : 'SB Group (all)';
 }
 // The regions in a view: a sub-group (bakers / restaurants) keeps only its own kind.
-const GROUPS = [[null, 'Salgado Group (all)'], ['bake', 'Salgado Group (bakers)'], ['rest', 'Salgado Group (restaurants)']];
+const GROUPS = [[null, 'SB Group (all)'], ['bake', 'SB Group (bakers)'], ['rest', 'SB Group (restaurants)']];
 function scopeRegions(scope) {
   const c = CFG(); if (scope.kind === 'unit') { const u = unitById(scope.id); return u ? [regionById(u.regionId)].filter(Boolean) : []; }
   if (scope.kind === 'region') return [regionById(scope.id)].filter(Boolean);
@@ -1406,7 +1406,7 @@ const XLSX = (() => {
 })();
 'use strict';
 /* =====================================================================
-   Salgado Budget Planner · shell, menu, header, PIN, overview, planner, decisions
+   SB Planner · shell, menu, header, PIN, overview, planner, decisions
    ===================================================================== */
 const ui = {
   scope: { kind: 'group' }, tab: 'overview', ym: null, setup: null, menu: false, unlockUntil: 0, staffView: false,
@@ -1582,7 +1582,7 @@ window.addEventListener('scroll', () => stickyHeads(), { passive: true });
 window.addEventListener('resize', () => stickyHeads());
 
 function noRoleHtml() {
-  return `<div class="login"><div class="card"><h1>Salgado Budget Planner</h1><p>You're signed in as <b>${esc(Store.session.user)}</b>, but this account has no role yet, so it can't see any figures.</p>
+  return `<div class="login"><div class="card"><h1>SB Planner</h1><p>You're signed in as <b>${esc(Store.session.user)}</b>, but this account has no role yet, so it can't see any figures.</p>
     <p class="note">Ask a director to add you under Set-up › Users, then sign in again.</p><div class="btns"><button class="btn" data-act="signout">Sign out</button></div></div></div>`;
 }
 function loginHtml() {
@@ -1592,7 +1592,7 @@ function loginHtml() {
   if (ui.forgot) return `<div class="login"><div class="card"><h1>Forgot password</h1><p class="note">Enter your login name or email address. A login name (no email) sends a request to the super admin, who sets a new password and tells you. An email address gets a link to set a new password, if emails are set up for it.</p>
     <form id="forgot-form"><label>Login name or email<input class="txt" id="fg-email" autocomplete="username" autocapitalize="off" spellcheck="false" value="${esc(ui.forgotEmail || '')}"></label>
     <p class="note" id="fg-msg"></p><div class="btns"><button class="btn primary" type="submit">Continue</button><button class="btn" type="button" data-act="forgot-back">Back to sign in</button></div></form></div></div>`;
-  return `<div class="login"><div class="card"><h1>Salgado Budget Planner</h1><p class="note">Sign in with your own email address (or login name) and password.</p>
+  return `<div class="login"><div class="card"><h1>SB Planner</h1><p class="note">Sign in with your own email address (or login name) and password.</p>
     <form id="login-form"><label>Email or login name<input class="txt" id="lg-user" autocomplete="username" autocapitalize="off" spellcheck="false"></label>
     <label>Password<input class="txt" type="password" id="lg-pass" autocomplete="current-password"></label>
     <p class="note" id="lg-err" style="color:var(--bad)"></p><div class="btns"><button class="btn primary" type="submit">Sign in</button><button class="btn linkbtn" type="button" data-act="forgot">Forgot password?</button></div></form></div></div>`;
@@ -1602,7 +1602,7 @@ function headerHtml() {
   const ms = selectableMonths(), sync = Store.mode === 'local' ? '<span class="pill warn" title="Data is saved in this browser only. Host the planner to share it.">Demo mode · this computer only</span>'
     : syncHtml();
   const title = ui.setup ? 'Set-up · ' + (SETUP.find(s => s[0] === ui.setup) || ['', ''])[1] : scopeName(ui.scope);
-  return `<header class="top"><div class="bar"><h1>Salgado Budget Planner</h1>
+  return `<header class="top"><div class="bar"><h1>SB Planner</h1>
     <button class="menu-btn" data-act="menu" aria-expanded="${ui.menu}">☰ ${esc(title)} ▾</button>
     ${ui.setup ? '<button class="btn" data-act="leave-setup">← Back to the planner</button>' : `<label class="note">Month <select id="hdr-ym" data-ch="ym">${ms.map(m => `<option value="${m}"${m === ui.ym ? ' selected' : ''}>${monthLabel(m)}</option>`).join('')}</select></label>`}
     <span class="sync">${sync}${TM_ON() ? `<a class="btn sm tmbtn" href="tasks.html" title="${esc(tmBadgeTitle())}">Task Manager${tmBadgeHtml()}</a>` : ''}<button class="btn sm" data-act="undo" ${Undo.size() ? '' : 'disabled'} title="${esc(Undo.label())}">↶ Undo</button>${canSeePay() ? `<button class="btn sm${payOn() ? ' warnbtn' : ''}" data-act="showpay" title="Branch manager and regional manager salaries shown separately on your screen only (never in prints or Excel); switches off by itself after 30 minutes">${payOn() ? '👁 Manager pay shown · hide' : '👁 Show manager pay'}</button>` : ''}${online() ? `<span class="pill who" title="Signed in as ${esc((Store.session || {}).user || '')}">${esc(((Store.session || {}).name || '').trim() || ((Store.session || {}).user || '').replace('@' + LOGIN_DOMAIN, ''))} · ${esc(ROLE_NAME[myRole()] || 'No role')}</span><button class="btn sm" data-act="signout">Sign out</button>` : `<button class="lockbtn${isOps() ? ' open' : ''}" data-act="${isOps() ? 'lock' : 'unlock'}">${isOps() ? `🔓 ${ui.role === 'director' ? 'Director' : 'Operations head'} · lock now` : '🔒 Locked'}</button>`}</span></div>
@@ -2085,9 +2085,9 @@ async function tmTick(force = true) {
   if (TM.sig() !== before) Store.onChange('remote');
 }
 const tmName = e => { const p = TM.people.find(x => (x.email || '').toLowerCase() === (e || '').toLowerCase()); return p ? p.name : (e || '').split('@')[0]; };
-const tmResp = r => r.assign_type === 'branch' ? `${r.branch_name || (unitById(r.branch_id) || {}).name || 'Branch'} (branch)` : tmName(r.assignee);
+const tmResp = r => r.assign_type === 'branch' ? `${(unitById(r.branch_id) || {}).name || r.branch_name || 'Branch'} (branch)` : tmName(r.assignee);
 const tmUnit = r => r.branch_id || (r.src || {}).unit || '';
-const tmWhere = r => { const u = tmUnit(r); return r.branch_name || (unitById(u) || {}).name || (u ? u : 'Group'); };
+const tmWhere = r => { const u = tmUnit(r); return (unitById(u) || {}).name || r.branch_name || (u ? u : 'Group'); };
 function tmBucket(r) {
   if (r.status === 'completed') return 'done'; if (r.status === 'pending_approval') return 'pending';
   const d = Math.round((new Date(r.due_date + 'T00:00:00') - new Date(todayStr() + 'T00:00:00')) / 864e5);
@@ -2139,7 +2139,7 @@ async function tmOldClear() {
   const ks = tmOldKeys(); if (!ks.length) return;
   if (!await askConfirm(`Remove the ${Store.keys('task:').length} old planner task(s) and ${Store.keys('dec:').length} decision note(s)? A copy downloads first.`)) return;
   const el = document.createElement('a'); el.href = URL.createObjectURL(new Blob([JSON.stringify({ app: 'salgado-planner-old-tasks', at: new Date().toISOString(), data: Object.fromEntries(ks.map(k => [k, Store.get(k)])) }, null, 1)], { type: 'application/json' }));
-  el.download = `salgado-old-tasks-${todayStr()}.json`; document.body.appendChild(el); el.click(); el.remove();
+  el.download = `sb-planner-old-tasks-${todayStr()}.json`; document.body.appendChild(el); el.click(); el.remove();
   for (const k of ks) await Store.del(k);
   toast('Old tasks removed. The copy is in your downloads.'); render();
 }
@@ -2298,7 +2298,7 @@ function newEventCard() {
 }
 'use strict';
 /* =====================================================================
-   Salgado Budget Planner · budgets, actuals, variance, what-if, printing
+   SB Planner · budgets, actuals, variance, what-if, printing
    ===================================================================== */
 const wiMonths = which => which === 'wiA' ? [entryMonth()] : perMonths('wi');
 const wiLabel = which => which === 'wiA' ? monthLabel(entryMonth()) : perLabel('wi');
@@ -2726,7 +2726,7 @@ function printDocs(docs) {
 function printBudget() {
   const b = currentBudget(), sc = ui.scope, ms = perMonths('bud'), kindOf = m => b && b.months.includes(m) ? 'budget' : 'plan';
   const parts = []; for (let i = 0; i < ms.length; i += 6) parts.push([i, Math.min(ms.length, i + 6)]);
-  const doc = s => { const Ls = ms.map(m => scopeL(s, m, kindOf(m))); return { title: `${b ? b.name : 'Plan (not approved)'} · ${scopeName(s)}`, meta: `Salgado Group · ${perLabel('bud')}`, html: parts.map(part => monthlyTable(Ls, sumL(Ls.filter(Boolean)), { staff: true, rest: scopeAllRest(s), part, months: ms })).join('<div style="height:10px"></div>') + budgetTasksHtml(s, ms) }; };
+  const doc = s => { const Ls = ms.map(m => scopeL(s, m, kindOf(m))); return { title: `${b ? b.name : 'Plan (not approved)'} · ${scopeName(s)}`, meta: `SB Group · ${perLabel('bud')}`, html: parts.map(part => monthlyTable(Ls, sumL(Ls.filter(Boolean)), { staff: true, rest: scopeAllRest(s), part, months: ms })).join('<div style="height:10px"></div>') + budgetTasksHtml(s, ms) }; };
   const docs = [doc(sc)];
   const wi = whatIfCard(m => b && b.months.includes(m) ? 'budget' : 'plan', 'wiB'); if (wi) docs.push({ title: `What-if scenario · ${scopeName(sc)}`, meta: `${perLabel('wi')} · ${whatIfText(ui.wiB)}`, html: wi });
   if (sc.kind !== 'unit') scopeUnits(sc).forEach(u => docs.push(doc({ kind: 'unit', id: u.id })));
@@ -2916,7 +2916,7 @@ VIEWS.ranking = {
 };
 'use strict';
 /* =====================================================================
-   Salgado Budget Planner · set-up screens
+   SB Planner · set-up screens
    ===================================================================== */
 function lockBar(base) {
   const ok = base ? isBaseEd() : isUnlocked();
@@ -3356,7 +3356,7 @@ function doExport0(kind) {
   const v = VIEWS[ui.tab] || {}, title = `${tabName()} · ${scopeName(ui.scope)}`;
   if (kind === 'xlsx') {
     const sheets = v.sheets ? v.sheets() : domSheets();
-    sheets.unshift({ name: 'About', rows: [[{ v: 'Salgado Budget Planner', bold: true }], ['Report', tabName()], ['Showing', scopeName(ui.scope)], ['Period', periodText()], ['Downloaded', fmtDate(todayStr())], ...((ui.tab === 'budgets' && whatIfActive(ui.wiB)) || (ui.tab === 'actuals' && whatIfActive(ui.wiA)) ? [['What-if months', ui.tab === 'actuals' ? monthLabel(entryMonth()) : perLabel('wi')], ['What-if', whatIfText(ui.tab === 'budgets' ? ui.wiB : ui.wiA)]] : [])], widths: [16, 60] });
+    sheets.unshift({ name: 'About', rows: [[{ v: 'SB Planner', bold: true }], ['Report', tabName()], ['Showing', scopeName(ui.scope)], ['Period', periodText()], ['Downloaded', fmtDate(todayStr())], ...((ui.tab === 'budgets' && whatIfActive(ui.wiB)) || (ui.tab === 'actuals' && whatIfActive(ui.wiA)) ? [['What-if months', ui.tab === 'actuals' ? monthLabel(entryMonth()) : perLabel('wi')], ['What-if', whatIfText(ui.tab === 'budgets' ? ui.wiB : ui.wiA)]] : [])], widths: [16, 60] });
     XLSX.download(`${tabName()} - ${scopeName(ui.scope)} - ${periodText()}`, sheets); toast('Excel file downloaded.'); return;
   }
   if (ui.tab === 'overview') return ovPdf();
@@ -3407,7 +3407,7 @@ function incBalMiss(u, ym) { const v = ((Store.get(`act:${u.id}:m:${ym}`) || {})
 
 // ---------- Who takes part ----------
 // Every production unit and small kitchen of a branch (a restaurant's kitchen as one unit, with its chef), and every
-// branch / outlet's sales team. Franchises are left out: their staff are not on the Salgado payroll.
+// branch / outlet's sales team. Franchises are left out: their staff are not on the group payroll.
 const incEligible = u => u.type !== 'franchise';
 const incGroups = (u, key) => isRest(u) ? Object.keys(prodCostsBase(u)) : [key];
 function incDepts(scope, ym) {
@@ -4159,7 +4159,7 @@ const SIP = {
 const presMoney = v => v == null || !isFinite(v) ? '—' : 'Rs ' + full(v);
 const presMonth = ym => new Date(+ym.slice(0, 4), +ym.slice(5, 7) - 1, 1).toLocaleString('en-GB', { month: 'long', year: 'numeric' });
 function presSheet({ si, brand, title, sub, kv, html, foot }) {
-  return `<div class="pres${si ? ' si' : ''}"><div class="pres-top"><div class="pres-brand">SALGADO</div><div class="pres-t" style="font-size:${si ? 27 : 30}px">${esc(title)}</div><div class="pres-sub">${sub}</div></div>
+  return `<div class="pres${si ? ' si' : ''}"><div class="pres-top"><div class="pres-brand">SB PLANNER</div><div class="pres-t" style="font-size:${si ? 27 : 30}px">${esc(title)}</div><div class="pres-sub">${sub}</div></div>
     ${kv && kv.length ? `<table class="pres-tab pres-kv">${kv.map(([k, v, big]) => `<tr><td style="text-align:left;width:52%">${k}</td><td style="text-align:right"${big ? ' class="pres-big"' : ''}><b>${v}</b></td></tr>`).join('')}</table>` : ''}
     ${html || ''}${foot ? `<div class="pres-foot">${foot}</div>` : ''}</div>`;
 }
@@ -4526,7 +4526,7 @@ function incPersonDoc(o, ym) {
       <tr><td colspan="7">${accSeg(r)}</td></tr>`
     : `<tr><td>${esc(r.u.name)}</td><td>${money(r.F.sales)}</td><td>${money(r.max)}</td><td>${p2(r.F.rmA)}<br><small>target ${p2(r.F.rmB)} (${r.F.rmPts != null ? (r.F.rmPts >= 0 ? '+' : '−') + Math.abs(r.F.rmPts).toFixed(2) + ' pts' : '—'})</small></td><td>${money(r.rmPart)}</td><td>${assDone(r.ass) ? INC_RATE[r.ass.r.buy] + (r.ass.adj ? ' (adjusted)' : '') : 'Not assessed yet'}<br><small>${money(r.buyPart)}</small></td><td><b>${r.belowMin ? 'Nil' : money(r.earned)}</b></td></tr>
       <tr><td colspan="7">${segBar([[STO_W.rm, r.belowMin ? false : r.rmMult == null ? null : r.rmMult === 100 ? true : r.rmMult > 0 ? null : false, 'RM usage'], [STO_W.buy, r.belowMin ? false : r.buyMult == null ? null : r.buyMult >= 75, 'Purchasing']])}</td></tr>`).join('');
-  return `<div class="pres"><div class="pres-top"><div class="pres-brand">SALGADO</div><div class="pres-t">${isA ? 'HEAD OFFICE ACCOUNTANT · ACTUAL INCENTIVE' : 'BRANCH ACCOUNTANT INCENTIVE'}</div>
+  return `<div class="pres"><div class="pres-top"><div class="pres-brand">SB PLANNER</div><div class="pres-t">${isA ? 'HEAD OFFICE ACCOUNTANT · ACTUAL INCENTIVE' : 'BRANCH ACCOUNTANT INCENTIVE'}</div>
     <div class="pres-sub">${esc(o.p.name)} · ${new Date(+ym.slice(0, 4), +ym.slice(5, 7) - 1, 1).toLocaleString('en-GB', { month: 'long', year: 'numeric' })}</div></div>
     <div class="pres-k"><div><span>Branches</span><b>${o.rows.length}</b></div><div><span>Maximum possible</span><b>${money(o.max)}</b></div><div><span>Earned</span><b>${money(o.earned)}</b></div><div><span>${o.appr ? INC_ST[o.appr.status][0] : 'Payable'}</span><b>${o.appr ? money(o.appr.snap.pay) : o.payable != null ? money(o.payable) : '—'}</b>${isA ? `<small>${o.repDone ? (o.release ? 'reporting by the 5th met' : 'not qualified: reporting not in by the 5th') : 'reporting not checked'}</small>` : ''}</div></div>
     <table class="pres-tab" style="margin-top:14px"><thead><tr><th>Branch</th><th>Sales</th><th>Maximum</th>${isA ? '<th>Raw material to sales ⅓</th><th>Overheads to sales ⅓</th><th>Creditors ÷ stock ⅓</th>' : '<th>RM usage</th><th>RM part 75%</th><th>Purchasing 25%</th>'}<th>Earned</th></tr></thead><tbody>${rows}</tbody></table>
@@ -5823,7 +5823,7 @@ function ovPresent() {
   OVP.on = true; OVP.i = 0; OVP.deck = deck;
   let host = $('#ovpres'); if (!host) { host = document.createElement('div'); host.id = 'ovpres'; document.body.appendChild(host); }
   host.style.display = 'flex';
-  host.innerHTML = `<div class="ovp-bar"><span class="ovp-brand">SALGADO</span><span class="ovp-t"></span><span class="ovp-n"></span></div><div class="ovp-stage"><div class="ovp-body"></div></div>
+  host.innerHTML = `<div class="ovp-bar"><span class="ovp-brand">SB PLANNER</span><span class="ovp-t"></span><span class="ovp-n"></span></div><div class="ovp-stage"><div class="ovp-body"></div></div>
     <div class="ovp-foot"><button class="btn" data-ovp="prev">← Previous</button><span class="note">Arrow keys or space to move · Esc to leave · manager pay never shown</span><button class="btn" data-ovp="next">Next →</button><button class="btn" data-ovp="exit">✕ Close</button></div>`;
   host.onclick = e => { const b = e.target.closest('[data-ovp]'); if (b) { const k = b.dataset.ovp; if (k === 'exit') ovPresentEnd(); else ovGo(OVP.i + (k === 'next' ? 1 : -1)); } };
   document.addEventListener('keydown', ovKey);
@@ -5943,7 +5943,7 @@ async function sampleData(pinHash) {
 function sampleHeads(t) { const heads = [{ id: 'h1', n: 'Back office staff' }, { id: 'h2', n: 'Compliance' }, { id: 'h3', n: 'Head office' }], rc = { h1: Math.round(num(t.bo)), h2: Math.round(num(t.comp)), h3: Math.round(num(t.ho)) }; return { heads, rc, oreg: rc.h1 + rc.h2 + rc.h3 }; }
 'use strict';
 /* =====================================================================
-   Salgado Budget Planner · events, actions and start-up
+   SB Planner · events, actions and start-up
    ===================================================================== */
 function setPath(o, path, v) { const ks = path.split('.'); let t = o; ks.slice(0, -1).forEach((k, i) => { if (t[k] == null) t[k] = /^\d+$/.test(ks[i + 1]) ? [] : {}; t = t[k]; }); const last = ks[ks.length - 1]; if (v === undefined) delete t[last]; else t[last] = v; }
 function getPath(o, path) { return path.split('.').reduce((a, k) => (a == null ? a : a[k]), o); }
@@ -6117,8 +6117,8 @@ document.addEventListener('click', async e => {
       if (n1.length < 4 || n1 !== n2) return toast('The new PIN must be at least 4 characters and match.');
       const h = await sha256(PIN_SALT + n1); await saveCfg(c => { c.pinHash = h; }); toast('PIN changed.'); return go();
     }
-    case 'backup': { const blob = new Blob([JSON.stringify({ app: 'salgado-planner', at: new Date().toISOString(), data: Object.fromEntries(Object.entries(Store.data).filter(([k]) => !k.startsWith('bak:'))) }, null, 1)], { type: 'application/json' }); const url = URL.createObjectURL(blob); const el = document.createElement('a'); el.href = url; el.download = `salgado-planner-backup-${todayStr()}.json`; document.body.appendChild(el); el.click(); el.remove(); setTimeout(() => URL.revokeObjectURL(url), 2000); return; }
-    case 'dl-old': { const b = Store.get('bak:v8'); if (!b) return toast('No old copy kept.'); const blob = new Blob([JSON.stringify({ app: 'salgado-planner', at: b.at, data: b.data })], { type: 'application/json' }); const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'salgado-planner-before-v9.json'; a.click(); return; }
+    case 'backup': { const blob = new Blob([JSON.stringify({ app: 'salgado-planner', at: new Date().toISOString(), data: Object.fromEntries(Object.entries(Store.data).filter(([k]) => !k.startsWith('bak:'))) }, null, 1)], { type: 'application/json' }); const url = URL.createObjectURL(blob); const el = document.createElement('a'); el.href = url; el.download = `sb-planner-backup-${todayStr()}.json`; document.body.appendChild(el); el.click(); el.remove(); setTimeout(() => URL.revokeObjectURL(url), 2000); return; }
+    case 'dl-old': { const b = Store.get('bak:v8'); if (!b) return toast('No old copy kept.'); const blob = new Blob([JSON.stringify({ app: 'salgado-planner', at: b.at, data: b.data })], { type: 'application/json' }); const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'sb-planner-before-v9.json'; a.click(); return; }
     case 'lg-pw': case 'lg-del': case 'lg-create': case 'lg-reload': case 'lg-reqdone': case 'bpl-create': return loginsAct(d);
     case 'forgot': ui.forgot = true; return render();
     case 'forgot-back': ui.forgot = false; return render();
