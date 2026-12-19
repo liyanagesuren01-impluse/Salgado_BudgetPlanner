@@ -356,6 +356,7 @@ const Store = {
   bump() { this.rev++; Engine.clear(); },
   async set(k, v) { Undo.record(k, this.data[k]); this.data[k] = v; this.bump(); return this.persist(k, v); },
   async del(k) { Undo.record(k, this.data[k]); delete this.data[k]; this.bump(); return this.persist(k, null); },
+  async delMany(ks) { ks.forEach(k => { delete this.data[k]; }); this.bump(); if (this.mode === 'local') return this.persist(); ks.forEach(k => { this.outbox.delete(k); this.outbox.set(k, null); }); this.saveOutbox(); return this.flush(); },
   async persist(k, v) {
     if (this.mode === 'local') { try { localStorage.setItem('sgp-db', JSON.stringify(this.data)); } catch (e) { toast('Could not save on this computer (storage full or blocked).'); return false; } return true; }
     this.queue(k, v); return this.flush();
@@ -1259,10 +1260,24 @@ function regionBench(rid, ym, src = 'actual') {
 
 // ---------- Budget ----------
 // Compare actuals with the approved budget; months it doesn't cover use the plan (labelled "Plan").
-const inBudget = ym => { const b = currentBudget(); return !!(b && b.months.includes(ym)); };
+const inBudget = ym => { const b = currentBudget(); return !!(b && (b.covers || b.months).includes(ym)); };
 const budgetOrPlan = () => 'bp';
 const bpLabel = ms => ms.every(inBudget) ? 'Budget' : ms.some(inBudget) ? 'Budget / plan' : 'Plan';
-const currentBudget = () => { const c = CFG(); return c && c.budgetId ? Store.get('budget:' + c.budgetId) : null; };
+// One standing budget: for every month, the budget approved most recently. "months" = the period it is shown for (the latest approval);
+// "covers" = every month it holds, so earlier months keep the last budget approved for them. Approving joins them into one record and removes the old ones.
+const currentBudget = () => Engine.m('curb', () => { const c = CFG(), cur = c && c.budgetId ? Store.get('budget:' + c.budgetId) : null; return cur ? joinBudgets(Store.keys('budget:').map(k => Store.get(k)), cur) : null; });
+function joinBudgets(list, cur) {
+  const best = {}; // month -> the latest approval that holds it
+  for (const b of [...list, cur]) if (b && b.data && Array.isArray(b.months)) for (const m of b.covers || b.months) { const at = (b.at || {})[m] || b.approvedAt || ''; if (!best[m] || at >= best[m].at) best[m] = { at, b }; }
+  const covers = Object.keys(best).sort(), o = { ...cur, covers, at: {}, data: {}, extras: { staff: [], capex: [], openings: [], hc: {} } };
+  for (const m of covers) {
+    const { at, b } = best[m], x = b.extras || {}; o.at[m] = at;
+    for (const [id, d] of Object.entries(b.data)) if (d && d[m]) (o.data[id] = o.data[id] || {})[m] = d[m];
+    ['staff', 'capex', 'openings'].forEach(k => o.extras[k].push(...(x[k] || []).filter(e => e.ym === m)));
+    for (const [id, d] of Object.entries(x.hc || {})) if (d && d[m]) (o.extras.hc[id] = o.extras.hc[id] || {})[m] = d[m];
+  }
+  return o;
+}
 function snapshotBudget(name, ms = months()) {
   const c = CFG(), data = {}, extras = { staff: [], capex: [], openings: [], hc: {} };
   for (const ym of ms) for (const r of c.regions) {
@@ -2358,11 +2373,11 @@ function whatIfCard(kind, which) {
 VIEWS.budgets = {
   levers: () => perPicker('bud', 'Budget period') + '<p class="note">Pick the months to budget, then approve. An approved budget shows its own months by default.</p><hr style="border:0;border-top:1px solid var(--line);margin:12px 0">' + whatIfHtml('wiB'),
   main() {
-    const b = currentBudget(), sc = ui.scope, ms = perMonths('bud'), inB = m => b && b.months.includes(m);
+    const b = currentBudget(), sc = ui.scope, ms = perMonths('bud'), inB = m => b && inBudget(m);
     const kindOf = m => inB(m) ? 'budget' : 'plan';
     const Ls = ms.map(m => scopeL(sc, m, kindOf(m))), T = sumL(Ls.filter(Boolean));
     const mixed = b && ms.some(m => !inB(m)), same = b && ms.length === b.months.length && ms.every(inB);
-    const head = `<div class="card"><header><div><h2>${same ? 'Budget' : b && !mixed ? 'Budget' : b && ms.some(inB) ? 'Budget and plan' : 'Plan'} · ${perLabel('bud')}</h2><p class="note">${b ? `Approved budget: <b>${esc(b.name)}</b> (${monthLabel(b.months[0])} – ${monthLabel(b.months[b.months.length - 1])}), approved ${fmtDate(b.approvedAt)}${b.approvedBy ? ' by ' + esc(b.approvedBy) : ''}, locked. ` : 'No approved budget yet: below is the Monthly plan for the chosen months. '}${esc(scopeName(sc))}.</p></div>
+    const head = `<div class="card"><header><div><h2>${same ? 'Budget' : b && !mixed ? 'Budget' : b && ms.some(inB) ? 'Budget and plan' : 'Plan'} · ${perLabel('bud')}</h2><p class="note">${b ? `Approved budget: <b>${esc(b.name)}</b> (${monthLabel(b.months[0])} – ${monthLabel(b.months[b.months.length - 1])}), approved ${fmtDate(b.approvedAt)}${b.approvedBy ? ' by ' + esc(b.approvedBy) : ''}, locked. One budget is kept for each month: the latest approved. ` : 'No approved budget yet: below is the Monthly plan for the chosen months. '}${esc(scopeName(sc))}.</p></div>
       <div class="btns"><button class="btn" data-act="print-budget">Print (with tasks)</button><button class="btn" data-act="print-budget-si">Print in Sinhala · සිංහලෙන්</button>${isApprover() ? `<button class="btn" data-act="mgr-publish" title="Sends the Sinhala budget and budget-vs-actual pages to the branch and regional managers. Each sees only their own branch or region.">Publish to managers</button>` : ''}${online() && !isApprover() ? '<span class="note">Budgets are approved by the super admin or the operations head.</span>' : same ? '<button class="btn primary" data-act="approve">Approve a new budget</button>' : `<button class="btn primary" data-act="approve">${b ? 'Replace the budget with the plan for ' : 'Approve the plan as the budget for '}${perLabel('bud')}</button>`}</div></header>
       ${mixed ? `<div class="callout warn">Months outside the approved budget (${ms.filter(m => !inB(m)).map(monthLabel).join(', ')}) show the plan.</div>` : ''}
       <p class="note">Branch manager and regional manager pay are inside branch overheads, chef pay inside production staff.</p></div>`;
@@ -2756,7 +2771,7 @@ function printDocs(docs) {
   setTimeout(() => window.print(), 50);
 }
 function printBudget() {
-  const b = currentBudget(), sc = ui.scope, ms = perMonths('bud'), kindOf = m => b && b.months.includes(m) ? 'budget' : 'plan';
+  const b = currentBudget(), sc = ui.scope, ms = perMonths('bud'), kindOf = m => inBudget(m) ? 'budget' : 'plan';
   const parts = []; for (let i = 0; i < ms.length; i += 6) parts.push([i, Math.min(ms.length, i + 6)]);
   const doc = s => { const Ls = ms.map(m => scopeL(s, m, kindOf(m))); return { title: `${b ? b.name : 'Plan (not approved)'} · ${scopeName(s)}`, meta: `SB Group · ${perLabel('bud')}`, html: parts.map(part => monthlyTable(Ls, sumL(Ls.filter(Boolean)), { staff: true, rest: scopeAllRest(s), part, months: ms })).join('<div style="height:10px"></div>') + budgetTasksHtml(s, ms) }; };
   const docs = [doc(sc)];
@@ -2883,7 +2898,7 @@ async function printBudgetSi() {
   if (!document.getElementById('si-font')) { const l = document.createElement('link'); l.id = 'si-font'; l.rel = 'stylesheet'; l.href = 'https://fonts.googleapis.com/css2?family=Noto+Sans+Sinhala:wght@400;600;700&display=swap'; document.head.appendChild(l); }
   try { await Promise.race([document.fonts.load('16px "Noto Sans Sinhala"', 'අයවැය'), new Promise(r => setTimeout(r, 2500))]); } catch (e) { /* the built-in Sinhala font is used */ }
   withFolded(() => {
-    const b = currentBudget(), sc = ui.scope, ms = perMonths('bud'), kindOf = m => b && b.months.includes(m) ? 'budget' : 'plan';
+    const b = currentBudget(), sc = ui.scope, ms = perMonths('bud'), kindOf = m => inBudget(m) ? 'budget' : 'plan';
     const docs = [siBudgetDoc(sc, ms, kindOf, b)];
     if (sc.kind !== 'unit') scopeUnits(sc).forEach(u => docs.push(siBudgetDoc({ kind: 'unit', id: u.id }, ms, kindOf, b)));
     printDocs(docs);
@@ -6059,8 +6074,12 @@ document.addEventListener('click', async e => {
       if (!await needApprove(b ? 'Replacing the approved budget needs the operations head password or the director PIN.' : 'Approving the budget needs the operations head password or the director PIN.')) return;
       const ms = perMonths('bud'), fy = ms.length === 1 ? monthLabel(ms[0]) : `${monthLabel(ms[0])} – ${monthLabel(ms[ms.length - 1])}`;
       const name = await askText(b ? 'Name for the new budget' : 'Name for the budget', `Budget ${fy}${b ? ' (revised)' : ''}`); if (name == null) return;
-      const id = newId(); await Store.set('budget:' + id, { ...snapshotBudget(name.trim() || `Budget ${fy}`, ms), approvedBy: Store.session ? Store.session.user : (ui.role === 'ops' ? 'Operations head' : 'Director') }); await saveCfg(c => { c.budgetId = id; }); ui.per.bud = null;
-      toast('Budget approved and locked.'); return go();
+      const snap = { ...snapshotBudget(name.trim() || `Budget ${fy}`, ms), approvedBy: Store.session ? Store.session.user : (ui.role === 'ops' ? 'Operations head' : 'Director') };
+      // the new approval replaces the earlier budget for its months; a revision inside the current period keeps the rest of that period
+      const id = newId(), old = Store.keys('budget:'), full = joinBudgets(b ? [b] : [], snap); if (b && ms.every(m => b.months.includes(m))) full.months = b.months;
+      const ok = await Store.set('budget:' + id, full), ok2 = ok && await saveCfg(c => { c.budgetId = id; }); ui.per.bud = null;
+      if (ok2 !== false && Store.get('config').budgetId === id && !Store.unsaved()) await Store.delMany(old); // only once the new one is safely saved
+      toast('Budget approved and locked. It replaces the earlier budgets for these months.'); return go();
     }
     case 'print-budget': await TM.load(); return withFolded(printBudget);
     case 'print-budget-si': return printBudgetSi();
@@ -6525,9 +6544,57 @@ async function startRemote() {
   clearInterval(startRemote.t); startRemote.t = setInterval(() => Store.poll(), 30000);
   clearInterval(startRemote.r); startRemote.r = setInterval(() => { if (Store.unsaved()) Store.flush(); }, 15000);
   window.addEventListener('online', () => Store.flush());
+  appSoon(8000); // also when the planner is opened, so the app moves on with the month
   window.addEventListener('focus', () => { Store.poll(); tmTick(false); });
 }
+// =====================================================================
+// Phone app: after anything is saved, the summary figures it shows are worked out here, by the planner's own rules, and sent by
+// themselves. Only these totals leave the planner; the database decides which login sees which of them.
+// =====================================================================
+const AppLink = { t: null, last: '', off: false, busy: false, at: '' };
+const appLines = L => { const o = { sales: L.sales + (L.osales || 0), sscl: L.sscl || 0, cos: L.rm + L.tr, gp: L.gp, direct: L.wastage + L.gaspack + L.branchExp, gc: L.gc, staff: L.prod + L.ss + (L.inc || 0), oh: L.oh + L.bm + (L.xo || 0) + L.back + (L.fin || 0), tax: L.tax, np: L.np }; for (const k in o) o[k] = Math.round(o[k]); return o; };
+function appBuild() {
+  const c = CFG(), now = thisYm(), ms = monthRange(ymAdd(now, -3), 8), us = c.units.filter(u => !u.closes || u.closes > ymAdd(now, -3)), P = { units: [], fig: [], eff: [], week: [], rm: [] }, r2 = v => v == null || !isFinite(v) ? null : Math.round(v * 10000) / 100;
+  us.forEach((u, i) => P.units.push({ id: u.id, name: u.name, region_id: u.regionId, region_name: (regionById(u.regionId) || {}).name || '', opens: u.opens && u.opens > now ? u.opens : null, sort: i }));
+  const scopes = [[{ kind: 'group' }, 'g', null], ...c.regions.map(g => [{ kind: 'region', id: g.id }, 'r:' + g.id, g.id]), ...us.map(u => [{ kind: 'unit', id: u.id }, 'u:' + u.id, u.regionId])];
+  for (const m of ms) {
+    const plan = inBudget(m) || months().includes(m), done = new Set(us.filter(u => { if (!openIn(u, m)) return false; const x = regionActual(u.regionId, m).meta[u.id]; return x && x.src === 'month' && !x.incomplete; }).map(u => u.id)); // finished months only
+    for (const [s, scope, region_id] of scopes) {
+      const B = plan ? scopeL(s, m, 'bp') : null; if (B && B.sales) P.fig.push({ scope, region_id, ym: m, kind: 'bud', lines: { ...appLines(B), ...(inBudget(m) ? {} : { plan: 1 }) } });
+      const open = scopeUnits(s).filter(u => openIn(u, m)), got = open.filter(u => done.has(u.id)); if (!got.length || m > now) continue;
+      const set = new Set(got.map(u => u.id)), A = scopeL(s, m, 'actual', set), K = plan ? scopeL(s, m, 'bp', set) : null; if (!A || !A.sales) continue;
+      const miss = open.filter(u => !set.has(u.id)).map(u => u.name); // left out, and left out of the budget it is compared with
+      P.fig.push({ scope, region_id, ym: m, kind: 'act', lines: { ...appLines(A), ...(K && K.sales ? { bl: appLines(K) } : {}), ...(miss.length ? { miss } : {}), ...(got.some(u => !isRestRegion(u.regionId) && regionActual(u.regionId, m).regPlanned) ? { est: 1 } : {}) } });
+    }
+  }
+  for (const m of [-2, -1, 0].map(n => ymAdd(now, n))) for (const u of us) {
+    if (!openIn(u, m) || u.type === 'franchise') continue;
+    const B = inBudget(m) || months().includes(m) ? unitL(u, m, 'bp') : null, mt = regionActual(u.regionId, m).meta[u.id], A = mt && mt.src === 'month' && !mt.incomplete ? unitL(u, m, 'actual') : null, seen = {};
+    const ks = [...new Set([...Object.keys((B || {}).prodS || {}), ...Object.keys((A || {}).prodS || {})].filter(k => ((B || {}).prodS || {})[k] || ((A || {}).prodS || {})[k])), 'ss'];
+    for (const k of ks) { const b = seRatio(B, k), a = seRatio(A, k), n = seName(u, k); if (b == null && a == null) continue; seen[n] = (seen[n] || 0) + 1; P.eff.push({ unit_id: u.id, region_id: u.regionId, ym: m, staff: seen[n] > 1 ? `${n} ${seen[n]}` : n, bench: r2(seBench(u, k)), bud: r2(b), act: r2(a) }); }
+  }
+  for (const m of [ymAdd(now, -1), now]) for (const u of us) for (const key of Store.keys(`act:${u.id}:w:`)) { // a week across two months is split by its days
+    const ws = key.slice(-10), d = Array.from({ length: 7 }, (_, i) => addDays(ws, i)).filter(x => x.slice(0, 7) === m), v = ((Store.get(key) || {}).v || {}).sales || {}, S = sum(Object.values(v).map(num));
+    if (d.length && S) P.week.push({ unit_id: u.id, region_id: u.regionId, ym: m, from_day: d[0], to_day: d[d.length - 1], sales: Math.round(S * d.length / 7) });
+  }
+  for (const m of [-2, -1, 0].map(n => ymAdd(now, n))) for (const x of rmtItems()) {
+    const got = us.filter(u => u.type !== 'franchise' && openIn(u, m) && unitKind(u) === (x.kind || 'bakery')).map(u => [u, rmtPrice(u.id, m, x.id)]).filter(([, p]) => p > 0);
+    for (const [u, p] of got) { const o = got.filter(y => y[0] !== u).map(y => y[1]); P.rm.push({ unit_id: u.id, region_id: u.regionId, ym: m, item: x.kind === 'restaurant' ? x.name + ' (restaurants)' : x.name, per: x.unit || null, price: p, avg_others: o.length ? Math.round(sum(o) / o.length * 100) / 100 : null, others: o.length }); }
+  }
+  const one = new Set(); P.rm = P.rm.filter(x => { const k = [x.unit_id, x.ym, x.item].join('|'); return one.has(k) ? false : one.add(k); });
+  return P;
+}
+const appCan = () => online() && ['director', 'exec', 'ops', 'accountant'].includes(myRole());
+function appSoon(ms = 15000) { if (AppLink.off || !appCan()) return; clearTimeout(AppLink.t); AppLink.t = setTimeout(appSend, ms); }
+async function appSend() {
+  if (AppLink.off || AppLink.busy || !appCan() || !CFG() || ui.loadErr) return; if (Store.unsaved() || Store.pending) return appSoon(); // never send figures that are not saved yet
+  AppLink.busy = true;
+  try { const p = appBuild(), j = JSON.stringify(p); if (j !== AppLink.last && p.units.length) { const h = (await sha256(j)).slice(0, 32); await Store.api('/rest/v1/rpc/app_publish', { method: 'POST', body: JSON.stringify({ p, h }) }); AppLink.last = j; } }
+  catch (e) { if (/^404 |PGRST202/.test(e.message)) AppLink.off = true; else console.warn('Phone app not updated yet: ' + e.message); } // not set up, or no connection: tried again after the next change
+  finally { AppLink.busy = false; }
+}
 Store.onChange = kind => {
+  appSoon();
   if (kind === 'remote') { const a = document.activeElement; if (a && /INPUT|SELECT|TEXTAREA/.test(a.tagName) && a.closest('#app')) { Store.dirtyRender = true; return; } render(); }
   else { const s = document.querySelector('.sync'); if (s && Store.mode === 'remote') { const cur = s.querySelector('.savestate, .unsaved'); if (cur) cur.outerHTML = syncHtml(); } }
 };
