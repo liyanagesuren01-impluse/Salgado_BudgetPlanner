@@ -72,8 +72,9 @@ td.red b { color: var(--red); } td.amber b { color: var(--amber); } td.blue b { 
 .task.has-pick { position: relative; padding-left: 34px; } .wpick { position: absolute; left: 9px; top: 12px; } .wpick input { width: 18px; height: 18px; cursor: pointer; }
 .task { background: var(--surface); border: 1px solid var(--line); border-left: 5px solid var(--grey); border-radius: 10px; margin-bottom: 8px; }
 .task.red { border-left-color: var(--red); } .task.amber { border-left-color: var(--amber); } .task.blue { border-left-color: var(--blue); } .task.purple { border-left-color: var(--purple); } .task.green { border-left-color: var(--green); }
-.task .head { padding: 10px 12px; cursor: pointer; display: grid; grid-template-columns: 1fr auto; gap: 4px 10px; }
+.task .head { padding: 10px 12px; cursor: pointer; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 10px; }
 .task .t { font-weight: 600; } .task .t .hi { color: var(--red); font-size: 12px; border: 1px solid var(--red); border-radius: 4px; padding: 0 4px; margin-left: 6px; vertical-align: 1px; }
+.task .t, .task .meta, .task .meta > span { min-width: 0; overflow-wrap: anywhere; } .task .meta .pill { white-space: normal; }
 .task .meta { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 13px; color: var(--muted); }
 .task .due { font-weight: 700; font-size: 13px; text-align: right; white-space: nowrap; }
 .task.red .due { color: var(--red); } .task.amber .due { color: var(--amber); } .task.blue .due { color: var(--blue); } .task.green .due { color: var(--green); }
@@ -185,6 +186,7 @@ const isMgr = () => ['director', 'exec', 'ops'].includes(S.role);
 const isAdmin = () => S.role === 'director';
 const canExtend = () => ['director', 'ops'].includes(S.role);
 const canUpdate = t => t.assign_type === 'staff' ? t.assignee === S.me : ['ops', 'director'].includes(S.role);
+const toConfirm = t => t.status === 'pending_approval' && (t.created_by === S.me || (t.confirm_by === 'ops' && S.role === 'ops' && t.assignee !== S.me)); // mine to confirm: I assigned it, or it was left to the operations head
 const canEdit = t => t.created_by === S.me || ['director', 'ops'].includes(S.role);
 const personName = e => { const p = S.people.find(x => x.email === e); return p ? p.name : (e || '').split('@')[0]; };
 const branchName = id => { const b = S.branches.find(x => x.id === id); return b ? b.name : id; };
@@ -237,7 +239,7 @@ const handedAt = t => { const l = S.logs.filter(x => x.task_id === t.id && x.kin
 const isNew = t => !!S.prevSeen && forMe(t) && ['not_started', 'in_progress', 'blocked'].includes(t.status) && t.created_by !== S.me && (t.created_at > S.prevSeen || handedAt(t) > S.prevSeen);
 function myCount() {
   const ids = new Set(S.tasks.filter(t => forMe(t) && ['not_started', 'in_progress', 'blocked'].includes(t.status) && (isNew(t) || t.due_date <= today())).map(t => t.id));
-  S.tasks.forEach(t => { if (t.status === 'pending_approval' && t.created_by === S.me) ids.add(t.id); });
+  S.tasks.forEach(t => { if (toConfirm(t)) ids.add(t.id); });
   return ids.size;
 }
 const subsOf = t => S.tasks.filter(x => x.parent_id === t.id).sort((a, b) => a.due_date.localeCompare(b.due_date) || a.created_at.localeCompare(b.created_at));
@@ -262,7 +264,7 @@ function dueLabel(t) {
 // ---------- Loading ----------
 async function load(quiet) {
   try {
-    const [people, tasks, logs] = await Promise.all([API.rpc('tm_people'), API.get('tm_tasks?select=*&order=due_date.asc,created_at.asc'), API.get('tm_log?select=*&order=id.asc')]);
+    const [people, tasks, logs] = await Promise.all([API.rpc('tm_people'), API.get('tm_tasks?select=*&order=due_date.asc,created_at.asc'), API.get('tm_log?select=*&order=id.desc').then(l => (l || []).reverse())]); // the latest 1,000 notes, oldest first
     S.people = (people || []).map(p => ({ ...p, email: (p.email || '').toLowerCase() }));
     S.me = (Auth.get().user || '').toLowerCase();
     const mine = S.people.find(p => p.email === S.me); S.role = mine ? mine.role : null;
@@ -275,7 +277,7 @@ async function load(quiet) {
     if (!S.branches.length) {
       try { const c = await API.get('kv?select=value&key=eq.config'); const v = c && c[0] && c[0].value; if (v) { S.branches = (v.units || []).map(u => ({ id: u.id, name: u.name, regionId: u.regionId })); S.regions = v.regions || []; } } catch (e) { /* branch list optional */ }
     }
-    S.tasks.forEach(t => { const b = S.branches.find(x => x.id === t.branch_id); if (b) t.branch_name = b.name; }); // always the branch's current name
+    S.tasks.forEach(t => { const b = S.branches.find(x => x.id === t.branch_id); if (!b) return; if (t.branch_name && t.branch_name !== b.name) t.title = t.title.split(t.branch_name).join(b.name); t.branch_name = b.name; }); // always the branch's current name
     S.loaded = true; S.err = null;
     if (!S.seenDone) { S.seenDone = true; try { const p = await API.rpc('tm_mark_seen'); S.prevSeen = p || new Date(Date.now() - 7 * 864e5).toISOString(); } catch (e) { /* counter not set up yet */ } fromLink(); }
   } catch (e) { S.err = e.message; if (!quiet) toast(e.message, true); }
@@ -313,7 +315,7 @@ function itemsFor(f) {
   else if (f.who && f.who.startsWith('b:')) L = L.filter(t => t.branch_id === f.who.slice(2));     // branch tasks, and budget tasks of that branch given to staff
   else if (f.who === 'ho') L = L.filter(t => t.assign_type === 'staff');
   else if (f.who === 'br') L = L.filter(t => t.assign_type === 'branch');
-  else if (f.who === 'appr') L = L.filter(t => t.status === 'pending_approval' && t.created_by === S.me);
+  else if (f.who === 'appr') L = L.filter(t => toConfirm(t));
   if (f.bucket) L = L.filter(t => bucket(t) === f.bucket);
   else if (f.show === 'out') L = L.filter(t => bucket(t) !== 'done');
   else if (f.show === 'done') L = L.filter(t => bucket(t) === 'done');
@@ -331,7 +333,7 @@ function render() {
   if (!Auth.get()) { app.innerHTML = loginHtml(); return; }
   if (!S.loaded) { app.innerHTML = `<div class="login"><div class="card"><h1>SB Task Manager</h1><p class="note">${S.err ? esc(S.err) : 'Loading…'}</p>${S.err ? '<div class="btns"><button class="btn" data-act="reload">Try again</button><button class="btn" data-act="signout">Sign out</button></div>' : ''}</div></div>`; return; }
   if (!S.role) { app.innerHTML = `<div class="login"><div class="card"><h1>SB Task Manager</h1><p>${esc(S.me)} has no role in the planner yet. Ask the super admin to add you under Settings › Users.</p><button class="btn" data-act="signout">Sign out</button></div></div>`; return; }
-  const appr = S.tasks.filter(t => t.status === 'pending_approval' && t.created_by === S.me).length;
+  const appr = S.tasks.filter(t => toConfirm(t)).length;
   const tabs = [['home', 'My tasks'], ...(isMgr() ? [['dash', 'Dashboard'], ['list', 'All tasks'], ['ho', 'Head office'], ['br', 'Branches']] : [['list', 'Search']]), ['cal', 'Calendar'], ...(isMgr() ? [['new', '+ Assign task'], ['appr', 'Pending approval'], ['bp', 'Branch people']] : []), ['done', 'Completed'], ...(isAdmin() ? [['cfg', 'Settings']] : [])];
   if (!tabs.some(t => t[0] === S.view)) S.view = 'home';
   app.innerHTML = `<header class="top"><div class="bar"><a class="btn home" href="index.html" title="Back to the Budget planner">⌂ ← Budget planner</a><h1>SB Task Manager</h1><div class="who"><span>${esc(personName(S.me))} · ${esc(ROLE_NAME[S.role] || S.role)}</span><button class="btn sm" data-act="reload" title="Refresh">↻</button><button class="btn sm" data-act="signout">Sign out</button></div></div>
@@ -341,7 +343,7 @@ function render() {
 // Compact summary at the top: my overdue / today / next 3 days, and tasks waiting for my approval.
 function summaryStrip() {
   const mine = S.tasks.filter(t => (t.assign_type === 'staff' && t.assignee === S.me) || (t.assign_type === 'branch' && S.role === 'ops'));
-  const c = counts(mine), appr = S.tasks.filter(t => t.status === 'pending_approval' && t.created_by === S.me).length;
+  const c = counts(mine), appr = S.tasks.filter(t => toConfirm(t)).length;
   const chip = (cls, n, l, b, who) => n ? `<button class="chip ${cls}" data-act="goto" data-who="${who || 'mine'}" data-b="${b}"><b>${n}</b> ${l}</button>` : '';
   const nNew = S.tasks.filter(isNew).length, nRep = isMgr() ? S.tasks.filter(t => t.reported_at && t.status !== 'completed').length : 0;
   const html = (nNew ? `<button class="chip red" data-act="view" data-v="home"><b>${nNew}</b> new since you last opened the Task Manager</button>` : '') + chip('red', c.overdue, 'overdue', 'overdue') + chip('amber', c.today, 'due today', 'today') + chip('blue', c.soon, 'due in the next 3 days', 'soon') + chip('purple', appr, `waiting for your approval`, 'pending', 'appr') + (nRep ? `<button class="chip purple" data-act="goto" data-who="rep" data-b=""><b>${nRep}</b> reported done by the branches: confirm or send back</button>` : '');
@@ -418,7 +420,7 @@ function detailHtml(t) {
   }
   if (t.reported_at && t.status !== 'completed' && isMgr()) { if (canUpdate(t)) acts.push(`<button class="btn sm primary" data-act="status" data-id="${t.id}" data-s="completed">✓ Confirm completed</button>`); acts.push(`<button class="btn sm" data-act="repret" data-id="${t.id}">Not done: send back</button>`); }
   if (t.person_id && (bpById(t.person_id) || {}).wa && t.status !== 'completed') acts.push(`<a class="btn sm" target="_blank" rel="noopener" href="${waLink(bpById(t.person_id).wa, waTaskText([t], bpName(t.person_id)))}">WhatsApp ${esc(bpName(t.person_id))}</a>`);
-  if (t.status === 'pending_approval' && t.created_by === S.me) acts.push(`<button class="btn sm primary" data-act="approve" data-id="${t.id}">Approve</button><button class="btn sm" data-act="return" data-id="${t.id}">Return with remarks</button>`);
+  if (toConfirm(t)) acts.push(`<button class="btn sm primary" data-act="approve" data-id="${t.id}">Approve</button><button class="btn sm" data-act="return" data-id="${t.id}">Return with remarks</button>`);
   if (t.status === 'completed' && (t.created_by === S.me || isAdmin())) acts.push(`<button class="btn sm" data-act="reopen" data-id="${t.id}">Reopen</button>`);
   if (canExtend() && t.status !== 'completed') acts.push(`<button class="btn sm" data-act="extend" data-id="${t.id}">📅 Change deadline</button>`);
   if (canEdit(t)) acts.push(`<button class="btn sm" data-act="edit" data-id="${t.id}">✎ Edit</button>`);
@@ -527,7 +529,7 @@ function hoWaBtn(email) {
 }
 // Tasks waiting for someone else's approval (super admin, directors, operations head): one reminder per approver.
 function apprOthersHtml() {
-  const by = {}; S.tasks.filter(t => t.status === 'pending_approval' && t.created_by !== S.me).forEach(t => (by[t.created_by] = by[t.created_by] || []).push(t));
+  const by = {}; S.tasks.filter(t => t.status === 'pending_approval' && !toConfirm(t)).forEach(t => (by[t.created_by] = by[t.created_by] || []).push(t));
   const ks = Object.keys(by); if (!ks.length) return '';
   return `<div class="card"><h2>Waiting for other people's approval</h2><div class="tw"><table><thead><tr><th>Approver</th><th>Tasks</th><th></th></tr></thead><tbody>${ks.map(e => `<tr><td>${esc(personName(e))}</td><td>${by[e].length}</td><td>${S.pwa[e] ? `<a class="btn sm" target="_blank" rel="noopener" href="${waLink(S.pwa[e], hoText(by[e], personName(e), 'Waiting for your approval', 'Please approve or return them in the Task Manager.'))}">WhatsApp reminder</a>` : '<span class="note">No WhatsApp number</span>'}</td></tr>`).join('')}</tbody></table></div></div>`;
 }
