@@ -2891,9 +2891,9 @@ function siBudgetDoc(s, ms, kindOf, b, opt = {}) {
 const SIV = { title: 'අයවැය සහ සත්‍ය', bud: 'අයවැය', act: 'සත්‍ය', diff: 'වෙනස', pct: '%', month: m => `${m} මාසය`, sofar: (a, b) => `මෙතෙක් (${a} – ${b})`,
   none: 'මෙම අයවැය කාලයට තවම සත්‍ය සංඛ්‍යා නැත.', legend: 'කොළ = අයවැයට වඩා හොඳයි · රතු = අවධානය යොමු කරන්න (විකුණුම් සහ ලාභ අඩුයි, නැතහොත් වියදම් වැඩියි).' };
 function siVarDoc(s, b) {
-  const all = b ? b.months : perMonths('bud'), kindOf = m => b && b.months.includes(m) && scopeL(s, m, 'budget') ? 'budget' : 'plan';
+  const all = b ? [...new Set([...b.covers.filter(m => m >= ymAdd(thisYm(), -2)), ...b.months])].sort() : perMonths('bud'), kindOf = m => inBudget(m) && scopeL(s, m, 'budget') ? 'budget' : 'plan';
   const ms = all.filter(m => m <= thisYm() && scopeL(s, m, 'actual') && (s.kind !== 'unit' || !isIncomplete(unitById(s.id), m)));
-  const head = `<h1>${SIV.title} · ${esc(scopeName(s))}</h1><div class="meta">${b ? esc(b.name) : SI.plan} · ${SI.rs} · ${SI.printed} ${fmtDate(todayStr())}</div>`;
+  const head = `<h1>${SIV.title} · ${esc(scopeName(s))}</h1><div class="meta">${b ? esc(budName(ms)) : SI.plan} · ${SI.rs} · ${SI.printed} ${fmtDate(todayStr())}</div>`;
   if (!ms.length) return { bare: true, cls: 'si sipage', title: '', meta: '', html: head + `<p class="note">${SIV.none}</p>` };
   const v = (L, ks) => L ? sum(ks.map(k => getV(L, k) || 0)) : null;
   const table = (label, mm) => {
@@ -2932,7 +2932,7 @@ async function mgrPublish() {
   const B = mgrBuildPages();
   if (!await askConfirm(`Publish the Sinhala budget (${B.budget}) and budget-vs-actual pages to the managers? ${B.units} branch pages and ${B.regions} region pages; each manager sees only their own branch or region. This replaces what was published ${last && last.published_at ? 'on ' + fmtDate(String(last.published_at).slice(0, 10)) : 'before'}.`)) return;
   try { const r = await Store.api('/rest/v1/rpc/mgr_publish', { method: 'POST', body: JSON.stringify({ items: B.pages }) }); const n = await r.json(); toast(`Published: ${n} pages. Managers see them when they next open their page.`); }
-  catch (e) { toast('Could not publish: ' + e.message); }
+  catch (e) { toast('Could not publish: ' + cpErr(e)); }
 }
 async function printBudgetSi() {
   await TM.load();
@@ -3391,8 +3391,9 @@ const SETUP_VIEWS = {
         <div class="btns" style="margin-top:8px"><button class="btn primary" data-act="ops-change" ${dis()}>Change operations head password</button></div></div>`}
       ${Store.mode === 'remote' && Store.session ? `<div class="card"><h2>My password</h2><p class="note">Signed in as ${esc(Store.session.user)}. Use at least 8 characters.</p><div class="form" style="max-width:560px"><label class="fld"><span>New password</span><input class="txt" type="password" id="mypw-1" autocomplete="new-password"></label><label class="fld"><span>New password again</span><input class="txt" type="password" id="mypw-2" autocomplete="new-password"></label></div>
         <div class="btns" style="margin-top:8px"><button class="btn primary" data-act="mypw">Change my password</button></div></div>` : ''}
-      <div class="card"><h2>Backup</h2><p class="note">Download everything (set-up, base figures, plans, budgets, actuals, tasks) as one file. Keep a copy in Google Drive each month${Store.mode === 'remote' ? ': the free database plan has no automatic backups' : ''}.</p>
+      <div class="card"><h2>Backup</h2><p class="note">Download the set-up, base figures, plans, budgets and actuals as one file. Keep a copy in Google Drive each month${Store.mode === 'remote' ? ': the free database plan has no automatic backups' : ''}.</p>
         <div class="btns"><button class="btn primary" data-act="backup">Download backup</button><label class="btn">Restore from a backup file${online() ? ' (edit code)' : ' (PIN)'}<input type="file" accept=".json,application/json" id="restore-file" data-ch="restore" hidden></label></div></div>
+      ${driveHtml()}
       ${copiesHtml()}
       ${conversionReport()}
       <div class="card"><h2>Connection</h2><p>${Store.mode === 'remote' ? `Shared database · signed in as ${esc(Store.session ? Store.session.user : '')}` : 'Demo mode: data is kept in this browser only. Follow the hosting guide to share it with the team.'}</p></div>`;
@@ -3403,6 +3404,8 @@ const SETUP_VIEWS = {
    Print, PDF and Excel for every screen
    ===================================================================== */
 // ---------- Saved copies (kept by the database): the budget before the last approvals, the set-up before each day's changes ----------
+const typed = id => (ui.typed || {})[id]; // kept while the screen refreshes, forgotten once used
+document.addEventListener('input', e => { if (/^(gd-link|cp-old|cp-new)$/.test(e.target.id || '')) (ui.typed = ui.typed || {})[e.target.id] = e.target.value; });
 const cpRpc = async (fn, args) => { const t = await (await Store.api('/rest/v1/rpc/' + fn, { method: 'POST', body: JSON.stringify(args || {}) })).text(); return t ? JSON.parse(t) : null; };
 const cpErr = e => { const m = (e.message.match(/"message":\s*"([^"]+)"/) || [])[1]; return m || (/PGRST20|^404/.test(e.message) ? 'Saved copies are not set up in the database yet.' : e.message.replace(/^\d+ /, '').slice(0, 140)); };
 const cpTime = t => new Date(t).toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
@@ -3417,8 +3420,65 @@ function copiesHtml() {
   const part = (k, h, none) => { const L = (C.list || []).filter(x => x.kind === k); return `<div class="lv-h">${h}</div>${L.length ? `<div class="tw"><table class="zebra wraps" style="max-width:760px"><thead><tr><th class="l">Copy</th><th class="l">Kept on</th><th></th></tr></thead><tbody>${L.map(row).join('')}</tbody></table></div>` : `<p class="note">${none}</p>`}`; };
   return `<div class="card"><h2>Saved copies</h2><p class="note">For emergencies. The database keeps these by itself: the budget that was in force before each of the last two approvals, and the set-up and base figures before the first change of a day (last 7). Only the super admin can restore one, with the edit code. A restore first keeps a copy of what it replaces, so it can be taken back.</p>
     ${part('budget', 'Previous budget', 'None yet: the budget in force now is kept here when the next one is approved.')}${part('setup', 'Set-up and base figures', 'None yet: one is kept before the next change to the set-up.')}
-    <div class="lv-h">Edit code</div><div class="form" style="max-width:560px"><label class="fld"><span>Present code</span><input class="txt" type="password" inputmode="numeric" id="cp-old" autocomplete="off" maxlength="8"></label><label class="fld"><span>New code (4 to 8 digits)</span><input class="txt" type="password" inputmode="numeric" id="cp-new" autocomplete="off" maxlength="8"></label></div>
+    <div class="lv-h">Edit code</div><div class="form" style="max-width:560px"><label class="fld"><span>Present code</span><input class="txt" type="password" inputmode="numeric" id="cp-old" autocomplete="off" maxlength="8" value="${esc(typed('cp-old') || '')}"></label><label class="fld"><span>New code (4 to 8 digits)</span><input class="txt" type="password" inputmode="numeric" id="cp-new" autocomplete="off" maxlength="8" value="${esc(typed('cp-new') || '')}"></label></div>
     <div class="btns" style="margin-top:8px"><button class="btn" data-act="copy-code">Change the edit code</button></div></div>`;
+}
+// ---------- Automatic backup to Google Drive: a small script in the super admin's own Google account fetches it and saves it in his folder ----------
+async function driveLoad() { const c = ui.drive = { ...(ui.drive || {}), busy: true, at: Date.now() }; try { c.state = ((await cpRpc('planner_drive_state')) || [])[0] || null; c.ok = true; c.err = ''; } catch (e) { c.err = cpErr(e); } c.busy = false; if (ui.tab === 'setup' && ui.setup === 'settings') render(); }
+const driveFolder = t => { const m = String(t || '').match(/folders\/([\w-]{15,})/) || String(t || '').match(/[?&]id=([\w-]{15,})/) || String(t || '').trim().match(/^([\w-]{15,})$/); return m ? m[1] : ''; };
+const driveScript = (folder, key) => `// SB Planner: saves a full backup into your Google Drive folder every two weeks.
+// Keep this script to yourself: the KEY below can read all the planner's data.
+const FOLDER = '${folder}';
+const KEY = '${key}';
+const PLANNER = '${SUPABASE_URL}/rest/v1/rpc/';
+const PUBLIC_KEY = '${SUPABASE_KEY}';
+const EVERY_DAYS = 14;
+
+// Run this one once. It saves the first backup, then looks every night whether the next one is due.
+function setUp() {
+  saveNow();
+  ScriptApp.getProjectTriggers().forEach(t => ScriptApp.deleteTrigger(t));
+  ScriptApp.newTrigger('nightly').timeBased().everyDays(1).atHour(2).create();
+}
+function nightly() {
+  const last = Number(PropertiesService.getScriptProperties().getProperty('last') || 0);
+  if (Date.now() - last > (EVERY_DAYS - 0.5) * 24 * 3600 * 1000) saveNow(); // a night that failed is tried again the next night
+}
+function saveNow() {
+  const text = ask('planner_backup', { token: KEY }), backup = JSON.parse(text);
+  if (!backup.data || !backup.data.config) throw new Error('The backup came back empty, so it was not saved.');
+  const name = 'sb-planner-backup-' + Utilities.formatDate(new Date(), 'Asia/Colombo', 'yyyy-MM-dd') + '.json';
+  DriveApp.getFolderById(FOLDER).createFile(name, text, 'application/json');
+  PropertiesService.getScriptProperties().setProperty('last', String(Date.now()));
+  ask('planner_backup_done', { token: KEY, name: name });
+}
+function ask(what, body) {
+  const r = UrlFetchApp.fetch(PLANNER + what, { method: 'post', contentType: 'application/json', headers: { apikey: PUBLIC_KEY }, payload: JSON.stringify(body), muteHttpExceptions: true });
+  if (r.getResponseCode() >= 300) throw new Error('Backup failed: ' + r.getContentText().slice(0, 200));
+  return r.getContentText();
+}
+`;
+function driveHtml() {
+  if (!online() || !isUnlocked()) return '';
+  if (!ui.drive || (!ui.drive.busy && !ui.drive.script && Date.now() - ui.drive.at > 20000)) driveLoad();
+  const D = ui.drive, x = D.state; if (D.err) return `<div class="card"><h2>Automatic backup to Google Drive</h2><p class="note">${esc(D.err)}</p></div>`; if (!D.ok) return '';
+  const late = x && Date.now() - Date.parse(x.last_at || x.created_at) > (x.last_at ? 16 : 1) * 864e5;
+  const form = h => `<div class="form" style="max-width:760px"><label class="fld" style="grid-column:1/-1"><span>Link of the Google Drive folder</span><input class="txt" id="gd-link" autocomplete="off" placeholder="https://drive.google.com/drive/folders/…" value="${esc(typed('gd-link') ?? (x && x.folder ? 'https://drive.google.com/drive/folders/' + x.folder : ''))}"></label></div><div class="btns" style="margin-top:8px"><button class="btn ${h ? '' : 'primary'}" data-act="gd-make">${h || 'Make my script'}</button>${x ? '<button class="btn danger" data-act="gd-off">Turn off</button>' : ''}</div>`;
+  return `<div class="card"><h2>Automatic backup to Google Drive</h2><p class="note">A full backup, tasks included, saved into your own Google Drive folder every two weeks. A folder link alone does not let anyone save into your Drive, so this makes a small script that runs inside your own Google account. Set it up once.</p>
+    ${x ? `<p class="callout ${late ? 'warn' : ''}">${x.last_at ? `Last backup saved to Google Drive: <b>${esc(cpTime(x.last_at))}</b> (${esc(x.last_name || '')}).${late ? ' That is more than two weeks ago: open the script in Google and run setUp again.' : ''}` : 'A script was made, but no backup has arrived yet: run setUp in Google (step 3).'}</p>` : ''}
+    ${D.script ? `<ol style="margin:0 0 10px;padding-left:20px"><li>Press <b>Copy the script</b>, then open <a href="https://script.google.com/create" target="_blank" rel="noopener">a new Google script</a> with the Google account that owns the folder.</li><li>Delete what is there, paste, and press Save (the disk).</li><li>Choose <b>setUp</b> in the list at the top and press <b>Run</b>. Google asks for permission: choose your account. If it says the app is not verified, press Advanced, then "Go to" the project; it is your own script.</li><li>Check that the first file is in your folder. From then on it runs by itself.</li></ol>
+      <textarea class="txt" id="gd-script" readonly rows="8" style="width:100%;font-family:monospace;font-size:12px">${esc(D.script)}</textarea><p class="note"><b>Keep it to yourself.</b> Whoever has this script can read all the planner's data. It is shown only now; if it is lost or seen by others, make a new one and the old one stops working.</p><div class="btns"><button class="btn primary" data-act="gd-copy">Copy the script</button><button class="btn" data-act="gd-done">Done</button></div>` : form(x ? 'Make a new script (the old one stops)' : '')}</div>`;
+}
+async function driveAct(a) {
+  if (!isUnlocked()) return;
+  if (a === 'gd-copy') { const t = $('#gd-script'); try { await navigator.clipboard.writeText(t.value); } catch (e) { t.select(); document.execCommand('copy'); } return toast('Copied. Paste it in the new Google script.'); }
+  if (a === 'gd-done') { ui.drive = null; return render(); }
+  if (a === 'gd-off') { if (!await askConfirm('Turn off the automatic backup to Google Drive? The script stops working at once. Files already in your Drive stay.')) return; try { await cpRpc('planner_drive_set', { hash: null, folder: null }); ui.typed = null; toast('Turned off.'); } catch (e) { return toast(cpErr(e)); } ui.drive = null; return render(); }
+  const f = driveFolder($('#gd-link').value); if (!f) return toast('Paste the link of a Google Drive folder. It looks like https://drive.google.com/drive/folders/…');
+  if (ui.drive.state && !await askConfirm('Make a new script? The one in your Google account now stops working, until you paste the new one.')) return;
+  const key = [...crypto.getRandomValues(new Uint8Array(32))].map(b => b.toString(16).padStart(2, '0')).join('');
+  try { await cpRpc('planner_drive_set', { hash: await sha256('sb-drive:' + key), folder: f }); } catch (e) { return toast(cpErr(e)); }
+  ui.typed = null; ui.drive = { ok: true, at: Date.now(), state: { folder: f, created_at: new Date().toISOString() }, script: driveScript(f, key) }; render();
 }
 // What a copy would change, in words.
 function copyDiff(x, data) {
@@ -6221,8 +6281,9 @@ document.addEventListener('click', async e => {
       if (n1.length < 4 || n1 !== n2) return toast('The new PIN must be at least 4 characters and match.');
       const h = await sha256(PIN_SALT + n1); await saveCfg(c => { c.pinHash = h; }); toast('PIN changed.'); return go();
     }
+    case 'gd-make': case 'gd-off': case 'gd-copy': case 'gd-done': return driveAct(a);
     case 'copy-restore': if (!isUnlocked()) return; return copyRestore(d.id);
-    case 'copy-code': { const o = $('#cp-old').value, n = $('#cp-new').value; if (!o || !n) return toast('Type the present code and the new one.'); try { await cpRpc('planner_code_set', { old_code: o, new_code: n }); toast('Edit code changed.'); $('#cp-old').value = $('#cp-new').value = ''; } catch (e) { toast(cpErr(e)); } return; }
+    case 'copy-code': { const o = $('#cp-old').value, n = $('#cp-new').value; if (!o || !n) return toast('Type the present code and the new one.'); try { await cpRpc('planner_code_set', { old_code: o, new_code: n }); toast('Edit code changed.'); ui.typed = null; $('#cp-old').value = $('#cp-new').value = ''; } catch (e) { toast(cpErr(e)); } return; }
     case 'backup': { const blob = new Blob([JSON.stringify({ app: 'salgado-planner', at: new Date().toISOString(), data: Object.fromEntries(Object.entries(Store.data).filter(([k]) => !k.startsWith('bak:'))) }, null, 1)], { type: 'application/json' }); const url = URL.createObjectURL(blob); const el = document.createElement('a'); el.href = url; el.download = `sb-planner-backup-${todayStr()}.json`; document.body.appendChild(el); el.click(); el.remove(); setTimeout(() => URL.revokeObjectURL(url), 2000); return; }
     case 'dl-old': { const b = Store.get('bak:v8'); if (!b) return toast('No old copy kept.'); const blob = new Blob([JSON.stringify({ app: 'salgado-planner', at: b.at, data: b.data })], { type: 'application/json' }); const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'sb-planner-before-v9.json'; a.click(); return; }
     case 'lg-pw': case 'lg-del': case 'lg-create': case 'lg-reload': case 'lg-reqdone': case 'bpl-create': return loginsAct(d);
@@ -6465,7 +6526,7 @@ document.addEventListener('change', async e => {
     case 'restore': {
       const f = el.files && el.files[0]; el.value = ''; if (!f) return;
       if (!await needUnlock('Restoring a backup replaces all data.')) return;
-      try { const j = JSON.parse(await f.text()); if (!j.data || !j.data.config) throw new Error('not a planner backup'); const ask = `Replace ALL data (set-up, plans, budgets and actuals) with the backup of ${fmtDate((j.at || '').slice(0, 10))}? Everything entered since then is lost.`; if (online() ? !await askCode(ask, [], async code => { if (!await cpRpc('planner_code_ok', { code })) throw new Error('The edit code is wrong. Nothing was changed.'); }) : !await askConfirm(ask)) return; await Store.replaceAll(j.data); Undo.clear(); await ensureConfig(); toast('Backup restored.'); render(); }
+      try { const j = JSON.parse(await f.text()); if (!j.data || !j.data.config) throw new Error('not a planner backup'); const ask = `Replace ALL data (set-up, plans, budgets and actuals) with the backup of ${fmtDate((j.at || '').slice(0, 10))}? Everything entered since then is lost.`; if (online() ? !await askCode(ask, [], async code => { if (!await cpRpc('planner_code_ok', { code })) throw new Error('The edit code is wrong. Nothing was changed.'); }) : !await askConfirm(ask)) return; const ok = await Store.replaceAll(j.data); Undo.clear(); if (!ok) { await askConfirm('The connection dropped, so the backup was NOT fully restored. Check the internet, reload this page and restore the same file again.'); return location.reload(); } await ensureConfig(); toast('Backup restored.'); render(); }
       catch (err) { toast('That file is not a planner backup.'); }
       return;
     }
