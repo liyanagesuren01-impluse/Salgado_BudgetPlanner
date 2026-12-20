@@ -3409,7 +3409,7 @@ document.addEventListener('input', e => { if (/^(gd-link|cp-old|cp-new)$/.test(e
 const cpRpc = async (fn, args) => { const t = await (await Store.api('/rest/v1/rpc/' + fn, { method: 'POST', body: JSON.stringify(args || {}) })).text(); return t ? JSON.parse(t) : null; };
 const cpErr = e => { const m = (e.message.match(/"message":\s*"([^"]+)"/) || [])[1]; return m || (/PGRST20|^404/.test(e.message) ? 'Saved copies are not set up in the database yet.' : e.message.replace(/^\d+ /, '').slice(0, 140)); };
 const cpTime = t => new Date(t).toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
-async function copiesLoad() { const c = ui.copies = { busy: true, list: (ui.copies || {}).list, at: Date.now() }; try { c.list = await cpRpc('planner_copy_list'); } catch (e) { c.err = cpErr(e); } c.busy = false; if (ui.tab === 'setup' && ui.setup === 'settings') render(); }
+async function copiesLoad() { const c = ui.copies = { busy: true, list: (ui.copies || {}).list, at: Date.now() }; try { c.list = await cpRpc('planner_copy_list'); } catch (e) { c.err = cpErr(e); } c.busy = false; if (ui.setup === 'settings') render(); }
 function copiesHtml() {
   if (!online() || !isUnlocked()) return '';
   if (!ui.copies || (!ui.copies.busy && Date.now() - ui.copies.at > 20000)) copiesLoad(); // fresh each time the screen is opened
@@ -3424,7 +3424,7 @@ function copiesHtml() {
     <div class="btns" style="margin-top:8px"><button class="btn" data-act="copy-code">Change the edit code</button></div></div>`;
 }
 // ---------- Automatic backup to Google Drive: a small script in the super admin's own Google account fetches it and saves it in his folder ----------
-async function driveLoad() { const c = ui.drive = { ...(ui.drive || {}), busy: true, at: Date.now() }; try { c.state = ((await cpRpc('planner_drive_state')) || [])[0] || null; c.ok = true; c.err = ''; } catch (e) { c.err = cpErr(e); } c.busy = false; if (ui.tab === 'setup' && ui.setup === 'settings') render(); }
+async function driveLoad() { const c = ui.drive = { ...(ui.drive || {}), busy: true, at: Date.now() }; try { c.state = ((await cpRpc('planner_drive_state')) || [])[0] || null; c.ok = true; c.err = ''; } catch (e) { c.err = cpErr(e); } c.busy = false; if (ui.setup === 'settings') render(); }
 const driveFolder = t => { const m = String(t || '').match(/folders\/([\w-]{15,})/) || String(t || '').match(/[?&]id=([\w-]{15,})/) || String(t || '').trim().match(/^([\w-]{15,})$/); return m ? m[1] : ''; };
 const driveScript = (folder, key) => `// SB Planner: saves a full backup into your Google Drive folder every two weeks.
 // Keep this script to yourself: the KEY below can read all the planner's data.
