@@ -1550,6 +1550,21 @@ function askBox(msg, withText, def) {
   });
 }
 const askConfirm = msg => askBox(msg, false);
+// "Are you sure" with the edit code: "run" does the work, and the box stays open with the reason if it is refused.
+function askCode(msg, list, run) {
+  return new Promise(resolve => {
+    const back = document.createElement('div'); back.className = 'modal-back';
+    back.innerHTML = `<div class="modal" role="dialog" aria-modal="true"><p style="margin:0 0 10px;font-weight:600">${esc(msg)}</p>${list.length ? `<p class="note" style="margin:0 0 4px">What would change:</p><ul style="margin:0 0 12px;padding-left:20px;max-height:34vh;overflow:auto">${list.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
+      <label class="fld"><span>Edit code</span><input class="txt" id="ask-code" type="password" inputmode="numeric" autocomplete="off" maxlength="8"></label><p id="ask-err" role="alert" style="color:var(--bad, #b00020);margin:6px 0 0"></p>
+      <div class="btns" style="margin-top:12px"><button class="btn danger" id="ask-ok">Yes, restore</button><button class="btn" id="ask-cancel">Cancel</button></div></div>`;
+    document.body.appendChild(back);
+    const inp = back.querySelector('#ask-code'), ok = back.querySelector('#ask-ok'), done = v => { back.remove(); resolve(v); };
+    ok.onclick = async () => { const e = back.querySelector('#ask-err'); if (!inp.value) { e.textContent = 'Type the edit code.'; return inp.focus(); } ok.disabled = true; e.textContent = ''; try { await run(inp.value); done(true); } catch (x) { ok.disabled = false; e.textContent = cpErr(x); inp.value = ''; inp.focus(); } };
+    back.querySelector('#ask-cancel').onclick = () => done(false);
+    back.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); ok.click(); } if (e.key === 'Escape') done(false); });
+    inp.focus();
+  });
+}
 const askText = (msg, def) => askBox(msg, true, def);
 async function needUnlock(reason) { return isUnlocked() || (online() ? noRight('do this (super admin only)') : askPin(reason, 'director')); }
 async function needOps(reason) { return isOps() || (online() ? noRight('do this (operations head, directors or super admin only)') : askPin(reason, 'ops')); }
@@ -3377,7 +3392,8 @@ const SETUP_VIEWS = {
       ${Store.mode === 'remote' && Store.session ? `<div class="card"><h2>My password</h2><p class="note">Signed in as ${esc(Store.session.user)}. Use at least 8 characters.</p><div class="form" style="max-width:560px"><label class="fld"><span>New password</span><input class="txt" type="password" id="mypw-1" autocomplete="new-password"></label><label class="fld"><span>New password again</span><input class="txt" type="password" id="mypw-2" autocomplete="new-password"></label></div>
         <div class="btns" style="margin-top:8px"><button class="btn primary" data-act="mypw">Change my password</button></div></div>` : ''}
       <div class="card"><h2>Backup</h2><p class="note">Download everything (set-up, base figures, plans, budgets, actuals, tasks) as one file. Keep a copy in Google Drive each month${Store.mode === 'remote' ? ': the free database plan has no automatic backups' : ''}.</p>
-        <div class="btns"><button class="btn primary" data-act="backup">Download backup</button><label class="btn">Restore from a backup (PIN)<input type="file" accept=".json,application/json" id="restore-file" data-ch="restore" hidden></label></div></div>
+        <div class="btns"><button class="btn primary" data-act="backup">Download backup</button><label class="btn">Restore from a backup file${online() ? ' (edit code)' : ' (PIN)'}<input type="file" accept=".json,application/json" id="restore-file" data-ch="restore" hidden></label></div></div>
+      ${copiesHtml()}
       ${conversionReport()}
       <div class="card"><h2>Connection</h2><p>${Store.mode === 'remote' ? `Shared database · signed in as ${esc(Store.session ? Store.session.user : '')}` : 'Demo mode: data is kept in this browser only. Follow the hosting guide to share it with the team.'}</p></div>`;
   },
@@ -3386,6 +3402,51 @@ const SETUP_VIEWS = {
 /* =====================================================================
    Print, PDF and Excel for every screen
    ===================================================================== */
+// ---------- Saved copies (kept by the database): the budget before the last approvals, the set-up before each day's changes ----------
+const cpRpc = async (fn, args) => { const t = await (await Store.api('/rest/v1/rpc/' + fn, { method: 'POST', body: JSON.stringify(args || {}) })).text(); return t ? JSON.parse(t) : null; };
+const cpErr = e => { const m = (e.message.match(/"message":\s*"([^"]+)"/) || [])[1]; return m || (/PGRST20|^404/.test(e.message) ? 'Saved copies are not set up in the database yet.' : e.message.replace(/^\d+ /, '').slice(0, 140)); };
+const cpTime = t => new Date(t).toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+async function copiesLoad() { const c = ui.copies = { busy: true, list: (ui.copies || {}).list, at: Date.now() }; try { c.list = await cpRpc('planner_copy_list'); } catch (e) { c.err = cpErr(e); } c.busy = false; if (ui.tab === 'setup' && ui.setup === 'settings') render(); }
+function copiesHtml() {
+  if (!online() || !isUnlocked()) return '';
+  if (!ui.copies || (!ui.copies.busy && Date.now() - ui.copies.at > 20000)) copiesLoad(); // fresh each time the screen is opened
+  const C = ui.copies; if (C.err) return `<div class="card"><h2>Saved copies</h2><p class="note">${esc(C.err)}</p></div>`;
+  if (!C.list) return '<div class="card"><h2>Saved copies</h2><p class="note">Loading…</p></div>';
+  const by = e => e ? esc(e.replace('@' + LOGIN_DOMAIN, '')) : '', row = x => `<tr><td class="l">${x.kind === 'budget' ? `<b>${esc((x.info || {}).name || 'Budget')}</b>${(x.info || {}).approvedAt ? `<br><span class="note">approved ${fmtDate(x.info.approvedAt)}</span>` : ''}` : `<b>${x.why === 'day' ? 'As it was before the changes of ' + fmtDate(x.day) : 'As it was before a restore'}</b>`}</td>
+      <td class="l">${esc(cpTime(x.at))}${x.by_email ? `<br><span class="note">${x.why === 'approval' ? 'replaced by' : x.why === 'day' ? 'first change by' : 'restore by'} ${by(x.by_email)}</span>` : ''}</td><td><button class="btn sm danger" data-act="copy-restore" data-id="${x.id}">Restore…</button></td></tr>`;
+  const part = (k, h, none) => { const L = (C.list || []).filter(x => x.kind === k); return `<div class="lv-h">${h}</div>${L.length ? `<div class="tw"><table class="zebra wraps" style="max-width:760px"><thead><tr><th class="l">Copy</th><th class="l">Kept on</th><th></th></tr></thead><tbody>${L.map(row).join('')}</tbody></table></div>` : `<p class="note">${none}</p>`}`; };
+  return `<div class="card"><h2>Saved copies</h2><p class="note">For emergencies. The database keeps these by itself: the budget that was in force before each of the last two approvals, and the set-up and base figures before the first change of a day (last 7). Only the super admin can restore one, with the edit code. A restore first keeps a copy of what it replaces, so it can be taken back.</p>
+    ${part('budget', 'Previous budget', 'None yet: the budget in force now is kept here when the next one is approved.')}${part('setup', 'Set-up and base figures', 'None yet: one is kept before the next change to the set-up.')}
+    <div class="lv-h">Edit code</div><div class="form" style="max-width:560px"><label class="fld"><span>Present code</span><input class="txt" type="password" inputmode="numeric" id="cp-old" autocomplete="off" maxlength="8"></label><label class="fld"><span>New code (4 to 8 digits)</span><input class="txt" type="password" inputmode="numeric" id="cp-new" autocomplete="off" maxlength="8"></label></div>
+    <div class="btns" style="margin-top:8px"><button class="btn" data-act="copy-code">Change the edit code</button></div></div>`;
+}
+// What a copy would change, in words.
+function copyDiff(x, data) {
+  if (x.kind === 'budget') {
+    const cur = currentBudget(), rec = data.records['budget:' + data.budgetId] || Object.values(data.records).sort((a, b) => (b.approvedAt || '').localeCompare(a.approvedAt || ''))[0], b = joinBudgets(Object.values(data.records), rec), o = [];
+    const tot = (B, m) => sum(Object.values((B && B.data) || {}).map(d => d[m] ? sum(Object.values(d[m].salesC || {}).map(num)) : 0));
+    for (const m of [...new Set([...((cur && cur.covers) || []), ...b.covers])].sort()) { const a = cur && cur.covers.includes(m) ? tot(cur, m) : null, n = b.covers.includes(m) ? tot(b, m) : null;
+      if ((cur && (cur.at || {})[m]) !== (b.at || {})[m]) o.push(`${monthLabel(m)}: budgeted sales ${a == null ? 'none' : money(a)} → ${n == null ? 'no approved budget' : money(n)}`); }
+    return o;
+  }
+  const o = [], now = k => Store.get(k), keys = new Set([...Object.keys(data), ...Store.keys('').filter(k => /^(config|rmt:cfg|pc:cfg|incb|base:.*|baseR:.*|hist:.*|inc:cfg:.*)$/.test(k))]), c = CFG(), p = data.config || {};
+  const L = { cats: 'Product categories', sections: 'Production unit types', regions: 'Regions', bench: 'Benchmark ratios', tax: 'Tax settings', disc: 'Transfer discounts', split: 'Regional cost distribution', alerts: 'Alert levels' };
+  const U = l => Object.fromEntries((l || []).map(u => [u.id, u])), a = U(c.units), b = U(p.units);
+  Object.values(a).filter(u => !b[u.id]).forEach(u => o.push(`Branch ${u.name} is removed (it was added later)`)); Object.values(b).filter(u => !a[u.id]).forEach(u => o.push(`Branch ${u.name} comes back`));
+  Object.values(b).filter(u => a[u.id] && !same(a[u.id], u)).forEach(u => o.push(`Branch ${a[u.id].name}: ${a[u.id].name !== u.name ? `name goes back to ${u.name}` : 'its settings go back'}`));
+  Object.keys({ ...c, ...p }).filter(k => !['units', 'budgetId', 'plan', 'gone', 'v', 'ver'].includes(k) && !same(c[k], p[k])).forEach(k => o.push(L[k] || 'Other settings'));
+  for (const k of keys) if (k !== 'config' && !same(now(k) ?? null, data[k] ?? null)) o.push(/^base:/.test(k) ? `Base figures of ${((a[k.slice(5)] || b[k.slice(5)]) || {}).name || 'a branch'}` : /^baseR:/.test(k) ? `Regional costs of ${(regionById(k.slice(6)) || {}).name || 'a region'}` : /^hist:/.test(k) ? 'Sales history' : /^inc/.test(k) ? 'Incentive settings' : 'Price list settings');
+  return [...new Set(o)];
+}
+async function copyRestore(id) {
+  const x = ((ui.copies || {}).list || []).find(y => String(y.id) === String(id)); if (!x) return;
+  let data; try { data = await cpRpc('planner_copy_get', { cid: x.id }); } catch (e) { return toast(cpErr(e)); } if (!data) return toast('That copy is no longer kept.');
+  if (Store.unsaved()) return toast('Some changes are not saved yet. Wait until the header says Saved, then try again.');
+  const L = copyDiff(x, data); if (!L.length) return toast('Nothing would change: this copy is the same as now.');
+  const ok = await askCode(x.kind === 'budget' ? `Are you sure? This puts back the budget "${(x.info || {}).name || ''}".` : `Are you sure? This puts the set-up and base figures back to how they were before ${x.why === 'day' ? 'the changes' : 'the restore'} of ${fmtDate(x.day)}. Budgets, plans and actuals stay.`, L, code => cpRpc('planner_restore', { cid: x.id, code }));
+  if (!ok) return;
+  Undo.clear(); await Store.loadRemote(); ui.per.bud = null; ui.copies = null; toast('Restored. What it replaced is kept under Saved copies.'); appSoon(3000); render();
+}
 function exportBar() {
   const v = VIEWS[ui.tab]; if (!v || ui.tab === 'incentives' || ui.tab === 'incscen' || ui.tab === 'taskeff') return '';
   return `<div class="exportbar"><button class="btn" data-act="export" data-kind="print">🖨 Print</button>${v.pdf ? '<button class="btn" data-act="export" data-kind="pdf">⬇ PDF</button>' : ''}<button class="btn" data-act="export" data-kind="xlsx">⬇ Excel</button></div>`;
@@ -6108,7 +6169,7 @@ document.addEventListener('click', async e => {
       const ok = await Store.set('budget:' + id, full), ok2 = ok && await saveCfg(c => { c.budgetId = id; }); ui.per.bud = null;
       if (ok2 !== false && Store.get('config').budgetId === id && !Store.unsaved()) await Store.delMany(old); // only once the new one is safely saved
       Undo.clear(); // an approval replaces the earlier budgets, so Undo must not step back over it
-      toast('Budget approved and locked. It replaces the earlier budgets for these months.'); return go();
+      toast('Budget approved and locked. It replaces the earlier budgets for these months; the one before is kept in Set-up › Settings › Saved copies.'); return go();
     }
     case 'print-budget': await TM.load(); return withFolded(printBudget);
     case 'print-budget-si': return printBudgetSi();
@@ -6160,6 +6221,8 @@ document.addEventListener('click', async e => {
       if (n1.length < 4 || n1 !== n2) return toast('The new PIN must be at least 4 characters and match.');
       const h = await sha256(PIN_SALT + n1); await saveCfg(c => { c.pinHash = h; }); toast('PIN changed.'); return go();
     }
+    case 'copy-restore': if (!isUnlocked()) return; return copyRestore(d.id);
+    case 'copy-code': { const o = $('#cp-old').value, n = $('#cp-new').value; if (!o || !n) return toast('Type the present code and the new one.'); try { await cpRpc('planner_code_set', { old_code: o, new_code: n }); toast('Edit code changed.'); $('#cp-old').value = $('#cp-new').value = ''; } catch (e) { toast(cpErr(e)); } return; }
     case 'backup': { const blob = new Blob([JSON.stringify({ app: 'salgado-planner', at: new Date().toISOString(), data: Object.fromEntries(Object.entries(Store.data).filter(([k]) => !k.startsWith('bak:'))) }, null, 1)], { type: 'application/json' }); const url = URL.createObjectURL(blob); const el = document.createElement('a'); el.href = url; el.download = `sb-planner-backup-${todayStr()}.json`; document.body.appendChild(el); el.click(); el.remove(); setTimeout(() => URL.revokeObjectURL(url), 2000); return; }
     case 'dl-old': { const b = Store.get('bak:v8'); if (!b) return toast('No old copy kept.'); const blob = new Blob([JSON.stringify({ app: 'salgado-planner', at: b.at, data: b.data })], { type: 'application/json' }); const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'sb-planner-before-v9.json'; a.click(); return; }
     case 'lg-pw': case 'lg-del': case 'lg-create': case 'lg-reload': case 'lg-reqdone': case 'bpl-create': return loginsAct(d);
@@ -6402,7 +6465,7 @@ document.addEventListener('change', async e => {
     case 'restore': {
       const f = el.files && el.files[0]; el.value = ''; if (!f) return;
       if (!await needUnlock('Restoring a backup replaces all data.')) return;
-      try { const j = JSON.parse(await f.text()); if (!j.data || !j.data.config) throw new Error('not a planner backup'); if (!await askConfirm(`Replace all data with the backup from ${fmtDate((j.at || '').slice(0, 10))}?`)) return; await Store.replaceAll(j.data); await ensureConfig(); toast('Backup restored.'); render(); }
+      try { const j = JSON.parse(await f.text()); if (!j.data || !j.data.config) throw new Error('not a planner backup'); const ask = `Replace ALL data (set-up, plans, budgets and actuals) with the backup of ${fmtDate((j.at || '').slice(0, 10))}? Everything entered since then is lost.`; if (online() ? !await askCode(ask, [], async code => { if (!await cpRpc('planner_code_ok', { code })) throw new Error('The edit code is wrong. Nothing was changed.'); }) : !await askConfirm(ask)) return; await Store.replaceAll(j.data); Undo.clear(); await ensureConfig(); toast('Backup restored.'); render(); }
       catch (err) { toast('That file is not a planner backup.'); }
       return;
     }
