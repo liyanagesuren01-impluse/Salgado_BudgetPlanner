@@ -805,6 +805,10 @@ function ohBOf(x) { x = x || {}; const o = x.ohB || {}; if (OH_ITEMS.some(([k]) 
 const ohBSum = o => sum(OH_ITEMS.map(([k]) => num((o || {})[k])));
 // Regional cost headings: each region keeps its own list (baseR:<region>.heads); amounts per heading in rc{}, their total in 'oreg'.
 const regHeads = rid => ((Store.get('baseR:' + rid) || {}).heads || []);
+// Costs of one month only, typed in the monthly planner below the sales: advertising (p.adv) and one-off costs (p.one = [{ n, v }]).
+// They belong to that month's record and are never carried into other months.
+const oneList = p => (p && Array.isArray(p.one) ? p.one : []);
+const monthOnlyC = p => { const o = {}, add = (n, v) => { if (Math.abs(num(v)) >= 0.5) o[n] = (o[n] || 0) + num(v); }; add('Advertising', (p || {}).adv); oneList(p).forEach(x => add(String(x.n || '').trim() || 'One-off cost', x.v)); return o; };
 const xoCOf = (n, v) => Math.abs(num(v)) >= 0.5 ? { [String(n || '').trim() || 'Other costs']: num(v) } : {};
 
 function baseOf(u) {
@@ -1110,7 +1114,7 @@ function regionPlan(rid, ym) {
       L.ss = pi.staff.ss.cost; L.oh = pi.fix.oh; L.chef = isRest(u) ? pi.fix.chef : 0; L.branchExp = pi.fix.branchExp; L.fin = pi.fix.fin;
       L.bm = pi.bmRs; if (isRest(u)) L.wastage = 0;
       { const b = baseOf(u), f = b.oh ? pi.fix.oh / b.oh : 0; L.ohB = b.oh ? Object.fromEntries(Object.entries(b.ohB).map(([k, v]) => [k, v * f])) : { oth: pi.fix.oh }; } // the base mix, scaled to the planned total
-      L.xoC = xoCOf(pi.xoN, pi.fix.xo);
+      L.xoC = xoCOf(pi.xoN, pi.fix.xo); for (const [n, v] of Object.entries(monthOnlyC(planRec(u)[ym]))) L.xoC[n] = (L.xoC[n] || 0) + v;
       L.capex = pi.capex; L.maint = pi.maint; L.oh += pi.maint;
       if (isRest(u)) { FIX_REG.forEach(k => { L[k] = pi.fix[k]; }); L.rmSal = pi.rmSalRs; }
       for (const g of Object.keys(pi.staff)) if (g !== 'ss') L.prodS[g] = pi.staff[g].cost;
@@ -1878,7 +1882,7 @@ function benchBars(rows, bl) {
 // ---------- Monthly planner ----------
 // The extra cost line (outside the usual lines): a description and rupees a month, carried on until changed.
 function xoLever(u, pi, b0) {
-  return `<div class="lv"><div class="nm">Other cost (outside the usual lines)<small>today ${money(b0.xo)} → ${money(pi.fix.xo)} a month · shown after branch overheads, hidden when zero</small>
+  return `<div class="lv"><div class="nm">Other cost that repeats every month<small>today ${money(b0.xo)} → ${money(pi.fix.xo)} a month, carried into later months. For one month only, use "Advertising and one-off costs" below the sales table</small>
     <input class="txt" id="xon-${u.id}" data-ch="xon" data-uid="${u.id}" value="${esc(pi.xoN || '')}" placeholder="Description" style="margin-top:4px;max-width:220px" ${can.plan() ? '' : 'disabled'}></div>
     <div class="pay">${stepper('fix-xo', Math.round(pi.fix.xo), 5000, 'data-act="step" data-kind="fix" data-k="xo"')}</div></div>`;
 }
@@ -1934,7 +1938,7 @@ VIEWS.planner = {
     const extras = sc.kind === 'group' ? '' : ui.no ? `${openingCard(sc, ym)}${capexCard(us, ym)}` : `<div class="grid2">${capexCard(us, ym)}${openingCard(sc, ym)}</div>`;
     const zeroS = scopeUnits(sc).filter(u => { const P = unitL(u, ym, 'plan'); return P && P.sales <= 0 && (P.prod + P.ss + P.oh + P.bm) > 0; });
     return `${zeroS.length ? `<div class="callout warn"><b>No sales planned for ${monthLabel(ym)}</b> at ${zeroS.map(u => esc(u.name)).join(', ')}, but staff and overheads are still in the plan, so it shows a loss. If that is not intended, clear the sales boxes for the month (empty returns them to the normal figure).</div>` : ''}<div class="card"><header><h2>${esc(scopeName(sc))} · ${monthLabel(ym)}</h2><span class="btns">${daySeg()}<span class="note">Plan${ui.daily ? ` · per day (÷ ${dim(ym)} days)` : ''}</span></span></header>${tabs}</div>${extras}
-      ${sc.kind === 'group' ? '' : salesTableCard(us, ym)}
+      ${sc.kind === 'group' ? '' : salesTableCard(us, ym) + monthOnlyCard(us, ym)}
       <div class="card"><header><h2>Planned P&L · ${monthLabel(ym)}</h2><label class="tick"><input type="checkbox" data-ch="showcats" ${ui.showCats ? 'checked' : ''}> sales by category</label></header>${plTable([{ label: monthLabel(ym) + (ui.daily ? ' · per day' : ''), L: perDay(L, dim(ym)) }], { cats: ui.showCats, rest: scopeAllRest(sc), pctOfSales: true })}</div>
       ${changesCard(sc, ym)}`;
   },
@@ -2087,6 +2091,18 @@ function openingCard(sc, ym) {
       ${[['branchExp', 'Branch expenses'], ['oh', 'Branch overheads'], ...(payOn() ? [['bm', 'Supervisor / manager']] : []), ['ss', 'Sales & service staff'], ['fin', 'Finance cost (e.g. loan interest)']].map(([k, l]) => `<label class="fld"><span>${l} (Rs a month)</span>${fIn(k, n[k])}</label>`).join('')}<label class="fld"><span>Sales staff: senior</span>${fIn('ssSen', n.ssSen)}</label><label class="fld"><span>Sales staff: junior</span>${fIn('ssJun', n.ssJun)}</label></div>
     <div class="btns" style="margin-top:10px"><button class="btn primary" data-act="opening-add">Add ${esc(n.name || 'the new outlet')}, opening ${monthLabel(ym)}</button></div>
     <div class="lv-h">Save these figures as a template</div><div class="btns" style="align-items:center"><input class="txt" id="no-tplname" data-ch="no" data-f="tplName" data-type="txt" value="${esc(n.tplName || '')}" placeholder="Template name, e.g. Small outlet with a short-eats kitchen" style="min-width:300px"><button class="btn" data-act="tpl-save">Save as template</button></div></div>`;
+}
+// Advertising and one-off costs of this month only, below the sales table. One empty one-off row is always ready.
+function monthOnlyCard(us, ym) {
+  if (!us.length) return '';
+  const dis = can.plan() ? '' : 'disabled';
+  const T = us.map(u => sum(Object.values(monthOnlyC(planRec(u)[ym])))), many = us.length > 1;
+  const box = (u, k, i, v, l) => `<input class="num" style="width:120px" id="one-${u.id}-${k}${i}" data-ch="${k === 'adv' ? 'adv' : 'one'}" data-uid="${u.id}" data-i="${i}" data-f="v" value="${isNum(v) ? v : ''}" placeholder="0" aria-label="${esc(u.name)} ${l}" ${dis}>`;
+  const rows = u => { const p = planRec(u)[ym] || {}, L = oneList(p);
+    return `${many ? `<tr class="total"><td colspan="3">${esc(u.name)}</td></tr>` : ''}<tr><td>Advertising</td><td>${box(u, 'adv', '', p.adv, 'advertising')}</td><td></td></tr>
+      ${[...L, {}].map((x, i) => `<tr><td><input class="txt" style="width:100%;min-width:150px;max-width:340px" id="one-${u.id}-n${i}" data-ch="one" data-uid="${u.id}" data-i="${i}" data-f="n" value="${esc(x.n || '')}" placeholder="${i === L.length ? 'One-off cost, e.g. extra labour for April New Year' : 'Description'}" aria-label="${esc(u.name)} one-off cost description" ${dis}></td><td>${box(u, 'v', i, x.v, 'one-off cost amount')}</td><td>${i < L.length && !dis ? `<button class="reset" data-act="one-del" data-uid="${u.id}" data-i="${i}" title="Remove this cost">✕</button>` : ''}</td></tr>`).join('')}`; };
+  return `<div class="card"><header><h2>Advertising and one-off costs · ${monthLabel(ym)}</h2><span class="note">For ${monthLabel(ym)} only: nothing here repeats in other months. Amounts are for the whole month.</span></header>
+    <div class="tw"><table><thead><tr><th>Cost</th><th>${monthLabel(ym)} (Rs)</th><th></th></tr></thead><tbody>${us.map(rows).join('')}<tr class="total"><td>Total</td><td data-v="${sum(T)}">${money(sum(T))}</td><td></td></tr></tbody></table></div></div>`;
 }
 function salesTableCard(us, ym) {
   if (!us.length) return '';
@@ -2280,6 +2296,7 @@ function planChanges(u, ym) {
   }
   for (const k of BASE_LINES) if (isNum((p.adj || {})[k])) add('adj.' + k, LEVER_LABEL[k] || lineLabel(k), (bp[k] + (prev ? prev.adj[k] : 0) / 100) * 100, (bp[k] + o.adj[k] / 100) * 100, 'pp');
   for (const k of FIX_LINES) if (isNum((p.fix || {})[k]) || isNum((p.fixD || {})[k])) add('fix.' + k, LEVER_LABEL[k] || lineLabel(k).replace('of which ', ''), prev ? prev.fix[k] : num(b[k]), o.fix[k], 'money');
+  Object.entries(monthOnlyC(p)).forEach(([n, v]) => add('one.' + n, `${n} (this month only)`, 0, v, 'money'));
   if (canSeePay()) for (const k of ['bm', 'rmSal']) if (isNum((p.pay || {})[k])) add('pay.' + k, k === 'bm' ? 'Branch manager pay' : 'Regional manager pay', prev ? prev[k + 'Rs'] : num(b[k]), o[k + 'Rs'], 'money');
   for (const [g, h] of Object.entries(p.staff || {})) {
     const x = o.staff[g]; if (!x || !h || !(h.sen || h.jun || h.inc || isNum(h.paysen) || isNum(h.payjun))) continue;
@@ -2302,7 +2319,7 @@ const chgVal = (x, v) => x.kind === 'money' ? money(v) : x.kind === 'chg' ? `${v
 const chgItem = x => { const f = x.id.split(':').slice(2).join(':'), [g, k] = [f.split('.')[0], f.split('.').slice(1).join('.')];
   if (g === 'sales') return 'Sales · ' + catById(k).name; if (g === 'rm') return 'Raw material' + (k === '_all' ? '' : ' · ' + catById(k).name);
   if (g === 'staff') return k === 'ss' ? 'Sales & service staff' : 'Production staff'; if (g === 'price' || g === 'infl') return 'Prices';
-  if (g === 'pay') return k === 'bm' ? 'Branch overheads' : 'Regional manager';
+  if (g === 'one') return 'Other costs'; if (g === 'pay') return k === 'bm' ? 'Branch overheads' : 'Regional manager';
   const M = { wastage: 'Wastage', gaspack: 'Gas & packing', branchExp: 'Branch expenses', ss: 'Sales & service staff', oh: 'Branch overheads', bm: 'Branch overheads', xo: 'Other costs', chef: 'Production staff', bo: 'Back office staff', comp: 'Compliance cost', ho: 'HO fees', rmSal: 'Regional manager', oreg: 'Other regional cost', fin: 'Other' };
   return M[k] || 'Other'; };
 const chgTask = x => TM.rows.find(r => !r.parent_id && r.src && r.src.chg === x.id);
@@ -6427,6 +6444,7 @@ document.addEventListener('click', async e => {
     case 'tm-old-clear': return tmOldClear();
     case 'wi-reset': ui[d.w] = {}; return go();
     case 'step': return stepAction(d, +d.d);
+    case 'one-del': { const u = unitById(d.uid); if (!u || !can.plan()) return; await updPlan(u, PYM(), p => { const L = oneList(p).filter((x, i) => i !== +d.i); if (L.length) p.one = L; else delete p.one; }); return go(); }
     case 'preset': { const u = unitById(d.uid); await updPlan(u, PYM(), p => { if (p[d.f]) delete p[d.f][d.k]; }); const key = `dec:chg:${u.id}:${PYM()}:${d.f === 'sales' ? 'sales' : 'rm'}.${d.k}`; const dc = Store.get(key); if (dc && dc.status !== 'tasked') await Store.del(key); return go(); }
     case 'cat-remove': {
       if (!await needUnlock('Removing a category from a branch changes its base figures.')) return;
@@ -6707,6 +6725,10 @@ document.addEventListener('change', async e => {
     }
     case 'hcpay': return setStaff(unitById(ui.scope.id), PYM(), d.g, 'pay' + d.gr, val.trim() === '' ? undefined : num(val));
     case 'hcinc': return setStaff(unitById(ui.scope.id), PYM(), d.g, 'inc', val.trim() === '' ? undefined : num(val));
+    case 'adv': { const u = unitById(d.uid); if (!u || !can.plan()) return render(); await updPlan(u, PYM(), p => { if (val.trim() === '') delete p.adv; else p.adv = Math.max(0, num(val)); }); return render(); }
+    case 'one': { const u = unitById(d.uid), i = +d.i; if (!u || !can.plan()) return render();
+      await updPlan(u, PYM(), p => { const L = [...oneList(p)], x = { ...(L[i] || {}) }; if (d.f === 'n') x.n = val.trim(); else if (val.trim() === '') delete x.v; else x.v = Math.max(0, num(val));
+        if (!x.n && !isNum(x.v)) L.splice(i, 1); else L[Math.min(i, L.length)] = x; if (L.length) p.one = L; else delete p.one; }); return render(); }
     case 'capex': {
       const u = unitById(d.uid), ym = PYM(); await updPlan(u, ym, p => { if (val === '') delete p[d.k]; else p[d.k] = num(val); });
       const p = planRec(u)[ym] || {}, cx = num(p.capex), mt = num(p.maint);
