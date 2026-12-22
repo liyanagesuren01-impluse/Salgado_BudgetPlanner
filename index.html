@@ -7044,7 +7044,51 @@ function appBuild() {
     for (const [u, p] of got) { const o = got.filter(y => y[0] !== u).map(y => y[1]); P.rm.push({ unit_id: u.id, region_id: u.regionId, ym: m, item: x.kind === 'restaurant' ? x.name + ' (restaurants)' : x.name, per: x.unit || null, price: p, avg_others: o.length ? Math.round(sum(o) / o.length * 100) / 100 : null, others: o.length }); }
   }
   const one = new Set(); P.rm = P.rm.filter(x => { const k = [x.unit_id, x.ym, x.item].join('|'); return one.has(k) ? false : one.add(k); });
+  P.score = appScore(P, us, scopes, now);
   return P;
+}
+// The app's scoreboard: one row per branch, region and the group. What is entered, sales so far, the last finished month against its
+// budget, cost ratios, and prices out of line. The app adds the colours, the days late and the tasks.
+// Why profit before tax differs from budget, in rupees: lower sales at the budgeted margin, costs that move with sales at their
+// extra % of sales, fixed costs at their extra rupees. The parts add up to the whole gap.
+const SCORE_VAR = [['cos', L => L.rm + L.tr], ['sscl', L => L.sscl || 0], ['wastage', L => L.wastage], ['gaspack', L => L.gaspack]];
+const SCORE_FIX = [['branchExp', L => L.branchExp], ['prod', L => L.prod], ['ss', L => L.ss], ['inc', L => L.inc || 0], ['oh', L => L.oh + L.bm], ['xo', L => L.xo || 0], ['back', L => L.back], ['fin', L => L.fin || 0]];
+function scoreGap(A, B) {
+  const ra = getV(A, 'rev'), rb = getV(B, 'rev'); if (!ra || !rb) return [];
+  return [['sales', (ra - rb) * (1 - sum(SCORE_VAR.map(([, f]) => f(B))) / rb)], ...SCORE_VAR.map(([k, f]) => [k, -(f(A) / ra - f(B) / rb) * ra]), ...SCORE_FIX.map(([k, f]) => [k, -(f(A) - f(B))])].map(([k, v]) => [k, Math.round(v)]);
+}
+function appScore(P, us, scopes, now) {
+  const al = CFG().alerts || {}, R = Math.round, pc = (f, L) => L && getV(L, 'rev') ? R(f(L) / getV(L, 'rev') * 1000) / 10 : null, out = [];
+  const okIn = (u, m) => { if (!openIn(u, m)) return false; const x = regionActual(u.regionId, m).meta[u.id]; return !!x && x.src === 'month' && !x.incomplete; };
+  const last = ymAdd(now, -1), avgO = (L, u) => { const o = L.filter(y => y[0] !== u).map(y => y[1]); return o.length ? sum(o) / o.length : null; };
+  const SP = {}; for (const x of pcItems()) { const got = us.filter(u => u.type !== 'franchise' && openIn(u, now) && unitKind(u) === (x.kind || 'bakery')).map(u => [u, (pcPrice(u.id, now, x.id) || {}).v]).filter(([, p]) => p > 0);
+    for (const [u, p] of got) { const a = avgO(got, u), o = SP[u.id] = SP[u.id] || { n: 0, out: [] }; o.n++; if (a && Math.abs(p / a - 1) >= .1) o.out.push([x.name, p, R(a * 100) / 100, R((p / a - 1) * 100)]); } }
+  for (const [s, scope, region_id] of scopes) {
+    const un = s.kind === 'unit' ? unitById(s.id) : null, open = scopeUnits(s).filter(u => us.includes(u)), L = { al: [num(al.amber), num(al.red)] };
+    if (un) {
+      L.ent = [last, ymAdd(now, -2)].filter(m => openIn(un, m)).map(m => { const x = regionActual(un.regionId, m).meta[un.id] || {}; return okIn(un, m) ? { m, st: 'ok' } : { m, st: !x.src || x.src === 'none' ? 'none' : x.src === 'weekly' ? 'week' : 'part', miss: (x.missing || []).slice(0, 6), more: Math.max(0, (x.missing || []).length - 6) }; });
+      const rm = P.rm.filter(x => x.unit_id === un.id && x.ym === last), hi = rm.filter(x => x.others > 0 && x.avg_others > 0 && x.price >= x.avg_others * 1.1 - 1e-9).map(x => [x.item, x.price, x.avg_others, R((x.price / x.avg_others - 1) * 100)]).sort((a, b) => b[3] - a[3]);
+      L.rm = { m: last, n: rm.length, hi: hi.slice(0, 8), more: Math.max(0, hi.length - 8) };
+      const sp = SP[un.id] || { n: 0, out: [] }; sp.out.sort((a, b) => Math.abs(b[3]) - Math.abs(a[3])); L.sp = { n: sp.n, out: sp.out.slice(0, 8), more: Math.max(0, sp.out.length - 8) };
+    }
+    { const ids = new Set(open.map(u => u.id)), W = P.week.filter(w => w.ym === now && ids.has(w.unit_id)), dy = w => +w.to_day.slice(8) - +w.from_day.slice(8) + 1, bud = u => { const f = P.fig.find(x => x.scope === 'u:' + u.id && x.ym === now && x.kind === 'bud'); return f ? f.lines.sales : 0; };
+      const X = open.map(u => { const w = W.filter(y => y.unit_id === u.id), d = sum(w.map(dy)); return { s: sum(w.map(y => y.sales)), d, due: bud(u) * d / dim(now), b: bud(u) }; });
+      L.wk = { m: now, b: R(sum(X.map(x => x.b))), s: sum(X.map(x => x.s)), due: R(sum(X.map(x => x.due))), end: R(sum(X.filter(x => x.d).map(x => x.s / x.d * dim(now)))), eb: R(sum(X.filter(x => x.d).map(x => x.b))), last: W.map(w => w.to_day).sort().pop() || '', n: X.filter(x => x.d).length, of: X.filter(x => x.b).length }; }
+    const m = [last, ymAdd(now, -2), ymAdd(now, -3)].find(x => open.some(u => okIn(u, x)));
+    if (m) {
+      const set = new Set(open.filter(u => okIn(u, m)).map(u => u.id)), A = scopeL(s, m, 'actual', set), hasB = inBudget(m) || months().includes(m), B = hasB ? scopeL(s, m, 'bp', set) : null, K = scopeL(s, m, 'bench', set);
+      if (A && A.sales) {
+        const line = X => ({ sales: R(getV(X, 'rev')), pbt: R(X.pbt), np: R(X.np) }), st = X => X.prod + X.ss, oh = X => X.oh + X.bm + (X.xo || 0);
+        L.pl = { m, a: line(A), b: B && B.sales ? line(B) : null, plan: hasB && !inBudget(m) ? 1 : 0, gap: B && B.sales ? scoreGap(A, B).filter(x => Math.abs(x[1]) >= 500) : [], miss: open.filter(u => openIn(u, m) && !set.has(u.id)).map(u => u.name) };
+        L.ra = [['cos', X => X.rm + X.tr], ['staff', st], ['oh', oh]].map(([k, f]) => [k, pc(f, A), B && B.sales ? pc(f, B) : null, pc(f, K)]);
+      }
+    }
+    out.push({ scope, region_id, unit_id: un ? un.id : null, name: un ? un.name : s.kind === 'group' ? 'All branches' : (regionById(s.id) || {}).name || '', kind: 'main', lines: L });
+  }
+  // Incentives approved but not marked paid (they are paid by the 10th of the month after): only directors and the operations head receive this row.
+  const inc = {}; for (const k of Store.keys('inc:appr:')) { const r = Store.get(k), m = k.split(':')[2]; if (!r || r.status !== 'approved' || !r.snap) continue; const o = inc[m] = inc[m] || { m, n: 0, amt: 0 }; o.n++; o.amt += R(num(r.snap.pay)); }
+  out.push({ scope: 'g', region_id: null, unit_id: null, name: '', kind: 'inc', lines: { list: Object.values(inc).filter(x => x.amt > 0).sort((a, b) => a.m.localeCompare(b.m)) } });
+  return out;
 }
 const appCan = () => online() && ['director', 'exec', 'ops', 'accountant'].includes(myRole());
 function appSoon(ms = 15000) { if (AppLink.off || !appCan()) return; clearTimeout(AppLink.t); AppLink.t = setTimeout(appSend, ms); }
