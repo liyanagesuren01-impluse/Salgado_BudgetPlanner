@@ -1215,11 +1215,13 @@ function regionActual(rid, ym) {
       if (wk) {
         const P = unitL(u, ym, 'bp') || blankL();
         ['branchExp', 'ss', 'oh', 'bm', 'chef', 'capex', 'maint', 'fin', ...(isRest(u) ? REG_LINES : [])].forEach(k => { L[k] = P[k] || 0; });
-        L.prodS = { ...(P.prodS || {}) }; L.ohB = { ...(P.ohB || {}) };
+        L.prodS = { ...(P.prodS || {}) }; L.ohB = { ...(P.ohB || {}) }; L.xoC = { ...(P.xoC || {}) };
       } else {
         const lines = ['ss', 'oh', 'bm'].concat(isRest(u) ? ['chef', ...REG_LINES] : []).concat(hasFin(u) ? ['fin'] : []);
         lines.forEach(k => { L[k] = num(v[k]); if (!isNum(v[k]) && k !== 'bm' && !REG_LINES.includes(k)) missing.push(k === 'oh' ? 'Branch overheads' : lineLabel(k)); }); L.ohB = ohBOf(v); // regional cost lines are optional (older figures)
         L.capex = num(v.capex); L.maint = num(v.maint); L.branchExp = num(v.branchExp); L.oh += L.maint; if (!isNum(v.branchExp)) missing.push('Branch expenses');
+        for (const [n, x] of Object.entries(v.xc || {})) if (isNum(x)) L.xoC[n] = num(x); // advertising, one-off and other named costs
+        actXoNames(u, ym, {}).forEach(n => { if (!isNum((v.xc || {})[n])) missing.push(n); });
         for (const k of Object.keys(prodCostsBase(u))) { L.prodS[k] = num((v.prod || {})[k]); if (!isNum((v.prod || {})[k])) missing.push('Production staff · ' + secById(k).name); }
         for (const [k, x] of Object.entries(v.prod || {})) if (!(k in L.prodS) && num(x)) L.prodS[k] = num(x); // a production unit closed since
       }
@@ -2475,6 +2477,8 @@ function syncTotals(x) {
   return x;
 }
 // Branch manager / regional manager pay boxes only for a director; otherwise they are entered inside branch overheads / back office staff.
+// Costs entered by name in a month's actuals (v.xc): those in the month's budget (or plan), plus any typed in.
+const actXoNames = (u, ym, v) => [...new Set([...Object.entries((unitL(u, ym, 'bp') || {}).xoC || {}).filter(([, x]) => Math.abs(num(x)) >= 0.5).map(([n]) => n), ...Object.keys((v || {}).xc || {})])];
 const ACT_LINES = u => [...(isRest(u) ? [] : ['wastage']), 'gaspack', 'branchExp', 'ss', ...(isRest(u) ? ['chef'] : []), 'oh', 'maint', 'capex']; // 'oh' = the branch overheads breakdown (with the branch manager when pay is shown)
 const actLabel = k => k === 'xo' ? 'Other costs' : k === 'oh' ? (payOn() ? 'Branch overheads (without maintenance)' : 'Branch overheads (incl. branch manager pay, without maintenance)') : k === 'bo' && !payOn() ? 'Back office staff (incl. regional manager pay)' : k === 'maint' ? 'Maintenance' : k === 'chef' ? 'Chef salary' : lineLabel(k);
 // Months that can be entered: from 2 months before the plan starts up to the current month.
@@ -2540,7 +2544,7 @@ function entryCard(t) {
   const get = (o, k, c) => k === 'ohB' ? ohBOf(o)[c] : c ? ((o || {})[k] || {})[c] : (o || {})[k]; // older months: the overheads total shows as other overheads
   const row = (label, k, c, budV) => {
     const val = get(v, k, c), pv = prevA ? get(prevA.v, k, c) : null, wv = wk(o => get(o, k, c));
-    return `<tr><td>${esc(label)}</td><td><input class="num" id="ae-${k}-${c || ''}" data-ch="actual" data-prefix="${prefix}" data-period="${period}" data-k="${k}" data-c="${c || ''}" value="${isNum(val) ? val : ''}" ${locked ? 'disabled' : ''}></td>
+    return `<tr><td>${esc(label)}</td><td><input class="num" id="ae-${k}-${esc(c || '')}" data-ch="actual" data-prefix="${prefix}" data-period="${period}" data-k="${k}" data-c="${esc(c || '')}" value="${isNum(val) ? val : ''}" ${locked ? 'disabled' : ''}></td>
       <td class="note">${isNum(pv) ? full(pv) : '—'}</td><td class="note">${budV != null ? full(budV * share) : '—'}</td>${isMonth ? `<td class="note">${wv != null ? full(wv) : '—'}</td>` : ''}</tr>`;
   };
   let rows = '';
@@ -2581,6 +2585,12 @@ function entryCard(t) {
         if (!regHeads(u.regionId).length) rows += `<tr><td colspan="${isMonth ? 5 : 4}" class="note">No regional cost headings yet for this region: add them under Set-up › Base figures.</td></tr>`;
       }
     });
+    if (isMonth) {
+      const bx = (unitL(u, monthYm, 'bp') || {}).xoC || {};
+      rows += `<tr class="head"><td colspan="5">Advertising and one-off costs (this month only: not to be entered again in the lines above)</td></tr>`;
+      ['Advertising', ...actXoNames(u, monthYm, v).filter(n => n !== 'Advertising')].forEach(n => { rows += row(n, 'xc', n, num(bx[n])); });
+      if (!locked) rows += `<tr><td colspan="5"><input class="txt" id="ae-xn" data-ch="act-xn" data-prefix="${prefix}" data-period="${period}" style="width:100%;max-width:380px" placeholder="Another one-off cost: type what it was, then its amount" aria-label="Another one-off cost"></td></tr>`;
+    }
     const secs = Object.keys(prodCostsBase(u));
     if (!isMonth) rows += `<tr><td colspan="4" class="note">A week takes sales, raw material / purchases, wastage and gas & packing. Staff, overheads and other fixed costs are entered with the month; until then the ${inBudget(ymRef) ? 'budget' : 'plan'} figures are used.</td></tr>`;
     if (secs.length && isMonth) { rows += `<tr class="head"><td colspan="${isMonth ? 5 : 4}">Production staff cost (each production unit and small centre at this branch)</td></tr>`; secs.forEach(s => { rows += row(secById(s).name, 'prod', s, bud ? (bud.prodS || {})[s] || 0 : null); }); }
@@ -6756,6 +6766,8 @@ document.addEventListener('change', async e => {
       const ev = Store.get(d.key); if (ev && ev.status === 'done') { toast('All tasks done: the event is complete.'); ui.openTask = null; }
       return render();
     }
+    case 'act-xn': { const n = val.trim(); if (!n || !can.actuals()) return render(); const key = `${d.prefix}:${d.period}`; if ((Store.get(key) || {}).submitted) return render();
+      await updRec(key, r => { r.v = r.v || {}; r.v.xc = { ...(r.v.xc || {}) }; if (!isNum(r.v.xc[n])) r.v.xc[n] = 0; r.at = new Date().toISOString(); }, { v: {} }); return render(); }
     case 'actual': {
       const key = `${d.prefix}:${d.period}`, rec = Store.get(key);
       if (rec && rec.submitted) { toast('This month is locked.'); return render(); }
