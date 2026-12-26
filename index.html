@@ -589,6 +589,8 @@ async function saveCfg(mut) { const c = clone(CFG()); mut(c); await Store.set('c
 // ---------- Structure helpers ----------
 const monthDiff = (a, b) => (+b.slice(0, 4) - +a.slice(0, 4)) * 12 + (+b.slice(5, 7) - +a.slice(5, 7));
 const monthRange = (from, n) => Array.from({ length: Math.max(1, n) }, (_, i) => ymAdd(from, i));
+// The month the plan's changes are carried forward from: the plan's first month, or an earlier one when the start was moved and the earlier changes were kept.
+const carryStart = () => { const p = CFG().plan; return p.carry && p.carry < p.start ? p.carry : p.start; };
 const months = () => monthRange(CFG().plan.start, num(CFG().plan.n) || 12);
 // Months anyone can pick: from 6 months before the plan up to the end of the plan or the budget, whichever is later.
 function selectableMonths() {
@@ -1033,7 +1035,7 @@ const rmFactor = (u, ym, c) => { const pf = priceInfl(u.regionId, ym); return fa
 // Effective inputs for one unit-month: sales and RM% default to the previous month (actual if entered), moved by any price / inflation change this month; cost levers carry forward.
 function planInputs(u, ym) {
   return Engine.m(`pi:${u.id}:${ym}`, () => {
-    const i = monthDiff(CFG().plan.start, ym), p = planRec(u)[ym] || {}, bp = basePct(u), b = baseOf(u), pf = priceInfl(u.regionId, ym);
+    const i = monthDiff(carryStart(), ym), p = planRec(u)[ym] || {}, bp = basePct(u), b = baseOf(u), pf = priceInfl(u.regionId, ym);
     const prevYm = ymAdd(ym, -1);
     let prevS = null, prevR = null, prevFrom = 'base';
     const act = (!u.opens || u.opens < ym) ? actualUnit(u, prevYm) : null;
@@ -1044,6 +1046,8 @@ function planInputs(u, ym) {
     let prevPI = null;
     if (i > 0 && (!u.opens || u.opens < ym)) prevPI = planInputs(u, prevYm);
     if (!prevS) { if (prevPI) { prevS = prevPI.salesC; prevR = prevPI.rmPct; prevFrom = 'plan'; } else { prevS = b.sales; prevR = bp.rm; } }
+    // Until last month is submitted, a product with nothing typed keeps its planned sales; once submitted, empty counts as zero.
+    if (prevFrom === 'actual' && !act.submitted) { const S0 = prevPI ? prevPI.salesC : b.sales; prevS = { ...prevS }; u.cats.forEach(c => { if (!isNum(prevS[c])) prevS[c] = num(S0[c]); }); }
     const o = { salesC: {}, rmPct: {}, adj: {}, heads: {}, salary: {}, staff: {}, capex: num(p.capex), maint: num(p.maint), ovr: {}, prevFrom, prevS, prevR };
     for (const c of costCats(u)) {
       const pc = factorOf(pf.price, c), ic = factorOf(pf.infl, c);
@@ -1087,7 +1091,7 @@ function planInputs(u, ym) {
 }
 function regionPlanInputs(rid, ym) {
   return Engine.m(`rpi:${rid}:${ym}`, () => {
-    const i = monthDiff(CFG().plan.start, ym), p = planRegRec(rid)[ym] || {}, prev = i > 0 ? regionPlanInputs(rid, ymAdd(ym, -1)) : null, o = { adj: {}, ovr: {} };
+    const i = monthDiff(carryStart(), ym), p = planRegRec(rid)[ym] || {}, prev = i > 0 ? regionPlanInputs(rid, ymAdd(ym, -1)) : null, o = { adj: {}, ovr: {} };
     REG_LINES.forEach(k => { o.adj[k] = isNum((p.adj || {})[k]) ? +p.adj[k] : prev ? prev.adj[k] : 0; if (isNum((p.adj || {})[k])) o.ovr[k] = true; });
     // Regional costs: fixed rupees for the whole region; re-shared when branches open, changed only with the levers.
     const br = baseRegion(rid); o.fix = {}; o.fixD = {}; FIX_REG.forEach(k => { const D = (p.fixD || {})[k], A = (p.fix || {})[k]; // as for branches: a difference from the base
@@ -1130,6 +1134,34 @@ function regionPlan(rid, ym) {
   });
 }
 
+// Moving the plan's first month later cuts off the changes made in the months before it. Ask first, showing what it does to the later months' net profit.
+// "Keep" saves only the month the changes began (plan.carry); no plan record is rewritten.
+function planNpWith(plan) {
+  const c = CFG(), old = c.plan; c.plan = plan; Engine.clear();
+  try { const ms = months(); return Object.fromEntries(c.units.map(u => [u.id, sum(ms.map(m => (unitL(u, m, 'plan') || {}).np || 0))])); } finally { c.plan = old; Engine.clear(); }
+}
+async function movePlanStart(val) {
+  const p = CFG().plan, from = carryStart(), fresh = { ...p, start: val }; delete fresh.carry; let next = fresh;
+  if (val > from) {
+    const kept = { ...fresh, carry: from }, K = planNpWith(kept), F = planNpWith(fresh), diff = CFG().units.filter(u => Math.abs(K[u.id] - F[u.id]) >= 1);
+    if (diff.length) {
+      const per = monthRange(val, num(p.n) || 12), tot = X => sum(Object.values(X)), row = (n, k, f, t) => `<tr${t ? ' class="total"' : ''}><td>${esc(n)}</td><td>${full(k)}</td><td>${full(f)}</td></tr>`;
+      const a = await askChoice(`Move the plan's start to ${monthLabel(val)}?`, `<p style="margin:0 0 8px">Changes made before ${monthLabel(val)} still affect the later months. Choose what happens to them. The approved budget does not change.</p>
+        <div class="tw" style="max-height:38vh;overflow:auto"><table class="zebra"><thead><tr><th>Planned net profit, Rs<br>${monthLabel(per[0])} – ${monthLabel(per[per.length - 1])}</th><th>Keep</th><th>Start fresh</th></tr></thead><tbody>${diff.map(u => row(u.name, K[u.id], F[u.id])).join('')}${row('All branches', tot(K), tot(F), 1)}</tbody></table></div>`,
+        [['keep', 'Keep the changes', 'The later months stay as they are planned now. If the base figures were already updated to include these changes, they would count twice.'], ['fresh', 'Start fresh', `Changes to staff, costs and sales made before ${monthLabel(val)} are left out. The plan starts from the base figures, or last month's actuals where entered.`]]);
+      if (!a) return render();
+      if (a === 'keep') next = kept;
+    }
+  }
+  await saveCfg(c => { c.plan = next; }); return render();
+}
+// Branch-months whose plan starts from a month that is not submitted yet, for the warning before a budget is approved.
+function openMonthsBehind(ms) {
+  const o = {};
+  for (const u of CFG().units) for (const m of ms) { if (!openIn(u, m) || planInputs(u, m).prevFrom !== 'actual') continue; const q = ymAdd(m, -1); if (!actualUnit(u, q).submitted) (o[q] = o[q] || []).push(u.name); }
+  return Object.keys(o).sort().map(q => `${monthLabel(q)}: ${o[q].join(', ')}`);
+}
+
 // ---------- Staff incentives in the P&L ----------
 // Incentives for a month's performance are paid, and shown, the following month.
 // Budget (record "incb"): the amounts paid in the plan's first month are entered (by branch and staff type; regional manager by region).
@@ -1140,7 +1172,7 @@ const INC_TYPE_KEYS = Object.keys(INC_TYPES);
 const INC_UNIT_TYPES = u => ['prod', 'sales', 'sto']; // typed into the incentive budget; managers, operations head, HR and head office accountants are worked out from their rules (planRuleInc)
 const incBudRec = () => Store.get('incb') || { u: {}, r: {} };
 function planIncentives(rid, ym, us, out) {
-  const ib = incBudRec(), start = CFG().plan.start; if (ym < start) return;
+  const ib = incBudRec(), start = carryStart(); if (ym < start) return;
   const prev = ym > start ? regionPlan(rid, ymAdd(ym, -1)) : null;
   for (const u of us) {
     const L = out[u.id], e = (ib.u || {})[u.id] || {}, bs = baseSales(u), ps = prev && prev[u.id] ? prev[u.id].sales : 0; L.incS = {};
@@ -1318,7 +1350,7 @@ function snapshotBudget(name, ms = months()) {
   }
   for (const u of c.units) for (const ym of ms) {
     if (!openIn(u, ym)) continue;
-    const pi = planInputs(u, ym), prev = monthDiff(c.plan.start, ym) > 0 && openIn(u, ymAdd(ym, -1)) ? planInputs(u, ymAdd(ym, -1)) : null, b0 = prodCostsBase(u);
+    const pi = planInputs(u, ym), prev = monthDiff(carryStart(), ym) > 0 && openIn(u, ymAdd(ym, -1)) ? planInputs(u, ymAdd(ym, -1)) : null, b0 = prodCostsBase(u);
     (extras.hc[u.id] = extras.hc[u.id] || {})[ym] = Object.fromEntries(Object.entries(pi.staff).map(([g, x]) => [g, { sen: x.sen, jun: x.jun }])); // budgeted people (for incentives)
     for (const [g, x] of Object.entries(pi.staff)) { const d = x.add.sen + x.add.jun; if (x.add.sen || x.add.jun) extras.staff.push({ unit: u.id, ym, sec: g, secName: staffName(g), change: d, sen: x.add.sen, jun: x.add.jun }); }
     if (pi.capex || pi.maint) extras.capex.push({ unit: u.id, ym, capex: pi.capex, maint: pi.maint });
@@ -1561,6 +1593,21 @@ function askBox(msg, withText, def) {
   });
 }
 const askConfirm = msg => askBox(msg, false);
+// A question with several answers: [[value, label, explanation], ...]. The first is suggested; Cancel or Escape gives null.
+function askChoice(title, html, choices) {
+  return new Promise(resolve => {
+    const back = document.createElement('div'); back.className = 'modal-back';
+    back.innerHTML = `<div class="modal" role="dialog" aria-modal="true" style="width:min(520px,94vw);max-height:92vh;overflow:auto"><h2>${esc(title)}</h2>${html}
+      ${choices.map(([v, l, t], i) => `<div style="margin-top:10px"><button class="btn${i ? '' : ' primary'}" data-v="${esc(v)}">${esc(l)}</button><p class="note" style="margin:3px 0 0">${esc(t)}</p></div>`).join('')}
+      <div class="btns" style="margin-top:14px"><button class="btn" id="ask-cancel">Cancel</button></div></div>`;
+    document.body.appendChild(back);
+    const done = v => { back.remove(); resolve(v); };
+    back.querySelectorAll('[data-v]').forEach(x => { x.onclick = () => done(x.dataset.v); });
+    back.querySelector('#ask-cancel').onclick = () => done(null);
+    back.addEventListener('keydown', e => { if (e.key === 'Escape') done(null); });
+    back.querySelector('[data-v]').focus();
+  });
+}
 // "Are you sure" with the edit code: "run" does the work, and the box stays open with the reason if it is refused.
 function askCode(msg, list, run) {
   return new Promise(resolve => {
@@ -2120,7 +2167,7 @@ function salesTableCard(us, ym) {
     return `<td><div class="cellpair"><input class="num${os ? ' ovr' : ''}" id="ps-${u.id}-${c}" data-ch="psales" data-uid="${u.id}" data-k="${c}" value="${Math.round(pi.salesC[c] / (ui.daily ? dim(ym) : 1))}" aria-label="${esc(u.name)} ${esc(catById(c).name)} sales">${os ? `<button class="reset" data-act="preset" data-uid="${u.id}" data-f="sales" data-k="${c}" title="Back to the default">↺</button>` : ''}${tick('sales.' + c)}</div></td>
       ${gpCell || gpIn().replace('</div></td>', tick('rm.' + c) + '</div></td>')}`;
   };
-  return `<div class="card"><header><h2>Sales by outlet · ${monthLabel(ym)}${ui.daily ? ' · per day' : ''}</h2><span class="note">Default: last month's actual if entered, otherwise last month's plan. Changed figures turn amber; they are listed under "Changes this month" at the bottom, where a tick makes a task.</span></header>
+  return `<div class="card"><header><h2>Sales by outlet · ${monthLabel(ym)}${ui.daily ? ' · per day' : ''}</h2><span class="note">Default: last month's actual if entered, otherwise last month's plan. Until last month is submitted, a product with nothing typed keeps its planned sales. Changed figures turn amber; they are listed under "Changes this month" at the bottom, where a tick makes a task.</span></header>
     <div class="tw"><table><thead><tr><th rowspan="2">Category</th>${us.map(u => `<th colspan="2" class="l">${esc(u.name)}</th>`).join('')}</tr><tr>${us.map(() => `<th>Sales (Rs${ui.daily ? ' a day' : ''})</th><th>GP %</th>`).join('')}</tr></thead><tbody>
     ${cats.map(c => `<tr><td>${esc(catById(c).name)}</td>${us.map((u, i) => cell(u, pis[i], c)).join('')}</tr>`).join('')}
     <tr class="total"><td>Total</td>${us.map((u, i) => { const S = sum(u.cats.map(c => pis[i].salesC[c])), R = sum(u.cats.map(c => pis[i].salesC[c] * pis[i].rmPct[c] / 100)), pi = pis[i];
@@ -2288,7 +2335,7 @@ const fmtPP = v => `${(+v).toFixed(1)}%`;
 function planChanges(u, ym) {
   if (!openIn(u, ym)) return [];
   const p = planRec(u)[ym] || {}, o = planInputs(u, ym), out = [], bp = basePct(u), b = baseOf(u);
-  const prev = monthDiff(CFG().plan.start, ym) > 0 && (!u.opens || u.opens < ym) ? planInputs(u, ymAdd(ym, -1)) : null;
+  const prev = monthDiff(carryStart(), ym) > 0 && (!u.opens || u.opens < ym) ? planInputs(u, ymAdd(ym, -1)) : null;
   const add = (f, label, from, to, kind) => Math.abs(num(from) - num(to)) < (kind === 'money' ? 1 : 0.05) ? 0 : out.push({ id: `${u.id}:${ym}:${f}`, uid: u.id, where: u.name, ym, label, from, to, kind });
   for (const c of u.cats) if (isNum((p.sales || {})[c])) add('sales.' + c, `${catById(c).name} sales`, num(o.prevS[c]) * salesFactor(u, ym, c), o.salesC[c], 'money');
   for (const rk of Object.keys(p.rmPct || {})) {
@@ -2310,7 +2357,7 @@ function planChanges(u, ym) {
 }
 function regionChanges(rid, ym) {
   const p = planRegRec(rid)[ym] || {}, ri = regionPlanInputs(rid, ym), r = (CFG().regions || []).find(x => x.id === rid) || { name: rid }, out = [];
-  const prev = monthDiff(CFG().plan.start, ym) > 0 ? regionPlanInputs(rid, ymAdd(ym, -1)) : null, br = baseRegion(rid);
+  const prev = monthDiff(carryStart(), ym) > 0 ? regionPlanInputs(rid, ymAdd(ym, -1)) : null, br = baseRegion(rid);
   const add = (f, label, from, to, kind) => kind !== 'chg' && Math.abs(num(from) - num(to)) < (kind === 'money' ? 1 : 0.05) ? 0 : out.push({ id: `${rid}:${ym}:${f}`, uid: rid, region: true, where: r.name, ym, label, from, to, kind });
   for (const k of FIX_REG) if (isNum((p.fix || {})[k]) || isNum((p.fixD || {})[k])) add('fix.' + k, LEVER_LABEL[k] || lineLabel(k), prev ? prev.fix[k] : num(br[k]), ri.fix[k], 'money');
   if (canSeePay() && isNum((p.pay || {}).rmSal)) add('pay.rmSal', 'Regional manager pay', prev ? prev.rmSalRs : num(br.rmSal), ri.rmSalRs, 'money');
@@ -4896,7 +4943,7 @@ async function incApprAct(d) {
 
 // ---------- Staff incentives in the P&L: budget entry (first month) and month-by-month budget / actual ----------
 function incPlHtml(ym) {
-  const c = CFG(), start = c.plan.start, ib = incBudRec(), sc = ui.scope, pay = payOn(), can = !online() || isUnlocked(), d = can ? '' : 'disabled title="View only for your role"';
+  const c = CFG(), start = carryStart(), ib = incBudRec(), sc = ui.scope, pay = payOn(), can = !online() || isUnlocked(), d = can ? '' : 'disabled title="View only for your role"';
   const us = scopeUnits(sc).filter(u => !u.planned && u.type !== 'franchise');
   const types = u => INC_UNIT_TYPES(u);
   const cols = ['prod', 'sales', 'sto'], short = { prod: 'Production', sales: 'Sales & service', acc: 'Head office accountants', sto: 'Branch accountants', bm: 'Branch manager', rm: 'Regional manager', ops: 'Operations head', hr: 'HR executive', mkt: 'Marketing' };
@@ -5201,7 +5248,7 @@ async function incMgrCh(d, val, el) {
 const incCfgFor = ym => { const C = incCfgOf(ym); return C.from ? C.cfg : incCfgOf('9999-12').cfg; };
 // A month's budgeted (or planned) figures for a unit. Before the plan starts: today's base figures.
 function incPerfL(u, m, src) {
-  const start = CFG().plan.start;
+  const start = carryStart();
   if (m < start) return u.planned ? null : unitL(u, start, 'base');
   if (!openIn(u, m)) return null;
   return unitL(u, m, src === 'budget' && inBudget(m) ? 'budget' : 'plan');
@@ -5211,7 +5258,7 @@ const incGroupUnits = () => CFG().units.filter(u => regionById(u.regionId));
 function incPlanCarry(ids, m, src) {
   return Engine.m(`ipc:${src}:${ids.join(',')}:${m}`, () => {
     let carry = 0; const us = ids.map(unitById).filter(Boolean);
-    for (let k = ymAdd(CFG().plan.start, -1); k < m; k = ymAdd(k, 1)) { const x = carry + sum(us.map(u => (incPerfL(u, k, src) || {}).np || 0)); carry = x < 0 ? x : 0; }
+    for (let k = ymAdd(carryStart(), -1); k < m; k = ymAdd(k, 1)) { const x = carry + sum(us.map(u => (incPerfL(u, k, src) || {}).np || 0)); carry = x < 0 ? x : 0; }
     return carry;
   });
 }
@@ -6523,6 +6570,7 @@ document.addEventListener('click', async e => {
       const b = currentBudget();
       if (!await needApprove(b ? 'Replacing the approved budget needs the operations head password or the director PIN.' : 'Approving the budget needs the operations head password or the director PIN.')) return;
       const ms = perMonths('bud'), fy = ms.length === 1 ? monthLabel(ms[0]) : `${monthLabel(ms[0])} – ${monthLabel(ms[ms.length - 1])}`;
+      const notDone = openMonthsBehind(ms); if (notDone.length && !await askConfirm(`Some months are not submitted yet, but the plan for the month after starts from them. If they are only part entered, the budget will be wrong.\n\n${notDone.join('\n')}\n\nPress OK to approve anyway, or Cancel to check them first.`)) return;
       const name = await askText(b ? 'Name for the new budget' : 'Name for the budget', `Budget ${fy}${b ? ' (revised)' : ''}`); if (name == null) return;
       const snap = { ...snapshotBudget(name.trim() || `Budget ${fy}`, ms), approvedBy: Store.session ? Store.session.user : (ui.role === 'ops' ? 'Operations head' : 'Director') };
       // the new approval replaces the earlier budget for its months; a revision inside the current period keeps the rest of that period
@@ -6708,7 +6756,7 @@ document.addEventListener('change', async e => {
   switch (ch) {
     case 'ym': ui.ym = val; ui.per.var = null; ui.per.wi = null; return render();
     case 'planym': ui.planToday = val === 'today'; if (val !== 'today') { ui.ym = val; ui.per.var = null; ui.per.wi = null; } return render();
-    case 'planstart': await saveCfg(c => { c.plan.start = val; }); return render();
+    case 'planstart': return movePlanStart(val);
     case 'plann': await saveCfg(c => { c.plan.n = +val; }); return render();
     case 'per': { const p = { ...perGet(d.key) }; p[d.f] = d.f === 'n' ? +val : val; ui.per[d.key] = p; if (d.key === 'var' || d.key === 'wi') { /* keep */ } return render(); }
     case 'showcats': ui.showCats = el.checked; return render();
