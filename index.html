@@ -7074,18 +7074,35 @@ async function startRemote() {
 // =====================================================================
 const AppLink = { t: null, last: '', off: false, busy: false, at: '' };
 const appLines = L => { const o = { sales: L.sales + (L.osales || 0), sscl: L.sscl || 0, cos: L.rm + L.tr, gp: L.gp, direct: L.wastage + L.gaspack + L.branchExp, gc: L.gc, staff: L.prod + L.ss + (L.inc || 0), oh: L.oh + L.bm + (L.xo || 0) + L.back + (L.fin || 0), tax: L.tax, np: L.np }; for (const k in o) o[k] = Math.round(o[k]); return o; };
+// Finished months only: the figures the app compares with budget.
+const appDone = (u, m) => { const x = openIn(u, m) && regionActual(u.regionId, m).meta[u.id]; return !!x && x.src === 'month' && !x.incomplete; };
+// The budget a scope's finished branches are compared with. A main branch's budget includes goods for all its outlets, but its actuals
+// include only what the outlets have recorded. So for each outlet that has not finished the month, the budgeted goods are replaced by the
+// recorded ones, branch by branch, and gross profit to net profit are worked out again. out: the outlets this was done for.
+function appBudgetL(scope, m, set) {
+  const out = new Set(), late = CFG().units.filter(w => openIn(w, m) && !appDone(w, m)).map(w => [w, unitL(w, m, 'bp'), unitL(w, m, 'actual')]);
+  const from = (L, id) => L ? sum(Object.entries(L.trFromC || {}).filter(([, x]) => x === id).map(([c]) => (L.trC || {})[c] || 0)) : 0;
+  const pairs = scopeUnits(scope).filter(u => set.has(u.id)).map(u => {
+    const B = unitL(u, m, 'bp'); if (!B) return null;
+    let d = 0; for (const [w, b, a] of late) { if (w.id === u.id) continue; const x = from(a, u.id) - from(b, u.id); if (Math.abs(x) >= .5) { d += x; out.add(w.name); } }
+    if (!d) return [u, B];
+    const L = { ...B, osales: B.osales + d }; for (const k of ['gp', 'gc', 'nc', 'pbt']) L[k] = B[k] + d;
+    L.tax = Math.max(0, L.pbt) * num(CFG().tax.corp) / 100; L.np = L.pbt - L.tax; return [u, L];
+  }).filter(Boolean);
+  return { L: pairs.length ? sumScope(pairs) : null, out: [...out] };
+}
 function appBuild() {
   const c = CFG(), now = thisYm(), ms = monthRange(ymAdd(now, -3), 8), us = c.units.filter(u => !u.closes || u.closes > ymAdd(now, -3)), P = { units: [], fig: [], eff: [], week: [], rm: [] }, r2 = v => v == null || !isFinite(v) ? null : Math.round(v * 10000) / 100;
   us.forEach((u, i) => P.units.push({ id: u.id, name: u.name, region_id: u.regionId, region_name: (regionById(u.regionId) || {}).name || '', opens: u.opens && u.opens > now ? u.opens : null, sort: i }));
   const scopes = [[{ kind: 'group' }, 'g', null], ...c.regions.map(g => [{ kind: 'region', id: g.id }, 'r:' + g.id, g.id]), ...us.map(u => [{ kind: 'unit', id: u.id }, 'u:' + u.id, u.regionId])];
   for (const m of ms) {
-    const plan = inBudget(m) || months().includes(m), done = new Set(us.filter(u => { if (!openIn(u, m)) return false; const x = regionActual(u.regionId, m).meta[u.id]; return x && x.src === 'month' && !x.incomplete; }).map(u => u.id)); // finished months only
+    const plan = inBudget(m) || months().includes(m), done = new Set(us.filter(u => appDone(u, m)).map(u => u.id));
     for (const [s, scope, region_id] of scopes) {
-      const B = plan ? scopeL(s, m, 'bp') : null; if (B && B.sales) P.fig.push({ scope, region_id, ym: m, kind: 'bud', lines: { ...appLines(B), ...(inBudget(m) ? {} : { plan: 1 }) } });
+      const B = plan ? scopeL(s, m, 'bp') : null; if (B && B.sales) P.fig.push({ scope, region_id, ym: m, kind: 'bud', lines: { ...appLines(B), own: Math.round(B.sales), ...(inBudget(m) ? {} : { plan: 1 }) } });
       const open = scopeUnits(s).filter(u => openIn(u, m)), got = open.filter(u => done.has(u.id)); if (!got.length || m > now) continue;
-      const set = new Set(got.map(u => u.id)), A = scopeL(s, m, 'actual', set), K = plan ? scopeL(s, m, 'bp', set) : null; if (!A || !A.sales) continue;
+      const set = new Set(got.map(u => u.id)), A = scopeL(s, m, 'actual', set), { L: K, out: lo } = plan ? appBudgetL(s, m, set) : { L: null, out: [] }; if (!A || !A.sales) continue;
       const miss = open.filter(u => !set.has(u.id)).map(u => u.name); // left out, and left out of the budget it is compared with
-      P.fig.push({ scope, region_id, ym: m, kind: 'act', lines: { ...appLines(A), ...(K && K.sales ? { bl: appLines(K) } : {}), ...(miss.length ? { miss } : {}), ...(got.some(u => !isRestRegion(u.regionId) && regionActual(u.regionId, m).regPlanned) ? { est: 1 } : {}) } });
+      P.fig.push({ scope, region_id, ym: m, kind: 'act', lines: { ...appLines(A), ...(K && K.sales ? { bl: appLines(K) } : {}), ...(miss.length ? { miss } : {}), ...(K && K.sales && lo.length ? { lo } : {}), ...(got.some(u => !isRestRegion(u.regionId) && regionActual(u.regionId, m).regPlanned) ? { est: 1 } : {}) } });
     }
   }
   for (const m of [-2, -1, 0].map(n => ymAdd(now, n))) for (const u of us) {
@@ -7118,27 +7135,26 @@ function scoreGap(A, B) {
 }
 function appScore(P, us, scopes, now) {
   const al = CFG().alerts || {}, R = Math.round, pc = (f, L) => L && getV(L, 'rev') ? R(f(L) / getV(L, 'rev') * 1000) / 10 : null, out = [];
-  const okIn = (u, m) => { if (!openIn(u, m)) return false; const x = regionActual(u.regionId, m).meta[u.id]; return !!x && x.src === 'month' && !x.incomplete; };
   const last = ymAdd(now, -1), avgO = (L, u) => { const o = L.filter(y => y[0] !== u).map(y => y[1]); return o.length ? sum(o) / o.length : null; };
   const SP = {}; for (const x of pcItems()) { const got = us.filter(u => u.type !== 'franchise' && openIn(u, now) && unitKind(u) === (x.kind || 'bakery')).map(u => [u, (pcPrice(u.id, now, x.id) || {}).v]).filter(([, p]) => p > 0);
     for (const [u, p] of got) { const a = avgO(got, u), o = SP[u.id] = SP[u.id] || { n: 0, out: [] }; o.n++; if (a && Math.abs(p / a - 1) >= .1) o.out.push([x.name, p, R(a * 100) / 100, R((p / a - 1) * 100)]); } }
   for (const [s, scope, region_id] of scopes) {
     const un = s.kind === 'unit' ? unitById(s.id) : null, open = scopeUnits(s).filter(u => us.includes(u)), L = { al: [num(al.amber), num(al.red)] };
     if (un) {
-      L.ent = [last, ymAdd(now, -2)].filter(m => openIn(un, m)).map(m => { const x = regionActual(un.regionId, m).meta[un.id] || {}; return okIn(un, m) ? { m, st: 'ok' } : { m, st: !x.src || x.src === 'none' ? 'none' : x.src === 'weekly' ? 'week' : 'part', miss: (x.missing || []).slice(0, 6), more: Math.max(0, (x.missing || []).length - 6) }; });
+      L.ent = [last, ymAdd(now, -2)].filter(m => openIn(un, m)).map(m => { const x = regionActual(un.regionId, m).meta[un.id] || {}; return appDone(un, m) ? { m, st: 'ok' } : { m, st: !x.src || x.src === 'none' ? 'none' : x.src === 'weekly' ? 'week' : 'part', miss: (x.missing || []).slice(0, 6), more: Math.max(0, (x.missing || []).length - 6) }; });
       const rm = P.rm.filter(x => x.unit_id === un.id && x.ym === last), hi = rm.filter(x => x.others > 0 && x.avg_others > 0 && x.price >= x.avg_others * 1.1 - 1e-9).map(x => [x.item, x.price, x.avg_others, R((x.price / x.avg_others - 1) * 100)]).sort((a, b) => b[3] - a[3]);
       L.rm = { m: last, n: rm.length, hi: hi.slice(0, 8), more: Math.max(0, hi.length - 8) };
       const sp = SP[un.id] || { n: 0, out: [] }; sp.out.sort((a, b) => Math.abs(b[3]) - Math.abs(a[3])); L.sp = { n: sp.n, out: sp.out.slice(0, 8), more: Math.max(0, sp.out.length - 8) };
     }
-    { const ids = new Set(open.map(u => u.id)), W = P.week.filter(w => w.ym === now && ids.has(w.unit_id)), dy = w => +w.to_day.slice(8) - +w.from_day.slice(8) + 1, bud = u => { const f = P.fig.find(x => x.scope === 'u:' + u.id && x.ym === now && x.kind === 'bud'); return f ? f.lines.sales : 0; };
+    { const ids = new Set(open.map(u => u.id)), W = P.week.filter(w => w.ym === now && ids.has(w.unit_id)), dy = w => +w.to_day.slice(8) - +w.from_day.slice(8) + 1, bud = u => { const f = P.fig.find(x => x.scope === 'u:' + u.id && x.ym === now && x.kind === 'bud'); return f ? f.lines.own : 0; }; // weeks are entered without goods sent to outlets
       const X = open.map(u => { const w = W.filter(y => y.unit_id === u.id), d = sum(w.map(dy)); return { s: sum(w.map(y => y.sales)), d, due: bud(u) * d / dim(now), b: bud(u) }; });
       L.wk = { m: now, b: R(sum(X.map(x => x.b))), s: sum(X.map(x => x.s)), due: R(sum(X.map(x => x.due))), end: R(sum(X.filter(x => x.d).map(x => x.s / x.d * dim(now)))), eb: R(sum(X.filter(x => x.d).map(x => x.b))), last: W.map(w => w.to_day).sort().pop() || '', n: X.filter(x => x.d).length, of: X.filter(x => x.b).length }; }
-    const m = [last, ymAdd(now, -2), ymAdd(now, -3)].find(x => open.some(u => okIn(u, x)));
+    const m = [last, ymAdd(now, -2), ymAdd(now, -3)].find(x => open.some(u => appDone(u, x)));
     if (m) {
-      const set = new Set(open.filter(u => okIn(u, m)).map(u => u.id)), A = scopeL(s, m, 'actual', set), hasB = inBudget(m) || months().includes(m), B = hasB ? scopeL(s, m, 'bp', set) : null, K = scopeL(s, m, 'bench', set);
+      const set = new Set(open.filter(u => appDone(u, m)).map(u => u.id)), A = scopeL(s, m, 'actual', set), hasB = inBudget(m) || months().includes(m), { L: B, out: lo } = hasB ? appBudgetL(s, m, set) : { L: null, out: [] }, K = scopeL(s, m, 'bench', set);
       if (A && A.sales) {
         const line = X => ({ sales: R(getV(X, 'rev')), pbt: R(X.pbt), np: R(X.np) }), st = X => X.prod + X.ss, oh = X => X.oh + X.bm + (X.xo || 0);
-        L.pl = { m, a: line(A), b: B && B.sales ? line(B) : null, plan: hasB && !inBudget(m) ? 1 : 0, gap: B && B.sales ? scoreGap(A, B).filter(x => Math.abs(x[1]) >= 500) : [], miss: open.filter(u => openIn(u, m) && !set.has(u.id)).map(u => u.name) };
+        L.pl = { m, a: line(A), b: B && B.sales ? line(B) : null, plan: hasB && !inBudget(m) ? 1 : 0, gap: B && B.sales ? scoreGap(A, B).filter(x => Math.abs(x[1]) >= 500) : [], miss: open.filter(u => openIn(u, m) && !set.has(u.id)).map(u => u.name), ...(B && B.sales && lo.length ? { lo } : {}) };
         L.ra = [['cos', X => X.rm + X.tr], ['staff', st], ['oh', oh]].map(([k, f]) => [k, pc(f, A), B && B.sales ? pc(f, B) : null, pc(f, K)]);
       }
     }
