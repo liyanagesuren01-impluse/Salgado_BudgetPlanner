@@ -1377,9 +1377,45 @@ function scopeL(scope, ym, kind, only) {
   const pairs = scopeUnits(scope).filter(u => (!only || only.has(u.id)) && !(skip && isIncomplete(u, ym))).map(u => [u, unitL(u, ym, kind)]).filter(p => p[1]);
   return pairs.length ? sumScope(pairs) : null;
 }
+// The budget (or plan) a branch's actuals are compared with. A main branch's budget includes goods for all its outlets, but its actuals
+// include only what the outlets have recorded. So for each outlet that has not finished the month, the budgeted goods are replaced by the
+// recorded ones (what it paid, and their selling value), and gross profit to cash profit are worked out again.
+// late: the names of the outlets this was done for. done: which branches count as finished.
+const actualDone = (w, m) => { const x = regionActual(w.regionId, m).meta[w.id]; return !!x && x.src !== 'none' && !x.incomplete; };
+function likeUnit(u, m, kind, done = actualDone) {
+  const B = unitL(u, m, kind); if (!B) return { L: B, late: [] };
+  return Engine.m(`like:${done === actualDone ? 'r' : 'm'}:${kind}:${u.id}:${m}`, () => {
+    const L = { ...B, osalesC: { ...B.osalesC }, supC: { ...B.supC }, secSales: { ...B.secSales } }, late = []; let d = 0;
+    for (const w of CFG().units) {
+      if (w.id === u.id || !openIn(w, m) || done(w, m)) continue;
+      let dt = 0, dv = 0;
+      for (const [X, sign] of [[unitL(w, m, kind), -1], [unitL(w, m, 'actual'), 1]]) for (const [c, from] of Object.entries((X || {}).trFromC || {})) {
+        if (from !== u.id) continue;
+        const t = sign * ((X.trC || {})[c] || 0), v = sign * ((X.salesC || {})[c] || 0), k = makerKey(u, c); if (!t && !v) continue;
+        L.osalesC[c] = (L.osalesC[c] || 0) + t; L.supC[c] = (L.supC[c] || 0) + v; if (k) L.secSales[k] = (L.secSales[k] || 0) + v; dt += t; dv += v;
+      }
+      d += dt; if (Math.abs(dt) >= .5 || Math.abs(dv) >= .5) late.push(w.name);
+    }
+    if (!late.length) return { L: B, late };
+    L.osales = B.osales + d; L.supV = sum(Object.values(L.supC)); for (const k of ['gp', 'gc', 'nc', 'pbt']) L[k] = B[k] + d;
+    L.tax = Math.max(0, L.pbt) * num(CFG().tax.corp) / 100; L.np = L.pbt - L.tax; L.pac = L.np - (L.capex || 0);
+    return { L, late };
+  });
+}
+// The same for a branch, region or the group: the branches in "only", each like for like, then added up.
+function likeL(scope, m, kind, only) {
+  const pairs = scopeUnits(scope).filter(u => !only || only.has(u.id)).map(u => [u, likeUnit(u, m, kind).L]).filter(p => p[1]);
+  return pairs.length ? sumScope(pairs) : null;
+}
+// Which main branches' budgets were changed for a comparison, by month: [{ m, u, late }, ...].
+const likeLate = (scope, ms) => ms.flatMap(m => scopeUnits(scope).filter(u => openIn(u, m) && actualDone(u, m)).map(u => ({ m, u, late: likeUnit(u, m, 'bp').late })).filter(x => x.late.length));
+function likeNote(scope, ms) {
+  const l = likeLate(scope, ms); if (!l.length) return '';
+  return `<div class="callout">${l.map(x => `<div><b>${monthLabel(x.m)}, ${esc(x.u.name)}:</b> its ${inBudget(x.m) ? 'budget' : 'plan'} here counts only the goods recorded so far for ${esc(x.late.join(', '))} (month not finished), so it differs from the Budgets tab. The approved budget has not changed.</div>`).join('')}</div>`;
+}
 // Several months added together. onlyReported: compare like for like, month by month.
 function scopeLM(scope, ms, kind, onlyReported) {
-  const list = ms.map(m => scopeL(scope, m, kind, onlyReported ? reportedSet(scope, m) : undefined)).filter(Boolean);
+  const list = ms.map(m => onlyReported ? likeL(scope, m, kind, reportedSet(scope, m)) : scopeL(scope, m, kind)).filter(Boolean);
   return list.length ? sumL(list) : null;
 }
 // Distributable cost = production staff + 50% of branch overheads (incl. branch manager) + regional / back office cost.
@@ -1753,7 +1789,7 @@ function syncHtml() {
   return `<span class="savestate"><span class="dot ${Store.pending ? 'busy' : ''}"></span> ${Store.pending ? 'Saving…' : 'Saved'}</span>`;
 }
 function kpiHtml() {
-  const ym = ui.ym, B = scopeL(ui.scope, ym, 'bp'), A = scopeL(ui.scope, ym, 'actual'), meta = actualMeta(ui.scope, ym), b = currentBudget(), BL = A ? scopeL(ui.scope, ym, 'bp', reportedSet(ui.scope, ym)) : null, bw = inBudget(ym) ? 'Budgeted' : 'Planned';
+  const ym = ui.ym, B = scopeL(ui.scope, ym, 'bp'), A = scopeL(ui.scope, ym, 'actual'), meta = actualMeta(ui.scope, ym), b = currentBudget(), BL = A ? likeL(ui.scope, ym, 'bp', reportedSet(ui.scope, ym)) : null, bw = inBudget(ym) ? 'Budgeted' : 'Planned';
   const est = meta.weekly.length ? ' · <span class="pill warn">part from weekly</span>' : '';
   const vs = (k, a, bb) => { if (a == null || bb == null) return ''; const v = varianceOf(k, bb, a); return `<span class="pill ${statusOf(v) === 'good' ? 'good' : statusOf(v) === 'amber' ? 'warn' : 'bad'}" title="Against the ${inBudget(ym) ? 'budget' : 'plan'} of the same branches: ${money(bb)}">${bb > 0 ? spct(v.pct) : (v.diff >= 0 ? '+' : '−') + money(Math.abs(v.diff)).replace(/^−/, '')}</span>`; };
   return `<div class="kpis">
@@ -2874,7 +2910,7 @@ VIEWS.variance = {
       <div class="lv-h">Alert levels</div><p class="note">Watch beyond ${al.amber}% off, Act beyond ${al.red}% off (Set-up › Benchmarks).</p>
       <p class="note">Benchmark P&L = this month's actual sales with the benchmark ratios applied.</p>`;
   },
-  main() { const ms = perMonths('var'); return `<div class="card"><header><h2>${esc(varTitle(ui.varRep, ms))}${ui.daily && ui.varRep < 4 ? ' · per day' : ''}</h2><span class="btns">${ui.varRep < 4 ? daySeg() : ''}<span class="note dt">${esc(scopeName(ui.scope))} · ${perLabel('var')}</span></span></header>${metaNotes(ui.scope, ms)}${varianceReport(ui.scope, ms, ui.varRep)}</div>`; },
+  main() { const ms = perMonths('var'); return `<div class="card"><header><h2>${esc(varTitle(ui.varRep, ms))}${ui.daily && ui.varRep < 4 ? ' · per day' : ''}</h2><span class="btns">${ui.varRep < 4 ? daySeg() : ''}<span class="note dt">${esc(scopeName(ui.scope))} · ${perLabel('var')}</span></span></header>${metaNotes(ui.scope, ms)}${[1, 4].includes(ui.varRep) ? likeNote(ui.scope, ms) : ''}${varianceReport(ui.scope, ms, ui.varRep)}</div>`; },
 };
 function varianceReport(sc, ms, n) {
   if (!Array.isArray(ms)) ms = [ms];
@@ -2976,6 +3012,7 @@ function siBudgetDoc(s, ms, kindOf, b, opt = {}) {
 // ---------- Budget vs actual in Sinhala (for branch and regional managers) ----------
 const SIV = { title: 'අයවැය සහ සත්‍ය', bud: 'අයවැය', act: 'සත්‍ය', diff: 'වෙනස', pct: '%', month: m => `${m} මාසය`, sofar: (a, b) => `මෙතෙක් (${a} – ${b})`,
   out: 'සැසඳීමට ඇතුළත් කර නැති ශාඛා (සත්‍ය සංඛ්‍යා තවම සම්පූර්ණ නැත)',
+  late: 'ප්‍රධාන ශාඛාවෙන් මෙම ශාඛාවලට යවන භාණ්ඩ සඳහා අයවැය තීරුවේ ගණන් ගෙන ඇත්තේ මේ දක්වා සටහන් කළ ප්‍රමාණය පමණි (මාසය තවම අවසන් කර නැත)',
   none: 'මෙම අයවැය කාලයට තවම සත්‍ය සංඛ්‍යා නැත.', legend: 'කොළ = අයවැයට වඩා හොඳයි · රතු = අවධානය යොමු කරන්න (විකුණුම් සහ ලාභ අඩුයි, නැතහොත් වියදම් වැඩියි).' };
 function siVarDoc(s, b) {
   const all = b ? [...new Set([...b.covers.filter(m => m >= ymAdd(thisYm(), -2)), ...b.months])].sort() : perMonths('bud'), kindOf = m => inBudget(m) && scopeL(s, m, 'budget') ? 'budget' : 'plan';
@@ -2985,7 +3022,7 @@ function siVarDoc(s, b) {
   const v = (L, ks) => L ? sum(ks.map(k => getV(L, k) || 0)) : null;
   const only = m => s.kind === 'unit' ? undefined : reportedSet(s, m); // a region: the budget of the same branches that have finished their actuals
   const table = (label, mm) => {
-    const B = sumL(mm.map(m => scopeL(s, m, kindOf(m), only(m))).filter(Boolean)), A = sumL(mm.map(m => scopeL(s, m, 'actual')).filter(Boolean));
+    const B = sumL(mm.map(m => likeL(s, m, kindOf(m), only(m))).filter(Boolean)), A = sumL(mm.map(m => scopeL(s, m, 'actual')).filter(Boolean));
     const rows = SI_ROWS.filter(([ks, , , opt]) => !opt || Math.abs(v(B, ks)) >= 0.5 || Math.abs(v(A, ks)) >= 0.5);
     const pre = (t, k) => t === 'total' ? (k === 'sales' ? '' : '= ') : t === 'inc' ? '(+) ' : '(−) ';
     return `<h2 class="sih2">${label}</h2><div class="tw"><table class="zebra sitab"><thead><tr><th class="l">${SI.line}</th><th>${SIV.bud}</th><th>${SIV.act}</th><th>${SIV.diff}</th><th>${SIV.pct}</th></tr></thead><tbody>
@@ -2993,8 +3030,8 @@ function siVarDoc(s, b) {
         return `<tr class="${t || ''}"><td class="l">${pre(t, ks[0])}${lab}</td><td>${full(x)}</td><td>${full(y)}</td><td class="${cls}">${d > 0 ? '+' : ''}${full(d)}</td><td class="${cls}">${x ? (d > 0 ? '+' : '') + pct(d / Math.abs(x), 1) : '—'}</td></tr>`; }).join('')}
       <tr><td class="l">${SI.npPct}</td><td>${B.sales ? pct(B.np / B.sales, 1) : '—'}</td><td>${A.sales ? pct(A.np / A.sales, 1) : '—'}</td><td></td><td></td></tr></tbody></table></div>`;
   };
-  const last = ms[ms.length - 1], out = leftOut(s, ms);
-  return { bare: true, cls: 'si sipage', title: '', meta: '', html: head + table(SIV.month(monthLabel(last)), [last]) + (ms.length > 1 ? table(SIV.sofar(monthLabel(ms[0]), monthLabel(last)), ms) : '') + (out.length ? `<p class="note"><b>${SIV.out}:</b> ${esc(out.join(' · '))}</p>` : '') + `<p class="note">${SIV.legend}</p>` };
+  const last = ms[ms.length - 1], out = leftOut(s, ms), late = likeLate(s, ms);
+  return { bare: true, cls: 'si sipage', title: '', meta: '', html: head + table(SIV.month(monthLabel(last)), [last]) + (ms.length > 1 ? table(SIV.sofar(monthLabel(ms[0]), monthLabel(last)), ms) : '') + (out.length ? `<p class="note"><b>${SIV.out}:</b> ${esc(out.join(' · '))}</p>` : '') + (late.length ? `<p class="note"><b>${SIV.late}:</b> ${esc(late.map(x => `${monthLabel(x.m)}: ${x.late.join(', ')}`).join(' · '))}</p>` : '') + `<p class="note">${SIV.legend}</p>` };
 }
 // "Publish to managers": a ready-made Sinhala copy for each branch (its manager) and each region (its regional manager).
 // Managers see only these copies, never the planner's figures. Manager pay stays folded into overheads, as on every print.
@@ -3053,7 +3090,7 @@ function printActuals() {
 }
 function printVariance() {
   const sc = ui.scope, n = ui.varRep;
-  const ms = perMonths('var'), doc = s => ({ title: `${varTitle(n, ms)} · ${scopeName(s)}`, meta: perLabel('var'), html: metaNotes(s, ms) + varianceReport(s, ms, n) });
+  const ms = perMonths('var'), doc = s => ({ title: `${varTitle(n, ms)} · ${scopeName(s)}`, meta: perLabel('var'), html: metaNotes(s, ms) + ([1, 4].includes(n) ? likeNote(s, ms) : '') + varianceReport(s, ms, n) });
   const docs = [doc(sc)]; if (ui.varSep && sc.kind !== 'unit') scopeUnits(sc).filter(u => ms.some(m => openIn(u, m))).forEach(u => docs.push(doc({ kind: 'unit', id: u.id })));
   printDocs(docs);
 }
@@ -3068,7 +3105,7 @@ function rankRows(sc, ms) {
   return scopeUnits(sc).map(u => {
     const got = ms.filter(m => openIn(u, m) && unitL(u, m, 'actual') && !isIncomplete(u, m));
     if (!got.length) return { u, none: true };
-    const A = sumL(got.map(m => unitL(u, m, 'actual'))), B = sumL(got.map(m => unitL(u, m, 'bp')).filter(Boolean)), rev = getV(A, 'rev'), made = A.sales + (A.supV || 0);
+    const A = sumL(got.map(m => unitL(u, m, 'actual'))), B = sumL(got.map(m => likeUnit(u, m, 'bp').L).filter(Boolean)), rev = getV(A, 'rev'), made = A.sales + (A.supV || 0);
     return { u, n: got.length, A, B, sales: A.sales, vsb: B.sales ? A.sales / B.sales - 1 : null, gpp: rev ? A.gp / rev : null, rmRs: A.rm + A.tr, rmp: rmBase(A) ? (A.rm + A.tr) / rmBase(A) : null,
       prodRs: A.prod, prodp: made ? A.prod / made : null, ssRs: A.ss, ssp: A.sales ? A.ss / A.sales : null, ohRs: A.oh + A.bm,
       ohp: rev ? (A.oh + A.bm) / rev : null, backp: rev ? A.back / rev : null, np: A.np, npp: rev ? A.np / rev : null, npb: B.n ? A.np - B.np : null };
@@ -3088,7 +3125,7 @@ VIEWS.ranking = {
     }).join('');
     const left = rows.filter(r => r.none);
     return `<div class="card"><h2>Branch ranking</h2><p class="note">${esc(scopeName(sc))} · ${perLabel('rank')} · ranked by ${esc(by[1].toLowerCase())}. Percentages: gross profit, raw material (incl. purchases from main branches), branch overheads (incl. the branch manager), back office and net profit of sales + outlet sales; production staff of everything made (own sales + outlets' sales of its goods); sales staff of own sales. Rupee rankings compare overall cost, so bigger branches rank lower; use them within similar-sized branches.</p>
-      ${left.length ? `<p class="callout warn">Not ranked (no complete actual figures for these months): ${left.map(r => esc(r.u.name)).join(', ')}.</p>` : ''}</div>${groups || '<div class="card"><p class="note">No complete actual figures for these months yet.</p></div>'}`;
+      ${left.length ? `<p class="callout warn">Not ranked (no complete actual figures for these months): ${left.map(r => esc(r.u.name)).join(', ')}.</p>` : ''}${likeNote(sc, ms)}</div>${groups || '<div class="card"><p class="note">No complete actual figures for these months yet.</p></div>'}`;
   },
 };
 'use strict';
@@ -5874,7 +5911,8 @@ const ovState = () => (ui.ov = ui.ov || { mode: 'm', traj: 'total', prev: true, 
 const ovMonths = () => { const s = ovState(); return s.mode === 'ytd' ? monthRange(fyStart(ui.ym), monthDiff(fyStart(ui.ym), ui.ym) + 1) : [ui.ym]; };
 // Actual figures only when complete (missing actuals are never zero).
 const ovA = (u, m) => { const A = regionActual(u.regionId, m), x = A.meta[u.id]; return x && x.src !== 'none' && !x.incomplete ? A.out[u.id] : null; };
-const ovB = (u, m) => openIn(u, m) && (months().includes(m) || inBudget(m)) ? unitL(u, m, 'bp') : null;
+// Months with complete actuals: the budget like for like. Other months: the full budget.
+const ovB = (u, m) => openIn(u, m) && (months().includes(m) || inBudget(m)) ? (ovA(u, m) ? likeUnit(u, m, 'bp').L : unitL(u, m, 'bp')) : null;
 const ovK = (u, m) => ovA(u, m) ? unitL(u, m, 'bench') : null;
 // Like for like over a period: months with complete actuals; budget and benchmark for the same months.
 function ovPeriod(u, ms) {
@@ -6093,7 +6131,7 @@ function ovBranch() {
       <p class="note">Sales here include sales to outlets. Regional costs, finance cost and tax come after operating profit.</p></div>
     <div class="card"><h3>From ${bl.toLowerCase()} to actual operating profit · ${periodTxt}</h3>${wf ? ovWaterfall({ label: bl + ' operating profit', value: B.nc }, wf, { label: 'Actual operating profit', value: A.nc }) + `<p class="note">Sales volume = change in sales at the ${bl.toLowerCase()} gross profit margin; sales mix = the effect of selling more of higher- or lower-margin categories; raw material = the categories' cost % against ${bl.toLowerCase()} (as in the chart above). Other bars are the rupee differences. The bars add up exactly to the change.</p>` : '<p class="note">Needs actuals and a budget for the same months.</p>'}</div></section>`;
   // 7. Exceptions
-  return head + kpis + traj + comp + eff + wo + prof + ovExceptions(u, A, B, K, periodTxt, bl) + ovExtras('ovs7', fy, m => ({ A: ovA(u, m), B: ovB(u, m), K: ovK(u, m) }), A, B, K, bl, periodTxt);
+  return head + likeNote(ui.scope, P.got) + kpis + traj + comp + eff + wo + prof + ovExceptions(u, A, B, K, periodTxt, bl) + ovExtras('ovs7', fy, m => ({ A: ovA(u, m), B: ovB(u, m), K: ovK(u, m) }), A, B, K, bl, periodTxt);
 }
 // Budget → actual net contribution, reconciling exactly.
 function ovWaterfallData(A, B) {
@@ -6165,7 +6203,7 @@ async function histCh(d, el, val) {
 function ovScopeMonth(sc, m) {
   return Engine.m(`ovsm:${JSON.stringify(sc)}:${m}`, () => {
     const only = reportedSet(sc, m), A = only.size ? scopeL(sc, m, 'actual', only) : null;
-    const Bl = only.size ? scopeL(sc, m, 'bp', only) : null, Bf = scopeUnits(sc).some(u => ovB(u, m)) ? scopeL(sc, m, 'bp') : null, K = only.size ? scopeL(sc, m, 'bench', only) : null;
+    const Bl = only.size ? likeL(sc, m, 'bp', only) : null, Bf = scopeUnits(sc).some(u => ovB(u, m)) ? scopeL(sc, m, 'bp') : null, K = only.size ? scopeL(sc, m, 'bench', only) : null;
     const open = scopeUnits(sc).filter(u => openIn(u, m)).length;
     return { A, Bl, Bf, K, n: only.size, open };
   });
@@ -6316,7 +6354,7 @@ function ovScope() {
     ${ex.sort((a, b) => a.impact - b.impact).slice(0, 25).map(x => `<tr><td>${x.where ? `<button class="linkbtn" data-act="scope" data-kind="unit" data-id="${x.where.id}">${esc(x.where.name)}</button>` : esc(name)}</td><td><span class="pill ${x.sev}">${x.sev === 'bad' ? 'Act' : 'Watch'}</span> ${esc(x.what)}</td><td>${f(x, x.a)}</td><td>${f(x, x.b)}</td><td>${x.isPts ? spts(x.a - x.b) : spct(x.b ? (x.a - x.b) / Math.abs(x.b) : null)}</td><td class="incb">${money(x.impact)}</td><td><button class="linkbtn" data-act="ov-var">Variance analysis →</button></td></tr>`).join('')}</tbody></table></div>${ex.length > 25 ? `<p class="note">The 25 largest of ${ex.length}.</p>` : ''}` : `<p>${A ? 'Nothing beyond the alert levels in Set-up.' : 'Needs actuals.'}</p>`}
     <p class="note">Each branch against its own ${bl.toLowerCase()} for the months it reported; largest effect first. Alert levels from Set-up (watch ${CFG().alerts.amber}%, act ${CFG().alerts.red}%).</p></div></section>`;
   const extras = ovExtras('ovr9', fy, m => { const x = ovScopeMonth(sc, m); return { A: x.A, B: x.A ? x.Bl : x.Bf, K: x.K }; }, A, B, K, bl, periodTxt);
-  return head + kpis + sales + prods + heat + costs + inter + expan + prof + excs + extras;
+  return head + likeNote(sc, P.got) + kpis + sales + prods + heat + costs + inter + expan + prof + excs + extras;
 }
 // Exception rows for one branch (shared with the branch page).
 function ovExceptionRows(u, A, B) {
@@ -7076,20 +7114,10 @@ const AppLink = { t: null, last: '', off: false, busy: false, at: '' };
 const appLines = L => { const o = { sales: L.sales + (L.osales || 0), sscl: L.sscl || 0, cos: L.rm + L.tr, gp: L.gp, direct: L.wastage + L.gaspack + L.branchExp, gc: L.gc, staff: L.prod + L.ss + (L.inc || 0), oh: L.oh + L.bm + (L.xo || 0) + L.back + (L.fin || 0), tax: L.tax, np: L.np }; for (const k in o) o[k] = Math.round(o[k]); return o; };
 // Finished months only: the figures the app compares with budget.
 const appDone = (u, m) => { const x = openIn(u, m) && regionActual(u.regionId, m).meta[u.id]; return !!x && x.src === 'month' && !x.incomplete; };
-// The budget a scope's finished branches are compared with. A main branch's budget includes goods for all its outlets, but its actuals
-// include only what the outlets have recorded. So for each outlet that has not finished the month, the budgeted goods are replaced by the
-// recorded ones, branch by branch, and gross profit to net profit are worked out again. out: the outlets this was done for.
+// The budget the app's finished branches are compared with, and the outlets it was changed for (see likeUnit). Weekly figures do not count as finished.
 function appBudgetL(scope, m, set) {
-  const out = new Set(), late = CFG().units.filter(w => openIn(w, m) && !appDone(w, m)).map(w => [w, unitL(w, m, 'bp'), unitL(w, m, 'actual')]);
-  const from = (L, id) => L ? sum(Object.entries(L.trFromC || {}).filter(([, x]) => x === id).map(([c]) => (L.trC || {})[c] || 0)) : 0;
-  const pairs = scopeUnits(scope).filter(u => set.has(u.id)).map(u => {
-    const B = unitL(u, m, 'bp'); if (!B) return null;
-    let d = 0; for (const [w, b, a] of late) { if (w.id === u.id) continue; const x = from(a, u.id) - from(b, u.id); if (Math.abs(x) >= .5) { d += x; out.add(w.name); } }
-    if (!d) return [u, B];
-    const L = { ...B, osales: B.osales + d }; for (const k of ['gp', 'gc', 'nc', 'pbt']) L[k] = B[k] + d;
-    L.tax = Math.max(0, L.pbt) * num(CFG().tax.corp) / 100; L.np = L.pbt - L.tax; return [u, L];
-  }).filter(Boolean);
-  return { L: pairs.length ? sumScope(pairs) : null, out: [...out] };
+  const X = scopeUnits(scope).filter(u => set.has(u.id)).map(u => [u, likeUnit(u, m, 'bp', appDone)]).filter(([, x]) => x.L);
+  return { L: X.length ? sumScope(X.map(([u, x]) => [u, x.L])) : null, out: [...new Set(X.flatMap(([, x]) => x.late))] };
 }
 function appBuild() {
   const c = CFG(), now = thisYm(), ms = monthRange(ymAdd(now, -3), 8), us = c.units.filter(u => !u.closes || u.closes > ymAdd(now, -3)), P = { units: [], fig: [], eff: [], week: [], rm: [] }, r2 = v => v == null || !isFinite(v) ? null : Math.round(v * 10000) / 100;
