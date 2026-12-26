@@ -1386,6 +1386,11 @@ function scopeLM(scope, ms, kind, onlyReported) {
 const distributable = L => L ? L.prod + 0.5 * (L.oh + L.bm) + L.back : null;
 // Units in a scope that have actual figures for the month (so comparisons are like for like).
 function reportedSet(scope, ym) { return new Set(scopeUnits(scope).filter(u => { const m = openIn(u, ym) && regionActual(u.regionId, ym).meta[u.id]; return m && m.src && m.src !== 'none' && !m.incomplete; }).map(u => u.id)); }
+// Branches open in a month whose actuals are missing or unfinished, by month, for a note under a comparison: ["Dec 26: A, B", ...].
+function leftOut(scope, ms) {
+  if (scope.kind === 'unit') return [];
+  return ms.map(m => { const got = reportedSet(scope, m), l = scopeUnits(scope).filter(u => openIn(u, m) && !got.has(u.id)); return l.length ? `${monthLabel(m)}: ${l.map(u => u.name).join(', ')}` : ''; }).filter(Boolean);
+}
 // Reporting status of actuals for a scope-month: which units are in, estimated from weeks, missing lines.
 function actualMeta(scope, ym) {
   const us = scopeUnits(scope).filter(u => openIn(u, ym)), rows = [];
@@ -1419,7 +1424,8 @@ function applyWhatIf(L, u, w, ym) {
 }
 function scopeWhatIf(scope, ym, kind, w) {
   if (num(w.salesAmt)) { const B = scopeL(scope, ym, kind), S = B ? B.sales : 0; w = { ...w, salesPct: num(w.salesPct) + (S ? num(w.salesAmt) / S * 100 : 0) }; } // rupees a month → % of this month's sales
-  const pairs = scopeUnits(scope).map(u => [u, applyWhatIf(unitL(u, ym, kind), u, w, ym)]).filter(p => p[1]);
+  const skip = kind === 'actual' && scope.kind !== 'unit'; // as scopeL: branches with unfinished actuals are left out of both sides
+  const pairs = scopeUnits(scope).filter(u => !(skip && isIncomplete(u, ym))).map(u => [u, applyWhatIf(unitL(u, ym, kind), u, w, ym)]).filter(p => p[1]);
   return pairs.length ? sumScope(pairs) : null;
 }
 
@@ -2473,8 +2479,9 @@ function whatIfCard(kind, which) {
   const base = sumL(ms.map(m => scopeL(sc, m, kOf(m))).filter(Boolean)), wi = sumL(ms.map(m => scopeWhatIf(sc, m, kOf(m), w)).filter(Boolean));
   if (typeof kind === 'function') kind = ms.every(m => kOf(m) === 'budget') ? 'budget' : ms.some(m => kOf(m) === 'budget') ? 'budget and plan' : 'plan';
   if (!base.n) return `<div class="card"><h2>What-if</h2><p class="note">No ${kind} figures to test against in ${wiLabel(which)}.</p></div>`;
+  const out = kind === 'actual' ? leftOut(sc, ms) : [];
   const label = kind === 'budget' ? 'Budget' : kind === 'plan' ? 'Plan' : kind === 'budget and plan' ? 'Budget & plan' : 'Actual';
-  return `<div class="card" data-print="whatif"><header><h2>What-if · ${wiLabel(which)}</h2><span class="note">${kind === 'actual' ? 'What we would have made with these changes' : 'Not saved'}</span></header><p class="note">${esc(whatIfText(w))}</p>
+  return `<div class="card" data-print="whatif"><header><h2>What-if · ${wiLabel(which)}</h2><span class="note">${kind === 'actual' ? 'What we would have made with these changes' : 'Not saved'}</span></header><p class="note">${esc(whatIfText(w))}</p>${out.length ? `<p class="note"><b>Not included on either side</b> (actuals missing or not finished): ${esc(out.join(' · '))}.</p>` : ''}
     ${plTable([{ label, L: base }, { label: 'What-if', L: wi }], { staff: kind === 'actual' ? foldPay() : true, rest: scopeAllRest(sc), variance: [0, 1], noStatus: true, wiPct: which === 'wiB' })}</div>`;
 }
 
@@ -2968,6 +2975,7 @@ function siBudgetDoc(s, ms, kindOf, b, opt = {}) {
 }
 // ---------- Budget vs actual in Sinhala (for branch and regional managers) ----------
 const SIV = { title: 'අයවැය සහ සත්‍ය', bud: 'අයවැය', act: 'සත්‍ය', diff: 'වෙනස', pct: '%', month: m => `${m} මාසය`, sofar: (a, b) => `මෙතෙක් (${a} – ${b})`,
+  out: 'සැසඳීමට ඇතුළත් කර නැති ශාඛා (සත්‍ය සංඛ්‍යා තවම සම්පූර්ණ නැත)',
   none: 'මෙම අයවැය කාලයට තවම සත්‍ය සංඛ්‍යා නැත.', legend: 'කොළ = අයවැයට වඩා හොඳයි · රතු = අවධානය යොමු කරන්න (විකුණුම් සහ ලාභ අඩුයි, නැතහොත් වියදම් වැඩියි).' };
 function siVarDoc(s, b) {
   const all = b ? [...new Set([...b.covers.filter(m => m >= ymAdd(thisYm(), -2)), ...b.months])].sort() : perMonths('bud'), kindOf = m => inBudget(m) && scopeL(s, m, 'budget') ? 'budget' : 'plan';
@@ -2975,17 +2983,18 @@ function siVarDoc(s, b) {
   const head = `<h1>${SIV.title} · ${esc(scopeName(s))}</h1><div class="meta">${b ? esc(budName(ms)) : SI.plan} · ${SI.rs} · ${SI.printed} ${fmtDate(todayStr())}</div>`;
   if (!ms.length) return { bare: true, cls: 'si sipage', title: '', meta: '', html: head + `<p class="note">${SIV.none}</p>` };
   const v = (L, ks) => L ? sum(ks.map(k => getV(L, k) || 0)) : null;
+  const only = m => s.kind === 'unit' ? undefined : reportedSet(s, m); // a region: the budget of the same branches that have finished their actuals
   const table = (label, mm) => {
-    const B = sumL(mm.map(m => scopeL(s, m, kindOf(m))).filter(Boolean)), A = sumL(mm.map(m => scopeL(s, m, 'actual')).filter(Boolean));
+    const B = sumL(mm.map(m => scopeL(s, m, kindOf(m), only(m))).filter(Boolean)), A = sumL(mm.map(m => scopeL(s, m, 'actual')).filter(Boolean));
     const rows = SI_ROWS.filter(([ks, , , opt]) => !opt || Math.abs(v(B, ks)) >= 0.5 || Math.abs(v(A, ks)) >= 0.5);
     const pre = (t, k) => t === 'total' ? (k === 'sales' ? '' : '= ') : t === 'inc' ? '(+) ' : '(−) ';
     return `<h2 class="sih2">${label}</h2><div class="tw"><table class="zebra sitab"><thead><tr><th class="l">${SI.line}</th><th>${SIV.bud}</th><th>${SIV.act}</th><th>${SIV.diff}</th><th>${SIV.pct}</th></tr></thead><tbody>
-      ${rows.map(([ks, lab, t]) => { const x = v(B, ks), y = v(A, ks), d = y - x, up = t === 'total' || t === 'inc', cls = Math.abs(d) < 0.5 ? '' : (d > 0) === up ? 'good' : 'bad';
+      ${rows.map(([ks, lab, t]) => { const x = v(B, ks), y = v(A, ks), d = Math.abs(y - x) < 0.5 ? 0 : y - x, up = t === 'total' || t === 'inc', cls = Math.abs(d) < 0.5 ? '' : (d > 0) === up ? 'good' : 'bad';
         return `<tr class="${t || ''}"><td class="l">${pre(t, ks[0])}${lab}</td><td>${full(x)}</td><td>${full(y)}</td><td class="${cls}">${d > 0 ? '+' : ''}${full(d)}</td><td class="${cls}">${x ? (d > 0 ? '+' : '') + pct(d / Math.abs(x), 1) : '—'}</td></tr>`; }).join('')}
       <tr><td class="l">${SI.npPct}</td><td>${B.sales ? pct(B.np / B.sales, 1) : '—'}</td><td>${A.sales ? pct(A.np / A.sales, 1) : '—'}</td><td></td><td></td></tr></tbody></table></div>`;
   };
-  const last = ms[ms.length - 1];
-  return { bare: true, cls: 'si sipage', title: '', meta: '', html: head + table(SIV.month(monthLabel(last)), [last]) + (ms.length > 1 ? table(SIV.sofar(monthLabel(ms[0]), monthLabel(last)), ms) : '') + `<p class="note">${SIV.legend}</p>` };
+  const last = ms[ms.length - 1], out = leftOut(s, ms);
+  return { bare: true, cls: 'si sipage', title: '', meta: '', html: head + table(SIV.month(monthLabel(last)), [last]) + (ms.length > 1 ? table(SIV.sofar(monthLabel(ms[0]), monthLabel(last)), ms) : '') + (out.length ? `<p class="note"><b>${SIV.out}:</b> ${esc(out.join(' · '))}</p>` : '') + `<p class="note">${SIV.legend}</p>` };
 }
 // "Publish to managers": a ready-made Sinhala copy for each branch (its manager) and each region (its regional manager).
 // Managers see only these copies, never the planner's figures. Manager pay stays folded into overheads, as on every print.
@@ -5943,6 +5952,8 @@ function ovDonut(parts, centre) {
   return `<svg viewBox="0 0 200 200" style="max-width:220px;display:block;margin:auto">${arcs}<text x="100" y="98" text-anchor="middle" font-size="13" font-weight="700">${centre || money(T)}</text><text x="100" y="114" text-anchor="middle" font-size="10" fill="var(--muted)">total</text></svg>`;
 }
 // Horizontal bars split into parts (% of a base). Parts above 100% and a negative remainder are drawn as they are.
+// Bonuses, advertising and one-off costs: shown in "Where every Rs 100 goes" only when there are any.
+const XO_PART = (...Ls) => Ls.some(L => L && L.xo) ? [{ k: 'xo', name: 'Other costs (one-off, advertising)', color: '#3f6fd1' }] : [];
 function ovStack(rows, parts, h0 = 34) {
   const max = Math.max(1, ...rows.map(r => sum(parts.map(p => Math.max(0, r[p.k] || 0)))));
   const W = 620, L = 170, w = W - L - 40, H = rows.length * h0 + 10, sx = v => v / max * w;   // drawn near real size so labels stay readable in half-width cards
@@ -5970,7 +5981,7 @@ function ovBubble(pts, xRef, yRef) {
 }
 // Waterfall: start, steps (+ favourable / − unfavourable), end.
 function ovWaterfall(start, steps, end) {
-  const W = 900, H = 330, P = { l: 70, r: 40, t: 16, b: 100 }, n = steps.length + 2, cw = (W - P.l - P.r) / n;
+  const W = 900, H = 330, P = { l: 70, r: 80, t: 16, b: 100 }, n = steps.length + 2, cw = (W - P.l - P.r) / n;
   let run = start.value; const bars = [{ ...start, a: 0, b: start.value, tot: true }];
   steps.forEach(s => { bars.push({ ...s, a: run, b: run + s.value }); run += s.value; }); bars.push({ ...end, a: 0, b: end.value, tot: true });
   const S = niceScale(bars.flatMap(b => [b.a, b.b]), true), y = v => P.t + (H - P.t - P.b) * (S.max - v) / (S.max - S.min || 1);
@@ -6074,11 +6085,11 @@ function ovBranch() {
     <div class="card"><header><h3>Branch overheads (incl. branch manager)</h3>${ovSeg('ohRs', [['false', '% of sales'], ['true', 'Rupees']])}</header>${ovLine({ ms: fy, series: series3(s.ohRs ? RT.oh : RT.ohp), fmt: s.ohRs ? money : v => pct(v, 1), zero: !!s.ohRs })}
       <p class="note">${s.ohRs ? 'Rupees: did spending go up?' : '% of sales: a higher % with the same rupees means sales fell short.'} Switch to see the other.</p></div></div></section>`;
   // 6. Profitability: gross contribution, Rs 100 of sales, waterfall budget → actual net contribution
-  const rs100 = L => { const v = rev(L); if (!v) return null; const o = { rm: (L.rm + L.tr) / v, var: (L.wastage + L.gaspack + L.branchExp) / v, sscl: (L.sscl || 0) / v, st: (L.prod + L.ss + (L.inc || 0)) / v, oh: (L.oh + L.bm) / v }; o.nc = L.nc / v; o.rest = Math.max(0, o.nc); o.neg = o.nc; return o; };
+  const rs100 = L => { const v = rev(L); if (!v) return null; const o = { rm: (L.rm + L.tr) / v, var: (L.wastage + L.gaspack + L.branchExp) / v, sscl: (L.sscl || 0) / v, st: (L.prod + L.ss + (L.inc || 0)) / v, oh: (L.oh + L.bm) / v, xo: (L.xo || 0) / v }; o.nc = L.nc / v; o.rest = Math.max(0, o.nc); o.neg = o.nc; return o; };
   const stackRows = [['Actual', A], [bl, B], ['Benchmark', K]].filter(x => x[1]).map(([label, L]) => ({ label, ...rs100(L) }));
   const wf = A && B ? ovWaterfallData(A, B) : null;
   const prof = `<section id="ovs5"><h2 class="ovsec">Profitability</h2><div class="card"><header><h3>Gross contribution</h3>${ovSeg('gcRs', [['true', 'Rupees'], ['false', '% of sales']])}</header>${ovLine({ ms: fy, series: series3(s.gcRs ? RT.gc : RT.gcp), fmt: s.gcRs ? money : v => pct(v, 1), zero: !!s.gcRs })}</div>
-    <div class="card"><h3>Where every Rs 100 of sales goes · ${periodTxt}</h3>${ovStack(stackRows, [{ k: 'rm', name: 'Raw material & purchases', color: '#eb6834' }, { k: 'sscl', name: 'SSCL', color: '#d6336c' }, { k: 'var', name: 'Wastage, gas & packing, branch expenses', color: '#a86a00' }, { k: 'st', name: 'Staff (production, sales, incentives)', color: '#8a63c9' }, { k: 'oh', name: 'Branch overheads', color: '#5b6662' }, { k: 'rest', name: 'Operating profit (net contribution)', color: '#0a7a3a' }])}
+    <div class="card"><h3>Where every Rs 100 of sales goes · ${periodTxt}</h3>${ovStack(stackRows, [{ k: 'rm', name: 'Raw material & purchases', color: '#eb6834' }, { k: 'sscl', name: 'SSCL', color: '#d6336c' }, { k: 'var', name: 'Wastage, gas & packing, branch expenses', color: '#a86a00' }, { k: 'st', name: 'Staff (production, sales, incentives)', color: '#8a63c9' }, { k: 'oh', name: 'Branch overheads', color: '#5b6662' }, ...XO_PART(A, B), { k: 'rest', name: 'Operating profit (net contribution)', color: '#0a7a3a' }])}
       <p class="note">Sales here include sales to outlets. Regional costs, finance cost and tax come after operating profit.</p></div>
     <div class="card"><h3>From ${bl.toLowerCase()} to actual operating profit · ${periodTxt}</h3>${wf ? ovWaterfall({ label: bl + ' operating profit', value: B.nc }, wf, { label: 'Actual operating profit', value: A.nc }) + `<p class="note">Sales volume = change in sales at the ${bl.toLowerCase()} gross profit margin; sales mix = the effect of selling more of higher- or lower-margin categories; raw material = the categories' cost % against ${bl.toLowerCase()} (as in the chart above). Other bars are the rupee differences. The bars add up exactly to the change.</p>` : '<p class="note">Needs actuals and a budget for the same months.</p>'}</div></section>`;
   // 7. Exceptions
@@ -6093,7 +6104,7 @@ function ovWaterfallData(A, B) {
   let flex = 0; for (const c of cats) { const rb = revC(B, c), mc = rb ? 1 - costC(B, c) / rb : mB; flex += revC(A, c) * mc; }
   const steps = [{ label: 'Sales volume', value: RA * mB - GPB }, { label: 'Sales mix', value: flex - RA * mB }, { label: 'Raw material', value: GPA - flex }, { label: 'SSCL', value: -((A.sscl || 0) - (B.sscl || 0)) },
     { label: 'Wastage', value: -(A.wastage - B.wastage) }, { label: 'Gas, packing, branch exp.', value: -((A.gaspack + A.branchExp) - (B.gaspack + B.branchExp)) },
-    { label: 'Production staff', value: -(A.prod - B.prod) }, { label: 'Sales staff', value: -(A.ss - B.ss) }, { label: 'Staff incentives', value: -((A.inc || 0) - (B.inc || 0)) }, { label: 'Branch overheads', value: -((A.oh + A.bm) - (B.oh + B.bm)) }];
+    { label: 'Production staff', value: -(A.prod - B.prod) }, { label: 'Sales staff', value: -(A.ss - B.ss) }, { label: 'Staff incentives', value: -((A.inc || 0) - (B.inc || 0)) }, { label: 'Branch overheads', value: -((A.oh + A.bm) - (B.oh + B.bm)) }, { label: 'Other costs', value: -((A.xo || 0) - (B.xo || 0)) }];
   return steps.filter(x => Math.abs(x.value) >= 0.5);
 }
 function ovExceptions(u, A, B, K, periodTxt, bl) {
@@ -6291,11 +6302,11 @@ function ovScope() {
       <p>${[['Now', E[1][2]], ['Final budget month', E[2][2]]].filter(([, x]) => x).map(([l, x]) => { const gs = growth(E[0][2].sales, x.sales), gp = growth(E[0][2].op, x.op), gb = growth(E[0][2].br / E[0][2].sales, x.br / x.sales); return `<b>${l}</b>: sales ${gs == null ? '—' : spct(gs)} since the start of the year; profit after regional costs ${gp == null ? '—' : spct(gp)}; branch overheads per rupee of sales ${gb == null ? '—' : spct(gb)}${!exFull ? '' : gs != null && gp != null ? (Math.abs(gs) < 0.005 && Math.abs(gp) < 0.005 ? ' → no change yet' : gp >= gs ? ' → <span class="incg">profit growing faster than sales</span>' : ' → <span class="incb">profit not keeping up with sales</span>') : ''}.`; }).join('<br>')}${exFull ? '' : `<br><span class="note">The start of the year (${monthLabel(firstA)}) covers only ${reportedSet(sc, firstA).size} of ${scopeUnits(sc).filter(u => openIn(u, firstA)).length} branches, so it is not compared like for like: no verdict until all branches are in for a month.</span>`}</p>
       <p class="note">A historical and budget comparison, not a simulation. Start of the year = the first month this year with complete actuals (${monthLabel(firstA)}). Direct costs = raw material, purchases, wastage, gas & packing, branch expenses, production and sales staff and incentives. New outlets = branches opened this financial year (planned outlets).</p>` : '<p class="note">Needs a month with complete actuals this financial year.</p>'}</div></section>`;
   // Profitability
-  const rs100 = L => { const v = rev(L); if (!v) return null; const o = { rm: (L.rm + L.tr) / v, var: (L.wastage + L.gaspack + L.branchExp) / v, sscl: (L.sscl || 0) / v, st: (L.prod + L.ss + (L.inc || 0)) / v, oh: (L.oh + L.bm) / v, reg: L.back / v }; o.op = (L.nc - L.back) / v; o.rest = Math.max(0, o.op); o.neg = o.op; return o; };
+  const rs100 = L => { const v = rev(L); if (!v) return null; const o = { rm: (L.rm + L.tr) / v, var: (L.wastage + L.gaspack + L.branchExp) / v, sscl: (L.sscl || 0) / v, st: (L.prod + L.ss + (L.inc || 0)) / v, oh: (L.oh + L.bm) / v, xo: (L.xo || 0) / v, reg: L.back / v }; o.op = (L.nc - L.back) / v; o.rest = Math.max(0, o.op); o.neg = o.op; return o; };
   const wf = A && B ? ovWaterfallData(A, B) : null;
   const prof = `<section id="ovr7"><h2 class="ovsec">Profitability</h2><div class="card"><header><h3>Gross contribution</h3>${ovSeg('gcRs', [['true', 'Rupees'], ['false', '% of sales']])}</header>${ovLine({ ms: fy, series: trend3(s.gcRs ? RT.gc : RT.gcp), fmt: s.gcRs ? money : v => pct(v, 1), zero: !!s.gcRs })}</div>
     <div class="card"><h3>Operating profit and cash profit</h3>${ovLine({ ms: fy, series: [{ name: 'Operating profit (actual)', vals: fy.map(m => (ovScopeMonth(sc, m).A || {}).nc ?? null), color: C_ACT }, { name: `Operating profit (${bl.toLowerCase()}, same branches)`, vals: fy.map(m => { const x = ovScopeMonth(sc, m), L = x.A ? x.Bl : x.Bf; return L ? L.nc : null; }), color: C_BUD, dash: '7 5' }, { name: 'Cash profit (actual)', vals: fy.map(m => (ovScopeMonth(sc, m).A || {}).pac ?? null), color: '#0a7a3a', dash: '2 4' }], zero: true })}</div>
-    <div class="card"><h3>Where every Rs 100 of sales goes · ${periodTxt}</h3>${ovStack([['Actual', A], [bl, B], ['Benchmark', K]].filter(x => x[1]).map(([label, L]) => ({ label, ...rs100(L) })), [{ k: 'rm', name: 'Raw material & purchases', color: '#eb6834' }, { k: 'sscl', name: 'SSCL', color: '#d6336c' }, { k: 'var', name: 'Wastage, gas & packing, branch expenses', color: '#a86a00' }, { k: 'st', name: 'Staff (production, sales, incentives)', color: '#8a63c9' }, { k: 'oh', name: 'Branch overheads', color: '#5b6662' }, { k: 'reg', name: 'Regional costs', color: '#1d9aa6' }, { k: 'rest', name: 'Profit after regional costs', color: '#0a7a3a' }])}</div>
+    <div class="card"><h3>Where every Rs 100 of sales goes · ${periodTxt}</h3>${ovStack([['Actual', A], [bl, B], ['Benchmark', K]].filter(x => x[1]).map(([label, L]) => ({ label, ...rs100(L) })), [{ k: 'rm', name: 'Raw material & purchases', color: '#eb6834' }, { k: 'sscl', name: 'SSCL', color: '#d6336c' }, { k: 'var', name: 'Wastage, gas & packing, branch expenses', color: '#a86a00' }, { k: 'st', name: 'Staff (production, sales, incentives)', color: '#8a63c9' }, { k: 'oh', name: 'Branch overheads', color: '#5b6662' }, ...XO_PART(A, B), { k: 'reg', name: 'Regional costs', color: '#1d9aa6' }, { k: 'rest', name: 'Profit after regional costs', color: '#0a7a3a' }])}</div>
     <div class="card"><h3>From ${bl.toLowerCase()} to actual operating profit · ${periodTxt}</h3>${wf ? ovWaterfall({ label: bl + ' operating profit', value: B.nc }, wf, { label: 'Actual operating profit', value: A.nc }) + '<p class="note">Same branches and months on both sides. The bars add up exactly to the change.</p>' : '<p class="note">Needs actuals and a budget for the same months.</p>'}</div></section>`;
   // Exceptions: each branch's, plus regional costs; one line per branch and item
   const ex = []; for (const u of units) { const p = PU[u.id]; if (!p.A || !p.B) continue; ovExceptionRows(u, p.A, p.B).forEach(x => ex.push({ ...x, where: u })); }
