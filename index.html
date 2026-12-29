@@ -3193,11 +3193,18 @@ function srcOptions(u, b, c) {
   return o;
 }
 const srcValue = (u, c, b) => { const s = srcOf(u, c, b); return s.how === 'main' ? 'u:' + s.from : s.how === 'small' ? s.key : s.how; };
+// The saved source can no longer be used, so the planner is using another one: say so, and let the person choose again.
+function srcStale(u, b, c) {
+  const s = (b.src || {})[c], v = srcValue(u, c, b); if (!s || s === v) return null;
+  const X = s.startsWith('u:') ? unitById(s.slice(2)) : null, now = srcOf(u, c, b);
+  const why = X ? `${X.name} can't supply this.` : s.startsWith('u:') ? 'The branch chosen before was removed.' : s === 'own' ? 'It no longer makes this itself.' : 'The kitchen chosen before was removed.';
+  return `${why} Now using: ${now.how === 'main' ? (unitById(now.from) || {}).name : (srcOptions(u, b, c).find(x => x[0] === v) || [])[1] || 'Bought outside'}.`;
+}
 function sourcesHtml(u, b) {
   const key = 'base:' + u.id, sup = u.type === 'main' ? baseSupC(u) : {}, cats = costCats(u);
   const rows = cats.map(c => {
-    const sells = u.cats.includes(c), s = srcOf(u, c, b), sv = srcValue(u, c, b), S = num(b.sales[c]), V = S + num(sup[c]);
-    const sel = sells ? `<select style="min-width:170px" id="src-${c}" data-ch="base-src" data-uid="${u.id}" data-k="${c}" ${disB()} aria-label="Source of ${esc(catById(c).name)}">${srcOptions(u, b, c).map(([v, l]) => `<option value="${v}"${v === sv ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select>` : '<span class="note">Made for others only</span>';
+    const sells = u.cats.includes(c), s = srcOf(u, c, b), sv = srcValue(u, c, b), stale = sells ? srcStale(u, b, c) : null, S = num(b.sales[c]), V = S + num(sup[c]);
+    const sel = sells ? `<select style="min-width:170px" id="src-${c}" data-ch="base-src" data-uid="${u.id}" data-k="${c}" ${disB()} aria-label="Source of ${esc(catById(c).name)}">${stale ? '<option value="" selected disabled>Choose again</option>' : ''}${srcOptions(u, b, c).map(([v, l]) => `<option value="${v}"${v === sv && !stale ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select>${stale ? `<div class="note neg" style="white-space:normal;max-width:170px">${esc(stale)}</div>` : ''}` : '<span class="note">Made for others only</span>';
     if (s.how === 'main') { const rd = ((CFG().disc || {})[(unitById(s.from) || u).regionId] || {})[c], d = discOf(u, c);
       return `<tr><td>${esc(catById(c).name)}</td><td class="l">${sel}</td><td>${baseIn(key, 'sales.' + c, b.sales[c])}</td><td><input class="num" style="max-width:90px" id="bs-disc-${c}" data-ch="base" data-key="${key}" data-path="disc.${c}" data-pct="0,100" value="${isNum(b.disc[c]) ? b.disc[c] : ''}" placeholder="${isNum(rd) ? rd : 'not set'}" ${disB()} title="Empty = the region's discount"> <span class="note">% discount</span></td><td class="${d == null ? 'neg' : ''}">${d == null ? 'set a discount' : 'cost ' + pct((100 - d) / 100)}</td></tr>`; }
     return `<tr><td>${esc(catById(c).name)}</td><td class="l">${sel}</td><td>${sells ? baseIn(key, 'sales.' + c, b.sales[c]) : `<span class="note" title="Outlets' sales of its goods">outlets ${money(sup[c])}</span>`}</td><td title="${s.how === 'out' ? 'Cost of what it buys' : 'Raw material cost'} (Rs a month)">${baseIn(key, 'rm.' + c, b.rm[c])}</td><td style="white-space:nowrap">${V ? pct(num(b.rm[c]) / V) + (num(sup[c]) ? ` <span class="note" title="Of its own sales plus the outlets' sales of its goods (${money(sup[c])})">of all made</span>` : '') : '—'}</td></tr>`;
@@ -6894,7 +6901,7 @@ document.addEventListener('change', async e => {
       if (!isBaseEd()) return render();
       { const u = unitById(d.uid), X = val.startsWith('u:') ? unitById(val.slice(2)) : null;
         if (X && !supplierMakes(X, d.k)) { toast(`${X.name} doesn't make ${catById(d.k).name} itself, so it can't supply it.`); return render(); }
-        if (u.type === 'main' && (val.startsWith('u:') || val === 'out')) { const buyers = unitsIn(u.regionId).filter(w => w.id !== u.id && w.cats.includes(d.k) && (((Store.get('base:' + w.id) || {}).src || {})[d.k] === 'u:' + u.id || (!((Store.get('base:' + w.id) || {}).src || {})[d.k] && srcOf(w, d.k).from === u.id)));
+        if (u.type === 'main' && (val.startsWith('u:') || val === 'out')) { const buyers = unitsIn(u.regionId).filter(w => w.id !== u.id && w.cats.includes(d.k) && srcOf(w, d.k).from === u.id);
           if (buyers.length) { toast(`${buyers.map(w => w.name).join(', ')} get${buyers.length === 1 ? 's' : ''} ${catById(d.k).name} from ${u.name}. Change where ${buyers.length === 1 ? 'it gets' : 'they get'} it first.`); return render(); } } }
       await updRec('base:' + d.uid, b => { b.src = b.src || {}; b.src[d.k] = val; (b.small || []).forEach(x => { x.cats = (x.cats || []).filter(c => c !== d.k); if (val === 'sm:' + x.id) x.cats.push(d.k); }); });
       return render();
