@@ -122,6 +122,8 @@ td.red b { color: var(--red); } td.amber b { color: var(--amber); } td.blue b { 
 .tick-list { display: flex; flex-wrap: wrap; gap: 4px 12px; }
 .pill.rep{background:#efe7fb;color:#5b3a8c}
 a.btn.home { background: var(--accent); color: #fff; border-color: var(--accent); text-decoration: none; font-weight: 600; }
+.pill.priv{background:var(--ink);color:#fff;margin-left:6px}
+.privnote{background:var(--ink);color:#fff;border-radius:8px;padding:7px 10px;font-size:13.5px}
 .pill.proof{background:#fde8c8;color:#8a4b00}
 </style></head>
 <body>
@@ -181,13 +183,20 @@ const API = {
 };
 
 // ---------- State ----------
-const S = { wsel: new Set(), bp: [], pwa: {}, files: [], me: '', role: null, people: [], branches: [], regions: [], tasks: [], logs: [], loaded: false, view: 'home', open: new Set(), f: { who: '', bucket: '', status: '', source: '', q: '', show: 'out' }, cal: null, sel: new Set(), draft: null, prevSeen: null, seenDone: false };
+const S = { wsel: new Set(), bp: [], pwa: {}, priv: null, files: [], me: '', role: null, people: [], branches: [], regions: [], tasks: [], logs: [], loaded: false, view: 'home', open: new Set(), f: { who: '', bucket: '', status: '', source: '', q: '', show: 'out' }, cal: null, sel: new Set(), draft: null, prevSeen: null, seenDone: false };
 const isMgr = () => ['director', 'exec', 'ops'].includes(S.role);
 const isAdmin = () => S.role === 'director';
 const canExtend = () => ['director', 'ops'].includes(S.role);
 const canUpdate = t => t.assign_type === 'staff' ? t.assignee === S.me : ['ops', 'director'].includes(S.role);
 const toConfirm = t => t.status === 'pending_approval' && (t.created_by === S.me || (t.confirm_by === 'ops' && S.role === 'ops' && t.assignee !== S.me)); // mine to confirm: I assigned it, or it was left to the operations head
 const canEdit = t => t.created_by === S.me || ['director', 'ops'].includes(S.role);
+// Private tasks: those given to the owners (Suren, Eranga, Ashan) and everything under them. The database sends them only to the
+// owners and the viewers (Randi); nobody else's screen ever receives them, or this list. Null = this login is not one of them.
+const isOwner = e => !!S.priv && S.priv.owners.includes(e), inGroup = e => isOwner(e) || (!!S.priv && S.priv.viewers.includes(e));
+const isPriv = t => !!t && ((t.assign_type === 'staff' && isOwner(t.assignee)) || (!!t.parent_id && isPriv(byId(t.parent_id))));
+const respPriv = v => !!v && v.startsWith('p:') && isOwner(v.slice(2));
+const PRIV_NOTE = () => `🔒 <b>Private task.</b> <span>Only ${esc(names([...S.priv.owners, ...S.priv.viewers]))} can see it, its remarks and its documents.</span>`;
+const names = L => { const n = L.map(personName); return n.length > 1 ? n.slice(0, -1).join(', ') + ' and ' + n[n.length - 1] : n.join(''); };
 const personName = e => { const p = S.people.find(x => x.email === e); return p ? p.name : (e || '').split('@')[0]; };
 const branchName = id => { const b = S.branches.find(x => x.id === id); return b ? b.name : id; };
 const respKey = t => t.assign_type === 'branch' ? 'b:' + t.branch_id : 'p:' + t.assignee;
@@ -270,6 +279,7 @@ async function load(quiet) {
     const mine = S.people.find(p => p.email === S.me); S.role = mine ? mine.role : null;
     if (['bm', 'rm'].includes(S.role)) { location.replace('manager.html'); return; }
     if (!S.role) { try { const m = await API.rpc('mgr_me'); if (m && m.length) { location.replace('manager.html'); return; } } catch (e) { /* not set up yet */ } }
+    try { S.priv = await API.rpc('tm_private_group'); } catch (e) { S.priv = null; }
     try { S.bp = (await API.rpc('tm_bpeople_list')) || []; } catch (e) { S.bp = []; }
     try { S.files = (await API.get('tm_files?select=*&order=created_at.asc')) || []; } catch (e) { S.files = []; }
     try { S.pwa = Object.fromEntries(((isMgr() && await API.rpc('tm_people_wa')) || []).map(x => [x.email, x.wa])); } catch (e) { S.pwa = {}; }
@@ -383,7 +393,7 @@ function taskCard(t, wa) {
   const b = bucket(t), cls = BUCKETS[b][1], subs = subsOf(t), done = subs.filter(s => s.status === 'completed').length, par = byId(t.parent_id), lr = lastRemark(t), open = S.open.has(t.id);
   const pick = wa && !['completed', 'pending_approval'].includes(t.status);
   return `<div class="task ${cls}${pick ? ' has-pick' : ''}" id="task-${t.id}">${pick ? `<label class="wpick" title="Tick to send in the WhatsApp message"><input type="checkbox" data-ch="wsel" value="${t.id}" ${S.wsel.has(t.id) ? 'checked' : ''}></label>` : ''}<div class="head" data-act="open" data-id="${t.id}">
-      <div class="t">${t.status === 'blocked' ? '⛔ ' : ''}${esc(t.title)}${t.priority === 'high' ? '<span class="hi">HIGH</span>' : ''}${isNew(t) ? '<span class="newpill">NEW</span>' : ''}${bItem(t) ? ` <span class="pill">${esc(bItem(t))}</span>` : ''}${t.title_si ? `<div class="si note">${esc(t.title_si)}</div>` : ''}</div>
+      <div class="t">${t.status === 'blocked' ? '⛔ ' : ''}${esc(t.title)}${t.priority === 'high' ? '<span class="hi">HIGH</span>' : ''}${isPriv(t) ? '<span class="pill priv">🔒 Private</span>' : ''}${isNew(t) ? '<span class="newpill">NEW</span>' : ''}${bItem(t) ? ` <span class="pill">${esc(bItem(t))}</span>` : ''}${t.title_si ? `<div class="si note">${esc(t.title_si)}</div>` : ''}</div>
       <div class="due">${esc(dueLabel(t))}</div>
       <div class="meta"><span>👤 ${esc(respName(t))}${t.person_id ? ' · ' + esc(bpName(t.person_id)) : ''}</span>${t.reported_at && t.status !== 'completed' ? `<span class="pill rep" title="${esc(t.reported_note || '')}">📩 Reported done ${esc(fmtTs(t.reported_at))}</span>` : ''}<span class="pill st-${t.status}">${STATUS_ICON[t.status]} ${STATUS[t.status]}</span>${filesOf(t).length ? `<span class="pill">📎 ${filesOf(t).length}</span>` : ''}${t.proof_needed && !filesOf(t).length && t.status !== 'completed' ? '<span class="pill proof">📷 proof needed</span>' : ''}
         ${par ? `<span>↳ part of <a href="#" data-act="open" data-id="${par.id}">${esc(par.title)}</a></span>` : ''}
@@ -571,11 +581,13 @@ function calHtml() {
 }
 
 // ---------- Assign a task ----------
+const teamList = (sel, priv, attr) => `<div class="tick-list">${S.people.filter(p => p.assignable && (!priv || inGroup(p.email))).map(p => `<label class="check"><input type="checkbox" ${attr} value="${esc(p.email)}" ${sel.includes(p.email) ? 'checked' : ''}> ${esc(p.name)}</label>`).join('')}</div>`;
 function respSelect(id, val, opt = {}) {
-  const ppl = S.people.filter(p => p.assignable);
+  const all = S.people.filter(p => p.assignable && (!opt.priv || inGroup(p.email))), own = all.filter(p => isOwner(p.email)), ppl = all.filter(p => !isOwner(p.email));
   return `<select id="${id}" ${opt.attrs || ''}>${opt.same ? `<option value="">Same as the main task</option>` : '<option value="">— choose —</option>'}
+    ${own.length ? `<optgroup label="Private (seen only by ${esc(names([...S.priv.owners, ...S.priv.viewers]))})">${own.map(p => `<option value="p:${esc(p.email)}"${val === 'p:' + p.email ? ' selected' : ''}>🔒 ${esc(p.name)}</option>`).join('')}</optgroup>` : ''}
     <optgroup label="Head office">${ppl.map(p => `<option value="p:${esc(p.email)}"${val === 'p:' + p.email ? ' selected' : ''}>${esc(p.name)} · ${esc(ROLE_NAME[p.role] || p.role)}</option>`).join('')}</optgroup>
-    <optgroup label="Branches (updated by the operations head)">${S.branches.map(b => `<option value="b:${esc(b.id)}"${val === 'b:' + b.id ? ' selected' : ''}>${esc(b.name)}</option>`).join('')}</optgroup></select>`;
+    ${opt.priv ? '' : `<optgroup label="Branches (updated by the operations head)">${S.branches.map(b => `<option value="b:${esc(b.id)}"${val === 'b:' + b.id ? ' selected' : ''}>${esc(b.name)}</option>`).join('')}</optgroup>`}</select>`;
 }
 function blankDraft() { return { title: '', title_si: '', resp: '', team: [], start: today(), due: '', description: '', priority: 'normal', approval: false, wa: '', subs: [] }; }
 function newHtml() {
@@ -583,7 +595,7 @@ function newHtml() {
   const sub = (s, i) => { const sb = (s.resp || d.resp).startsWith('b:'); return `<div class="subrow"><div class="form">
       <label class="fld wide"><span>Subtask ${i + 1}</span><input class="txt" data-ch="sub" data-i="${i}" data-k="title" value="${esc(s.title)}" placeholder="e.g. Recruit staff"></label>
       ${sb ? `<label class="fld wide"><span>In Sinhala (for the branch, optional)</span><input class="txt si" data-ch="sub" data-i="${i}" data-k="title_si" value="${esc(s.title_si)}" placeholder="සිංහලෙන්"></label>` : ''}
-      <label class="fld"><span>Responsible</span>${respSelect('', s.resp, { same: true, attrs: `data-ch="sub" data-i="${i}" data-k="resp"` })}</label>
+      <label class="fld"><span>Responsible</span>${respSelect('', s.resp, { same: true, priv: respPriv(d.resp), attrs: `data-ch="sub" data-i="${i}" data-k="resp"` })}</label>
       <label class="fld"><span>Start</span><input type="date" class="txt" data-ch="sub" data-i="${i}" data-k="start" value="${esc(s.start || d.start)}"></label>
       <label class="fld"><span>Deadline</span><input type="date" class="txt" data-ch="sub" data-i="${i}" data-k="due" value="${esc(s.due || d.due)}"></label>
       ${sb ? `<label class="fld"><span>WhatsApp numbers (optional)</span><input class="txt" data-ch="sub" data-i="${i}" data-k="wa" value="${esc(s.wa)}" placeholder="0771234567, …"></label>` : ''}
@@ -601,8 +613,9 @@ function newHtml() {
       ${isBr ? `<label class="fld wide"><span>In Sinhala (for the branch, optional)</span><input class="txt si" data-ch="d" data-k="title_si" value="${esc(d.title_si)}" placeholder="සිංහලෙන්"></label>
         <label class="fld"><span>Person in charge at the branch (optional)</span><select data-ch="d" data-k="person"><option value="">— nobody named —</option>${bpFor(d.resp.slice(2)).map(x => `<option value="${esc(x.id)}"${d.person === x.id ? ' selected' : ''}>${esc(bpLabel(x))}</option>`).join('')}</select></label>
         <label class="fld wide"><span>WhatsApp numbers for this branch task (optional, comma separated)</span><input class="txt" data-ch="d" data-k="wa" value="${esc(d.wa)}" placeholder="e.g. 0771234567 (branch manager), 0712345678 (chef)"></label>` : ''}
+      ${respPriv(d.resp) ? `<div class="fld wide"><div class="privnote">${PRIV_NOTE()}</div></div>` : ''}
       <label class="fld wide"><span>Short description (optional)</span><textarea class="txt" rows="2" data-ch="d" data-k="description">${esc(d.description)}</textarea></label>
-      <div class="fld wide"><span>Other team members (optional, can view only)</span><div class="tick-list">${S.people.filter(p => p.assignable).map(p => `<label class="check"><input type="checkbox" data-ch="team" value="${esc(p.email)}" ${d.team.includes(p.email) ? 'checked' : ''}> ${esc(p.name)}</label>`).join('')}</div></div>
+      <div class="fld wide"><span>Other team members (optional, can view only)</span>${teamList(d.team, respPriv(d.resp), 'data-ch="team"')}</div>
       <label class="check"><input type="checkbox" data-ch="d" data-k="approval" ${d.approval ? 'checked' : ''}> Completion needs my approval</label>
       <label class="check"><input type="checkbox" data-ch="d" data-k="proof" ${d.proof ? 'checked' : ''}> Proof needed: a photo or document before it can be completed</label>
     </div>
@@ -646,6 +659,7 @@ function cfgHtml() {
   return `<div class="card"><h2>Who tasks can be given to</h2><p class="note">Head office logins with the operations head, HR, marketing or accountant role (from the planner's Users list). Untick anyone who should no longer receive new tasks, such as a temporary login or someone who has left. Their existing tasks stay with them: reassign those one by one with Edit.</p>
     <div class="tick-list" style="margin-top:8px">${can.map(p => `<label class="check"><input type="checkbox" data-ch="people" value="${esc(p.email)}" ${off.has(p.email) ? '' : 'checked'}> ${esc(p.name)} · ${esc(ROLE_NAME[p.role])} <span class="note">${esc(p.email)}</span></label>`).join('')}</div>
     <p class="note" style="margin-top:10px">People, names and roles are managed in the Budget planner under Settings › Users. Branches come from the planner's group structure.</p></div>
+  ${S.priv ? `<div class="card"><h2>🔒 Private tasks</h2><p>Tasks given to <b>${esc(names(S.priv.owners))}</b> are seen only by them and ${esc(names(S.priv.viewers))}.</p><p class="note">This list is kept in the database. The Google Drive backup holds every task, private ones too, so share that Drive folder with nobody else.</p></div>` : ''}
   <div class="card"><h2>WhatsApp numbers (head office)</h2><p class="note">Used only by you, the directors and the operations head to WhatsApp someone their open tasks (All tasks › choose the person) or the tasks waiting for their approval (Pending approval). Nobody else sees these numbers. Branch and regional managers' numbers are kept under Branch people.</p>
     <div class="tw"><table><thead><tr><th>Name</th><th>Role</th><th>WhatsApp</th></tr></thead><tbody>${S.people.slice().sort((a, b) => a.name.localeCompare(b.name)).map(p => `<tr><td>${esc(p.name)}</td><td>${esc(ROLE_NAME[p.role] || p.role)}</td><td><input class="txt" style="max-width:180px" data-ch="pwa" data-email="${esc(p.email)}" value="${esc(S.pwa[p.email] || '')}" placeholder="077 123 4567"></td></tr>`).join('')}</tbody></table></div></div>`;
 }
@@ -768,7 +782,9 @@ document.addEventListener('change', async e => {
     case 'wsel': if (el.checked) S.wsel.add(el.value); else S.wsel.delete(el.value); return render();
     case 'calf': S.calF[d.k] = v; return render();
     case 'pick': S.wsel.clear(); S.f = { who: v, bucket: '', status: '', source: '', q: '', show: 'all' }; return render();
-    case 'd': S.draft[d.k] = v; if (['resp', 'start', 'due'].includes(d.k)) render(); return;
+    case 'd': S.draft[d.k] = v;
+      if (d.k === 'resp' && respPriv(v)) { S.draft.team = S.draft.team.filter(inGroup); S.draft.subs.forEach(s => { if (s.resp && (s.resp.startsWith('b:') || !inGroup(s.resp.slice(2)))) s.resp = ''; }); } // a private task keeps only the people who may see it
+      if (['resp', 'start', 'due'].includes(d.k)) render(); return;
     case 'team': { const s = new Set(S.draft.team); if (el.checked) s.add(el.value); else s.delete(el.value); S.draft.team = [...s]; return; }
     case 'sub': S.draft.subs[+d.i][d.k] = v; if (d.k === 'resp') render(); return;
     case 'sel': if (el.checked) S.sel.add(el.value); else S.sel.delete(el.value); return render();
@@ -797,11 +813,11 @@ function loginHtml() {
 // Edit details: title, Sinhala, description, priority, approval, team, responsible, WhatsApp numbers.
 async function editTask(t) {
   const isBr = t.assign_type === 'branch', curResp = isBr ? 'b:' + t.branch_id : 'p:' + t.assignee;
-  const teamHtml = `<div class="tick-list">${S.people.filter(p => p.assignable).map(p => `<label class="check"><input type="checkbox" data-multi value="${esc(p.email)}" ${t.team.includes(p.email) ? 'checked' : ''}> ${esc(p.name)}</label>`).join('')}</div>`;
+  const under = !!t.parent_id && isPriv(byId(t.parent_id)), teamHtml = teamList(t.team, isPriv(t), 'data-multi');
   const v = await ask({ title: 'Edit task', ok: 'Save', fields: [
     ...(t.source === 'budget' ? [{ id: 'item', label: 'Budget item', value: bItem(t) }] : []),
     { id: 'title', label: 'Task', value: t.title }, { id: 'title_si', label: 'In Sinhala (optional)', value: t.title_si || '', si: true },
-    { id: 'resp', label: 'Responsible', type: 'html', html: respSelect('q-resp', curResp) },
+    { id: 'resp', label: 'Responsible', type: 'html', html: respSelect('q-resp', curResp, { priv: under }) + (isPriv(t) ? `<div class="privnote" style="margin-top:6px">${PRIV_NOTE()}</div>` : '') },
     { id: 'description', label: 'Description', type: 'textarea', value: t.description || '' },
     { id: 'priority', label: 'Priority', type: 'select', options: `<option value="normal">Normal</option><option value="high"${t.priority === 'high' ? ' selected' : ''}>High</option>` },
     { id: 'approval', label: 'Approval', type: 'check', value: t.needs_approval, hint: 'Completion needs approval' },
@@ -809,6 +825,10 @@ async function editTask(t) {
     ...(['director', 'ops'].includes(S.role) ? [{ id: 'wa', label: 'WhatsApp numbers (branch tasks)', value: t.wa.join(', ') }] : []),
     { id: 'team', label: 'Team members', type: 'html', html: teamHtml, multi: true }] });
   if (!v) return;
+  const now = v.resp || curResp, toPriv = under || respPriv(now);
+  if (toPriv && !isPriv(t) && !await ask({ title: 'Make this task private?', text: `From now on only ${names([...S.priv.owners, ...S.priv.viewers])} will see it. It disappears from everyone else's list.`, ok: 'Make it private' })) return;
+  if (!toPriv && isPriv(t) && !await ask({ title: 'This task will no longer be private', text: 'Every head office login will see it, with all its past remarks and documents.', ok: 'Go ahead' })) return;
+  if (toPriv) v.multi = (v.multi || []).filter(inGroup);
   const patch = { title: v.title, title_si: v.title_si, description: v.description, priority: v.priority, needs_approval: v.approval, start_date: v.start, team: v.multi || [] };
   if (v.wa !== undefined) patch.wa = waList(v.wa);
   if (v.item !== undefined) patch.budget_item = v.item;
@@ -818,7 +838,7 @@ async function editTask(t) {
 async function addSub(t) {
   const v = await ask({ title: 'Add a subtask to "' + t.title + '"', ok: 'Add subtask', fields: [
     { id: 'title', label: 'Subtask' }, { id: 'title_si', label: 'In Sinhala (branch subtasks, optional)', si: true },
-    { id: 'resp', label: 'Responsible', type: 'html', html: respSelect('q-resp', '', { same: true }) },
+    { id: 'resp', label: 'Responsible', type: 'html', html: respSelect('q-resp', '', { same: true, priv: isPriv(t) }) },
     { id: 'start', label: 'Start', type: 'date', value: t.start_date }, { id: 'due', label: 'Deadline', type: 'date', value: t.due_date },
     { id: 'approval', label: 'Approval', type: 'check', value: false, hint: 'Completion needs approval' },
     ...(['director', 'ops'].includes(S.role) ? [{ id: 'wa', label: 'WhatsApp numbers (branch subtasks, optional)' }] : [])] });
