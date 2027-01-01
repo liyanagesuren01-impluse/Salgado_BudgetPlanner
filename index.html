@@ -1583,8 +1583,9 @@ const SETUP = [['logins', 'Logins & passwords'], ['users', 'Users and roles'], [
 // Who may do what. Online (shared database): each person signs in with their own account, and their role comes from
 // the database, which also enforces it. Demo mode (this computer only): the director PIN and operations head password.
 // Role keys as stored in Supabase: 'director' = the super admin (kept so existing set-ups need no change), 'exec' = Director.
-const ROLE_NAME = { director: 'Super admin', exec: 'Director', ops: 'Operations head', accountant: 'Head office accountant', hr: 'HR executive', marketing: 'Marketing', bm: 'Branch manager', rm: 'Regional manager' };
-const OFFICE_ROLES = ['director', 'exec', 'ops', 'accountant', 'hr', 'marketing']; // branch and regional managers get their own page (manager.html)
+const ROLE_NAME = { director: 'Super admin', exec: 'Director', ops: 'Operations head', accountant: 'Head office accountant', hr: 'HR executive', marketing: 'Marketing', bm: 'Branch manager', rm: 'Regional manager', chef: 'Chef / Head baker', bacc: 'Branch accountant', bsup: 'Branch supervisor' };
+const OFFICE_ROLES = ['director', 'exec', 'ops', 'accountant', 'hr', 'marketing']; // branch people (managers, chefs, accountants, supervisors) get their own page (manager.html)
+const BRANCH_ROLES = ['bm', 'rm', 'chef', 'bacc', 'bsup'];
 // "online" = roles in force: connected to the shared database AND its users table exists. Until the roles script has been run,
 // the shared database keeps the old behaviour (director PIN / operations head password).
 const online = () => Store.mode === 'remote' && !(Store.session && Store.session.legacy);
@@ -2432,7 +2433,8 @@ function changesCard(sc, ym) {
       : '<p class="note">No figures changed from their default this month.</p>'}</div>`;
 }
 // The box that opens when a change is ticked: everything filled in, change anything, then Create.
-function chgTaskBox(x) {
+async function chgTaskBox(x) {
+  const bp = ((await bpLoad()) || []).filter(p => p.active && (p.kind === 'rm' ? p.region_id === (x.region ? x.uid : (unitById(x.uid) || {}).regionId) : !x.region && (p.unit_id === x.uid || (p.more_units || []).includes(x.uid))));
   return new Promise(resolve => {
     const today = todayStr(), first = x.ym + '-01', due = first >= today ? first : new Date(Date.parse(today + 'T00:00:00Z') + 7 * 864e5).toISOString().slice(0, 10);
     const title = `${x.where} · ${monthLabel(x.ym)}: ${x.label} ${x.kind === 'chg' ? chgVal(x, x.to) : `${chgVal(x, x.from)} → ${chgVal(x, x.to)}`}`;
@@ -2444,18 +2446,21 @@ function chgTaskBox(x) {
       <label class="fld"><span>Sinhala (optional · for the Sinhala print)</span><input class="txt si" id="ct-si" value=""></label>
       <label class="fld"><span>Responsible</span><select id="ct-resp" style="width:100%;padding:8px;font-size:15px;margin:8px 0">
         <option value="b">${esc(x.where)} (${x.region ? 'region' : 'branch'} · operations head)</option>${ppl.map(p => `<option value="${esc(p.email)}">${esc(p.name)}${p.role ? ' · ' + esc(ROLE_NAME[p.role] || p.role) : ''}</option>`).join('')}</select></label>
+      <label class="fld" id="ct-pbox"><span>Branch person responsible</span><select id="ct-person" style="width:100%;padding:8px;font-size:15px;margin:8px 0"><option value="">— choose a branch person —</option>${bp.map(p => `<option value="${esc(p.id)}">${esc(p.name)} · ${esc(ROLE_NAME[p.kind] || p.kind)}</option>`).join('')}</select>${bp.length ? '' : '<span class="note neg">Nobody is listed here yet. Add them in the Task Manager under Branch people.</span>'}</label>
       <label class="fld"><span>Deadline</span><input type="date" id="ct-due" value="${due}" min="${today}"></label>
       <p class="note neg" id="ct-err"></p>
       <div class="btns" style="margin-top:8px"><button class="btn primary" id="ct-ok">Create task</button><button class="btn" id="ct-cancel">Cancel</button></div></div>`;
     document.body.appendChild(back);
     const $b = s => back.querySelector(s), done = v => { back.remove(); resolve(v); };
+    $b('#ct-resp').onchange = () => { $b('#ct-pbox').style.display = $b('#ct-resp').value === 'b' ? '' : 'none'; };
     $b('#ct-cancel').onclick = () => done(null);
     back.addEventListener('keydown', e => { if (e.key === 'Escape') done(null); });
     $b('#ct-ok').onclick = () => {
       const t = $b('#ct-title').value.trim(), d = $b('#ct-due').value, r = $b('#ct-resp').value;
       if (!t) return $b('#ct-err').textContent = 'The task needs a title.';
       if (!d) return $b('#ct-err').textContent = 'Choose a deadline.';
-      done({ item: $b('#ct-item').value.trim(), title: t, title_si: $b('#ct-si').value.trim(), resp: r, due: d });
+      if (r === 'b' && !$b('#ct-person').value) return $b('#ct-err').textContent = 'Choose the branch person responsible.';
+      done({ person: r === 'b' ? $b('#ct-person').value : null, item: $b('#ct-item').value.trim(), title: t, title_si: $b('#ct-si').value.trim(), resp: r, due: d });
     };
     $b('#ct-title').focus();
   });
@@ -2468,7 +2473,7 @@ async function chgTick(id, on, el) {
     const today = todayStr();
     const task = { source: 'budget', src: { unit: x.region ? '' : x.uid, region: x.region ? x.uid : '', ym: x.ym, section: 'Plan change', chg: x.id, item: f.item || null }, title: f.title, title_si: f.title_si,
       priority: 'normal', needs_approval: false, team: [], wa: [], start_date: f.due < today ? f.due : today, due_date: f.due,
-      ...(f.resp === 'b' ? { assign_type: 'branch', branch_id: x.uid, branch_name: x.where } : { assign_type: 'staff', assignee: f.resp, branch_id: x.region ? null : x.uid, branch_name: x.region ? null : x.where }) };
+      ...(f.resp === 'b' ? { assign_type: 'branch', branch_id: x.uid, branch_name: x.where, person_id: f.person } : { assign_type: 'staff', assignee: f.resp, branch_id: x.region ? null : x.uid, branch_name: x.region ? null : x.where }) };
     try { await TM.rpc('tm_create', { task, subtasks: [] }); toast('Task created in the Task Manager.'); }
     catch (e) { toast('Could not create the task: ' + e.message.replace(/^\d+ /, '').slice(0, 140)); }
     await TM.load(true); return render();
@@ -3390,12 +3395,12 @@ async function loginsCall(body) {
   return j;
 }
 async function bpLoad() { const L = ui.logins = ui.logins || {}; try { const r = await Store.api('/rest/v1/rpc/tm_bpeople_list', { method: 'POST', body: '{}' }); L.bp = await r.json(); } catch (e) { L.bp = null; } return L.bp; }
-// Logins for branch managers and regional managers (from the Task Manager's Branch people list): they see only manager.html.
+// Logins for branch people (from the Task Manager's Branch people list): they see only manager.html.
 function mgrLoginsCard() {
   const L = ui.logins || {}, bp = L.bp; if (bp === undefined) { bpLoad().then(() => render()); return ''; }
-  if (bp === null) return '<div class="card"><h2>Logins for branch and regional managers</h2><p class="note">Needs the version 5 database update (task-manager-setup.sql).</p></div>';
-  const K = { bm: 'Branch manager', rm: 'Regional manager' }, act = bp.filter(x => x.active);
-  return `<div class="card"><h2>Logins for branch and regional managers</h2><p class="note">People come from the Task Manager › Branch people (the operations head keeps that list). With a login they open their own page only: their tasks, and the Sinhala budget and budget-vs-actual for their branch (regional managers: their region), as last published by the operations head. They never see the planner.</p>
+  if (bp === null) return '<div class="card"><h2>Logins for branch people</h2><p class="note">Needs the version 5 database update (task-manager-setup.sql).</p></div>';
+  const K = ROLE_NAME, act = bp.filter(x => x.active);
+  return `<div class="card"><h2>Logins for branch people</h2><p class="note">People come from the Task Manager › Branch people (the operations head keeps that list). With a login they open their own page only and never see the planner. Everyone sees their own tasks. Branch managers also see the Sinhala budget and budget-vs-actual of their branch, and regional managers of their region, as last published by the operations head; chefs, branch accountants and supervisors see no figures.</p>
     ${act.length ? `<div class="tw"><table class="zebra" style="max-width:1100px"><thead><tr><th class="l">Person</th><th class="l">Role</th><th class="l">Branch or region</th><th class="l">Login</th><th class="l"></th></tr></thead><tbody>${act.map((x, i) => `<tr><td class="l">${esc(x.name)}</td><td class="l">${K[x.kind]}</td><td class="l">${esc(x.place || '')}</td>
       ${x.login ? `<td class="l">${esc(x.login.endsWith('@' + LOGIN_DOMAIN) ? x.login.slice(0, -LOGIN_DOMAIN.length - 1) : x.login)}</td><td class="l note">Set the password above under Logins & passwords</td>` : `<td class="l"><input class="txt" style="width:150px" id="bpl-u-${i}" placeholder="login name" autocomplete="off" value="${esc(x.name.toLowerCase().replace(/[^a-z0-9]+/g, '.').replace(/^\.|\.$/g, ''))}"></td><td class="l"><input class="txt" type="password" style="width:150px" id="bpl-p-${i}" placeholder="password (8+)" autocomplete="new-password"> <button class="btn sm primary" data-act="bpl-create" data-i="${i}" data-id="${x.id}">Create login</button></td>`}</tr>`).join('')}</tbody></table></div>` : '<p class="note">No branch people yet: add them in the Task Manager under Branch people.</p>'}</div>`;
 }
@@ -7235,7 +7240,7 @@ async function ensureConfig() {
 async function startRemote() {
   Store.mode = 'remote'; render();
   await Store.fetchRole(); if (!Store.session) return render();
-  if (['bm', 'rm'].includes(Store.session.role)) { location.replace('manager.html'); return; }
+  if (BRANCH_ROLES.includes(Store.session.role)) { location.replace('manager.html'); return; }
   if (!Store.session.role && !Store.session.legacy) return render();
   try { await Store.loadRemote(); ui.loadErr = ''; } catch (e) { if (/401|JWT/.test(e.message)) { Store.saveSession(null); return render(); } Store.error = 'Could not load: ' + e.message; ui.loadErr = e.message; return render(); }
   await ensureConfig(); render();

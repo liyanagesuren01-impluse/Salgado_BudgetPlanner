@@ -122,6 +122,7 @@ td.red b { color: var(--red); } td.amber b { color: var(--amber); } td.blue b { 
 .tick-list { display: flex; flex-wrap: wrap; gap: 4px 12px; }
 .pill.rep{background:#efe7fb;color:#5b3a8c}
 a.btn.home { background: var(--accent); color: #fff; border-color: var(--accent); text-decoration: none; font-weight: 600; }
+.pill.nop{background:var(--red);color:#fff}
 .pill.priv{background:var(--ink);color:#fff;margin-left:6px}
 .privnote{background:var(--ink);color:#fff;border-radius:8px;padding:7px 10px;font-size:13.5px}
 .pill.proof{background:#fde8c8;color:#8a4b00}
@@ -237,10 +238,14 @@ async function openFile(path) {
   catch (e) { if (w) w.close(); toast('Could not open the file: ' + e.message, true); }
 }
 const bpName = id => { const x = bpById(id); return x ? x.name : ''; };
-const BPK = { bm: 'Branch manager', rm: 'Regional manager' };
+const BPK = { bm: 'Branch manager', chef: 'Chef / Head baker', bacc: 'Branch accountant', bsup: 'Branch supervisor', rm: 'Regional manager' };
 const bpLabel = x => `${x.name} · ${BPK[x.kind]}${x.place ? ', ' + x.place : ''}`;
-// People who can be put in charge of a task at this branch: its branch managers and the regional managers of its region
-const bpFor = bid => { const b = S.branches.find(x => x.id === bid) || {}; return S.bp.filter(x => x.active && ((x.kind === 'bm' && x.unit_id === bid) || (x.kind === 'rm' && x.region_id === b.regionId))); };
+// People who can be put in charge of a task at this branch: everyone who covers it, and the regional managers of its region
+const bpFor = bid => { const b = S.branches.find(x => x.id === bid) || {}; return S.bp.filter(x => x.active && (x.kind === 'rm' ? x.region_id === (b.regionId || bid) : x.unit_id === bid || (x.more_units || []).includes(bid))); };
+const noPerson = t => t.assign_type === 'branch' && !t.person_id && t.status !== 'completed'; // every branch task needs a branch person
+// The choices for the person at a branch; same = a subtask can keep the main task's person
+const bpOptions = (bid, sel, same) => `<option value="">${same ? 'Same person as the main task' : '— choose a branch person —'}</option>` + bpFor(bid).map(x => `<option value="${esc(x.id)}"${sel === x.id ? ' selected' : ''}>${esc(bpLabel(x))}</option>`).join('');
+const bpNone = bid => bpFor(bid).length ? '' : '<span class="note" style="color:var(--red)">Nobody is listed for this branch. Add them first under Branch people.</span>';
 const bpOpen = id => S.tasks.filter(t => t.person_id === id && !['completed'].includes(t.status)).sort((a, b) => a.due_date.localeCompare(b.due_date));
 // The counter (same rules as the planner's Task Manager button): my tasks are those given to me, those I am a team member of, and branch tasks for the operations head.
 const forMe = t => (t.assign_type === 'staff' && (t.assignee === S.me || t.team.includes(S.me))) || (t.assign_type === 'branch' && S.role === 'ops');
@@ -320,6 +325,7 @@ function itemsFor(f) {
   else if (f.who === 'mine-ops') L = L.filter(t => (t.assign_type === 'staff' && t.assignee === S.me) || t.assign_type === 'branch');
   else if (f.who === 'team') L = L.filter(t => t.team.includes(S.me) && t.assignee !== S.me);
   else if (f.who && f.who.startsWith('bp:')) L = L.filter(t => t.person_id === f.who.slice(3));
+  else if (f.who === 'nop') L = L.filter(noPerson);
   else if (f.who === 'rep') L = L.filter(t => t.reported_at && t.status !== 'completed');
   else if (f.who && f.who.startsWith('p:')) L = L.filter(t => t.assign_type === 'staff' && t.assignee === f.who.slice(2));
   else if (f.who && f.who.startsWith('b:')) L = L.filter(t => t.branch_id === f.who.slice(2));     // branch tasks, and budget tasks of that branch given to staff
@@ -380,7 +386,7 @@ function homeHtml() {
   const br = S.role === 'ops' ? itemsFor({ who: 'br', show: 'all' }) : [];
   const recent = L => L.filter(t => bucket(t) !== 'done' || (t.completed_at && days(t.completed_at.slice(0, 10), today()) <= 7));
   return listCard('My tasks', recent(mine), { empty: 'You have no tasks.', note: 'Tasks and subtasks you are responsible for. Completed ones show here for a week, then under Completed.' })
-    + (S.role === 'ops' ? listCard('Branch tasks (you update these)', recent(br), { empty: 'No branch tasks.' }) : '')
+    + (S.role === 'ops' ? listCard('Branch tasks (you update these)', recent(br), { empty: 'No branch tasks.', right: br.some(noPerson) ? `<button class="btn sm danger" data-act="goto" data-who="nop" data-b="">${br.filter(noPerson).length} with no branch person</button>` : '' }) : '')
     + (team.length ? listCard('Tasks where you are a team member (view only)', team, { flat: true }) : '');
 }
 // Groups a list by urgency, earliest deadline first.
@@ -395,7 +401,7 @@ function taskCard(t, wa) {
   return `<div class="task ${cls}${pick ? ' has-pick' : ''}" id="task-${t.id}">${pick ? `<label class="wpick" title="Tick to send in the WhatsApp message"><input type="checkbox" data-ch="wsel" value="${t.id}" ${S.wsel.has(t.id) ? 'checked' : ''}></label>` : ''}<div class="head" data-act="open" data-id="${t.id}">
       <div class="t">${t.status === 'blocked' ? '⛔ ' : ''}${esc(t.title)}${t.priority === 'high' ? '<span class="hi">HIGH</span>' : ''}${isPriv(t) ? '<span class="pill priv">🔒 Private</span>' : ''}${isNew(t) ? '<span class="newpill">NEW</span>' : ''}${bItem(t) ? ` <span class="pill">${esc(bItem(t))}</span>` : ''}${t.title_si ? `<div class="si note">${esc(t.title_si)}</div>` : ''}</div>
       <div class="due">${esc(dueLabel(t))}</div>
-      <div class="meta"><span>👤 ${esc(respName(t))}${t.person_id ? ' · ' + esc(bpName(t.person_id)) : ''}</span>${t.reported_at && t.status !== 'completed' ? `<span class="pill rep" title="${esc(t.reported_note || '')}">📩 Reported done ${esc(fmtTs(t.reported_at))}</span>` : ''}<span class="pill st-${t.status}">${STATUS_ICON[t.status]} ${STATUS[t.status]}</span>${filesOf(t).length ? `<span class="pill">📎 ${filesOf(t).length}</span>` : ''}${t.proof_needed && !filesOf(t).length && t.status !== 'completed' ? '<span class="pill proof">📷 proof needed</span>' : ''}
+      <div class="meta"><span>👤 ${esc(respName(t))}${t.person_id ? ' · ' + esc(bpName(t.person_id)) : ''}</span>${noPerson(t) ? '<span class="pill nop">Choose a branch person</span>' : ''}${t.reported_at && t.status !== 'completed' ? `<span class="pill rep" title="${esc(t.reported_note || '')}">📩 Reported done ${esc(fmtTs(t.reported_at))}</span>` : ''}<span class="pill st-${t.status}">${STATUS_ICON[t.status]} ${STATUS[t.status]}</span>${filesOf(t).length ? `<span class="pill">📎 ${filesOf(t).length}</span>` : ''}${t.proof_needed && !filesOf(t).length && t.status !== 'completed' ? '<span class="pill proof">📷 proof needed</span>' : ''}
         ${par ? `<span>↳ part of <a href="#" data-act="open" data-id="${par.id}">${esc(par.title)}</a></span>` : ''}
         ${subs.length ? `<span>${done}/${subs.length} subtasks <span class="bar-p"><i style="width:${Math.round(done / subs.length * 100)}%"></i></span></span>` : ''}
         <span>by ${esc(personName(t.created_by))}</span><span class="pill src ${t.source}">${t.source === 'budget' ? ((t.src || {}).auto ? 'From the plan' : 'Budget') : 'General'}${t.source === 'budget' && t.branch_name && t.assign_type === 'staff' ? ' · ' + esc(t.branch_name) : ''}</span>
@@ -408,7 +414,7 @@ function detailHtml(t) {
   const dl = L.filter(l => l.kind === 'deadline');
   const kv = [['Responsible', esc(respName(t)) + (t.assign_type === 'branch' ? ' <span class="note">(updated by the operations head)</span>' : '')],
     ...(t.assign_type === 'staff' && t.branch_name ? [['Branch', esc(t.branch_name)]] : []),
-    ...(t.assign_type === 'branch' ? [['Person in charge at the branch', isMgr() && t.status !== 'completed' ? `<select data-ch="person" data-id="${t.id}"><option value="">— nobody named —</option>${[...new Map([...bpFor(t.branch_id), ...(bpById(t.person_id) ? [bpById(t.person_id)] : [])].map(x => [x.id, x])).values()].map(x => `<option value="${esc(x.id)}"${x.id === t.person_id ? ' selected' : ''}>${esc(bpLabel(x))}</option>`).join('')}</select>${bpFor(t.branch_id).length ? '' : ' <span class="note">No branch people for this branch yet: add them under Branch people.</span>'}` : esc(bpName(t.person_id)) || '<span class="note">nobody named</span>']] : []),
+    ...(t.assign_type === 'branch' ? [['Person in charge at the branch', isMgr() && t.status !== 'completed' ? `<select data-ch="person" data-id="${t.id}">${t.person_id ? '' : '<option value="">— choose a branch person —</option>'}${[...new Map([...bpFor(t.branch_id), ...(bpById(t.person_id) ? [bpById(t.person_id)] : [])].map(x => [x.id, x])).values()].map(x => `<option value="${esc(x.id)}"${x.id === t.person_id ? ' selected' : ''}>${esc(bpLabel(x))}</option>`).join('')}</select>${bpFor(t.branch_id).length ? '' : ' ' + bpNone(t.branch_id)}` : esc(bpName(t.person_id)) || '<span class="note">nobody named</span>']] : []),
     ...(t.reported_at && t.status !== 'completed' ? [['Reported done', `<b>${esc(fmtTs(t.reported_at))}</b> by ${esc(bpName(t.person_id) || t.reported_by || '')}${t.reported_note ? ': ' + esc(t.reported_note) : ''} <span class="note">(waiting for the operations head to confirm)</span>`]] : []),
     ...(t.team.length ? [['Team members', esc(t.team.map(personName).join(', '))]] : []),
     ['Start', fmt(t.start_date)], ['Deadline', `<b>${fmt(t.due_date)}</b>${t.orig_due !== t.due_date ? ` <span class="note">(original ${fmt(t.orig_due)}; changed ${dl.length}×)</span>` : ''}`],
@@ -485,6 +491,7 @@ function whoOptions(sel, withAll = true) {
     ${isMgr() ? `<optgroup label="Head office">${ppl.map(p => `<option value="p:${esc(p.email)}"${sel === 'p:' + p.email ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}</optgroup>
     <optgroup label="Branches">${S.branches.map(b => `<option value="b:${esc(b.id)}"${sel === 'b:' + b.id ? ' selected' : ''}>${esc(b.name)}</option>`).join('')}</optgroup>
     ${S.bp.length ? `<optgroup label="Branch people (person in charge)">${S.bp.map(x => `<option value="bp:${esc(x.id)}"${sel === 'bp:' + x.id ? ' selected' : ''}>${esc(bpLabel(x))}${x.active ? '' : ' (inactive)'}</option>`).join('')}</optgroup>` : ''}
+    <option value="nop"${sel === 'nop' ? ' selected' : ''}>Branch tasks with no branch person</option>
     <option value="rep"${sel === 'rep' ? ' selected' : ''}>Reported done by the branches (to confirm)</option>` : ''}`;
 }
 function listView(title, filters) {
@@ -496,7 +503,7 @@ function listView(title, filters) {
     <select data-ch="f" data-k="source"><option value="">Budget and general</option><option value="budget"${f.source === 'budget' ? ' selected' : ''}>Budget tasks</option><option value="general"${f.source === 'general' ? ' selected' : ''}>General tasks</option></select></div>
     ${f.bucket ? `<p><span class="chip ${BUCKETS[f.bucket][1]}">${BUCKETS[f.bucket][0]} <button class="lk" style="border:0;background:none;cursor:pointer" data-act="clearb">✕</button></span></p>` : ''}
     ${f.id ? `<p><span class="chip blue">One task (from the planner) <button class="lk" style="border:0;background:none;cursor:pointer" data-act="clearid">✕ show all</button></span></p>` : ''}`;
-  const w = f.who === 'me' ? 'Me' : f.who === 'rep' ? 'Reported done (to confirm)' : f.who.startsWith('bp:') ? bpName(f.who.slice(3)) : f.who === 'mine-ops' ? 'Mine and the branches' : f.who.startsWith('p:') ? personName(f.who.slice(2)) : f.who.startsWith('b:') ? branchName(f.who.slice(2)) : '';
+  const w = f.who === 'me' ? 'Me' : f.who === 'nop' ? 'No branch person yet' : f.who === 'rep' ? 'Reported done (to confirm)' : f.who.startsWith('bp:') ? bpName(f.who.slice(3)) : f.who === 'mine-ops' ? 'Mine and the branches' : f.who.startsWith('p:') ? personName(f.who.slice(2)) : f.who.startsWith('b:') ? branchName(f.who.slice(2)) : '';
   return (filters ? `<div class="card">${bar}</div>` : '') + listCard(`${title}${w ? ' · ' + w : ''} (${L.length})`, L, { empty: 'No tasks match.', right: f.who.startsWith('b:') ? branchWaBtns(f.who.slice(2)) : f.who.startsWith('bp:') ? personWaBtn(f.who.slice(3)) : f.who.startsWith('p:') ? hoWaBtn(f.who.slice(2)) : '', wa: isMgr() && /^(b|bp|p):/.test(f.who) });
 }
 // Head office or Branches: pick one, then its list.
@@ -513,8 +520,9 @@ function pickView(kind) {
 // Sri Lankan numbers typed as 07x xxx xxxx get the country code (94) that WhatsApp links need.
 const waLink = (num, text) => { let n = String(num).replace(/[^\d]/g, ''); if (/^0\d{9}$/.test(n)) n = '94' + n.slice(1); return `https://wa.me/${n}?text=${encodeURIComponent(text)}`; };
 function waTaskText(ts, who) {
-  const line = t => `• ${t.title_si || t.title}\n   අවසන් දිනය (Deadline): ${fmt(t.due_date)}${bucket(t) === 'overdue' ? ` — දින ${-days(today(), t.due_date)}ක් ප්‍රමාදයි (overdue)` : bucket(t) === 'today' ? ' — අද (today)' : ''}`;
-  const br = ts[0] ? (ts[0].branch_name || branchName(ts[0].branch_id)) : '';
+  const many = new Set(ts.map(t => t.branch_id)).size > 1;
+  const line = t => `• ${many ? (t.branch_name || branchName(t.branch_id)) + ': ' : ''}${t.title_si || t.title}\n   අවසන් දිනය (Deadline): ${fmt(t.due_date)}${bucket(t) === 'overdue' ? ` — දින ${-days(today(), t.due_date)}ක් ප්‍රමාදයි (overdue)` : bucket(t) === 'today' ? ' — අද (today)' : ''}`;
+  const br = many ? [...new Set(ts.map(t => t.branch_name || branchName(t.branch_id)))].join(', ') : ts[0] ? (ts[0].branch_name || branchName(ts[0].branch_id)) : '';
   return `*SB – කළ යුතු වැඩ (Tasks)*\n${who ? who + ' · ' : ''}${br}\n${today() ? fmt(today()) : ''}\n\n${ts.map(line).join('\n')}\n\nකරුණාකර නියමිත දිනට පෙර සම්පූර්ණ කර මෙහෙයුම් ප්‍රධානියාට දන්වන්න.\n(Please complete these and inform the Operations Head.)`;
 }
 // One message per WhatsApp number, with every open task of the branch linked to that number.
@@ -596,12 +604,13 @@ function newHtml() {
       <label class="fld wide"><span>Subtask ${i + 1}</span><input class="txt" data-ch="sub" data-i="${i}" data-k="title" value="${esc(s.title)}" placeholder="e.g. Recruit staff"></label>
       ${sb ? `<label class="fld wide"><span>In Sinhala (for the branch, optional)</span><input class="txt si" data-ch="sub" data-i="${i}" data-k="title_si" value="${esc(s.title_si)}" placeholder="සිංහලෙන්"></label>` : ''}
       <label class="fld"><span>Responsible</span>${respSelect('', s.resp, { same: true, priv: respPriv(d.resp), attrs: `data-ch="sub" data-i="${i}" data-k="resp"` })}</label>
+      ${sb ? `<label class="fld"><span>Branch person responsible</span><select data-ch="sub" data-i="${i}" data-k="person">${bpOptions((s.resp || d.resp).slice(2), s.person, (s.resp || d.resp) === d.resp)}</select>${bpNone((s.resp || d.resp).slice(2))}</label>` : ''}
       <label class="fld"><span>Start</span><input type="date" class="txt" data-ch="sub" data-i="${i}" data-k="start" value="${esc(s.start || d.start)}"></label>
       <label class="fld"><span>Deadline</span><input type="date" class="txt" data-ch="sub" data-i="${i}" data-k="due" value="${esc(s.due || d.due)}"></label>
       ${sb ? `<label class="fld"><span>WhatsApp numbers (optional)</span><input class="txt" data-ch="sub" data-i="${i}" data-k="wa" value="${esc(s.wa)}" placeholder="0771234567, …"></label>` : ''}
       <label class="check"><input type="checkbox" data-ch="sub" data-i="${i}" data-k="approval" ${s.approval ? 'checked' : ''}> Completion needs approval</label>
       <div class="btns"><button class="btn sm danger" data-act="subdel" data-i="${i}">Remove subtask</button></div></div></div>`; };
-  return `<div class="card"><h2>Assign a task</h2><p class="note">Required: title, responsible, start and deadline. Everything else is optional.</p>
+  return `<div class="card"><h2>Assign a task</h2><p class="note">Required: title, responsible, start and deadline. A branch task also needs a branch person; the operations head follows it up and confirms it. Everything else is optional.</p>
     ${d.source === 'budget' ? `<div class="budnote"><b>Budget task</b><span>${esc([d.src.unit ? branchName(d.src.unit) : 'Group', d.src.ym ? fmt(d.src.ym + '-01').replace(/^1 /, '') : ''].filter(Boolean).join(' · '))}</span><span class="note">Shows in the planner under Tasks &amp; Actions and in the budget print.</span><button class="btn sm" data-act="draftgen">Make it a general task</button></div>` : ''}
     <div class="form" style="margin-top:8px">
       ${d.source === 'budget' ? `<label class="fld wide"><span>Budget item (which part of the budget it is about)</span><input class="txt" list="tm-bitems" data-ch="d" data-k="item" value="${esc(d.item || '')}" placeholder="e.g. Sales · Cakes, Production staff, Capex"><datalist id="tm-bitems">${BUDGET_ITEMS.map(x => `<option value="${esc(x)}">`).join('')}</datalist></label>` : ''}
@@ -611,7 +620,7 @@ function newHtml() {
       <label class="fld"><span>Deadline</span><input type="date" class="txt" data-ch="d" data-k="due" value="${esc(d.due)}"></label>
       <label class="fld"><span>Priority</span><select data-ch="d" data-k="priority"><option value="normal">Normal</option><option value="high"${d.priority === 'high' ? ' selected' : ''}>High</option></select></label>
       ${isBr ? `<label class="fld wide"><span>In Sinhala (for the branch, optional)</span><input class="txt si" data-ch="d" data-k="title_si" value="${esc(d.title_si)}" placeholder="සිංහලෙන්"></label>
-        <label class="fld"><span>Person in charge at the branch (optional)</span><select data-ch="d" data-k="person"><option value="">— nobody named —</option>${bpFor(d.resp.slice(2)).map(x => `<option value="${esc(x.id)}"${d.person === x.id ? ' selected' : ''}>${esc(bpLabel(x))}</option>`).join('')}</select></label>
+        <label class="fld"><span>Branch person responsible (required)</span><select data-ch="d" data-k="person">${bpOptions(d.resp.slice(2), d.person)}</select>${bpNone(d.resp.slice(2))}</label>
         <label class="fld wide"><span>WhatsApp numbers for this branch task (optional, comma separated)</span><input class="txt" data-ch="d" data-k="wa" value="${esc(d.wa)}" placeholder="e.g. 0771234567 (branch manager), 0712345678 (chef)"></label>` : ''}
       ${respPriv(d.resp) ? `<div class="fld wide"><div class="privnote">${PRIV_NOTE()}</div></div>` : ''}
       <label class="fld wide"><span>Short description (optional)</span><textarea class="txt" rows="2" data-ch="d" data-k="description">${esc(d.description)}</textarea></label>
@@ -624,20 +633,20 @@ function newHtml() {
     <div class="btns" style="margin-top:14px"><button class="btn primary" data-act="create">Assign task</button><button class="btn" data-act="draftclear">Clear</button></div></div>`;
 }
 const waList = s => String(s || '').split(/[,;\n]/).map(x => x.trim()).filter(Boolean);
-function respJson(v) { if (!v) return {}; return v.startsWith('b:') ? { assign_type: 'branch', branch_id: v.slice(2), branch_name: branchName(v.slice(2)) } : { assign_type: 'staff', assignee: v.slice(2) }; }
+function respJson(v, person) { if (!v) return {}; return v.startsWith('b:') ? { assign_type: 'branch', branch_id: v.slice(2), branch_name: branchName(v.slice(2)), ...(person ? { person_id: person } : {}) } : { assign_type: 'staff', assignee: v.slice(2) }; }
 async function createTask() {
   const d = S.draft;
   if (!d.title.trim()) return toast('Write the task.', true);
   if (!d.resp) return toast('Choose who is responsible.', true);
+  if (d.resp.startsWith('b:') && !d.person) return toast('Choose the branch person responsible.', true);
   if (!d.start || !d.due) return toast('Choose the start and the deadline.', true);
   if (d.start > d.due) return toast('The start cannot be after the deadline.', true);
-  for (const [i, s] of d.subs.entries()) { if (!s.title.trim()) return toast(`Subtask ${i + 1} needs a title (or remove it).`, true); const st = s.start || d.start, du = s.due || d.due; if (st > du) return toast(`Subtask ${i + 1}: the start is after the deadline.`, true); }
+  for (const [i, s] of d.subs.entries()) { if (!s.title.trim()) return toast(`Subtask ${i + 1} needs a title (or remove it).`, true); if (s.resp && s.resp !== d.resp && s.resp.startsWith('b:') && !s.person) return toast(`Subtask ${i + 1}: choose the branch person responsible.`, true); const st = s.start || d.start, du = s.due || d.due; if (st > du) return toast(`Subtask ${i + 1}: the start is after the deadline.`, true); }
   const late = d.subs.filter(s => (s.due || d.due) > d.due);
   if (late.length && !await ask({ title: 'Check deadlines', text: `${late.length} subtask${late.length === 1 ? ' is' : 's are'} due after the main task's deadline (${fmt(d.due)}). Assign anyway?`, ok: 'Assign anyway' })) return;
-  const main = { ...(d.source === 'budget' ? { source: 'budget', src: { ...d.src, item: (d.item || '').trim() || null } } : {}), title: d.title, title_si: d.title_si, description: d.description, priority: d.priority, needs_approval: d.approval, team: d.team, start_date: d.start, due_date: d.due, wa: d.resp.startsWith('b:') ? waList(d.wa) : [], ...respJson(d.resp) };
-  const subs = d.subs.map(s => ({ title: s.title, title_si: s.title_si, needs_approval: s.approval, start_date: s.start || d.start, due_date: s.due || d.due, wa: (s.resp || d.resp).startsWith('b:') ? waList(s.wa) : [], ...respJson(s.resp || d.resp) }));
+  const main = { ...(d.source === 'budget' ? { source: 'budget', src: { ...d.src, item: (d.item || '').trim() || null } } : {}), title: d.title, title_si: d.title_si, description: d.description, priority: d.priority, needs_approval: d.approval, team: d.team, start_date: d.start, due_date: d.due, wa: d.resp.startsWith('b:') ? waList(d.wa) : [], ...respJson(d.resp, d.person) };
+  const subs = d.subs.map(s => ({ title: s.title, title_si: s.title_si, needs_approval: s.approval, start_date: s.start || d.start, due_date: s.due || d.due, wa: (s.resp || d.resp).startsWith('b:') ? waList(s.wa) : [], ...respJson(s.resp || d.resp, s.person) }));
   const id = await act(() => API.rpc('tm_create', { task: main, subtasks: subs }), 'Task assigned.');
-  if (id && d.person && d.resp.startsWith('b:')) await act(() => API.rpc('tm_set_person', { id, pid: d.person }), null);
   if (id && d.proof) await act(() => API.rpc('tm_set_proof', { id, needed: true }), null);
   if (id) { S.draft = null; S.open = new Set([id]); S.view = 'list'; S.f = { who: '', bucket: '', status: '', source: '', q: '', show: 'out' }; render(); const el = document.getElementById('task-' + id); if (el) el.scrollIntoView({ block: 'center' }); }
 }
@@ -660,32 +669,37 @@ function cfgHtml() {
     <div class="tick-list" style="margin-top:8px">${can.map(p => `<label class="check"><input type="checkbox" data-ch="people" value="${esc(p.email)}" ${off.has(p.email) ? '' : 'checked'}> ${esc(p.name)} · ${esc(ROLE_NAME[p.role])} <span class="note">${esc(p.email)}</span></label>`).join('')}</div>
     <p class="note" style="margin-top:10px">People, names and roles are managed in the Budget planner under Settings › Users. Branches come from the planner's group structure.</p></div>
   ${S.priv ? `<div class="card"><h2>🔒 Private tasks</h2><p>Tasks given to <b>${esc(names(S.priv.owners))}</b> are seen only by them and ${esc(names(S.priv.viewers))}.</p><p class="note">This list is kept in the database. The Google Drive backup holds every task, private ones too, so share that Drive folder with nobody else.</p></div>` : ''}
-  <div class="card"><h2>WhatsApp numbers (head office)</h2><p class="note">Used only by you, the directors and the operations head to WhatsApp someone their open tasks (All tasks › choose the person) or the tasks waiting for their approval (Pending approval). Nobody else sees these numbers. Branch and regional managers' numbers are kept under Branch people.</p>
+  <div class="card"><h2>WhatsApp numbers (head office)</h2><p class="note">Used only by you, the directors and the operations head to WhatsApp someone their open tasks (All tasks › choose the person) or the tasks waiting for their approval (Pending approval). Nobody else sees these numbers. Branch people's numbers are kept under Branch people.</p>
     <div class="tw"><table><thead><tr><th>Name</th><th>Role</th><th>WhatsApp</th></tr></thead><tbody>${S.people.slice().sort((a, b) => a.name.localeCompare(b.name)).map(p => `<tr><td>${esc(p.name)}</td><td>${esc(ROLE_NAME[p.role] || p.role)}</td><td><input class="txt" style="max-width:180px" data-ch="pwa" data-email="${esc(p.email)}" value="${esc(S.pwa[p.email] || '')}" placeholder="077 123 4567"></td></tr>`).join('')}</tbody></table></div></div>`;
 }
 
-// ---------- Branch people: branch managers and regional managers ----------
+// ---------- Branch people: managers, chefs, accountants and supervisors ----------
 // Named as the person in charge of branch tasks; with a login (made by the super admin in the planner) they see their own tasks.
 function bpHtml() {
   const rows = S.bp.slice().sort((a, b) => (b.active - a.active) || a.kind.localeCompare(b.kind) || (a.place || '').localeCompare(b.place || '') || a.name.localeCompare(b.name));
   return `<div class="card"><header><h2>Branch people</h2><button class="btn sm primary" data-act="bpedit">+ Add a person</button></header>
-    <p class="note">Branch managers and regional managers. Name one as the person in charge of a branch task (open the task), then send them their tasks by WhatsApp. Once the super admin gives them a login (planner › Set-up › Logins &amp; passwords), they see only their own tasks, can report them done, and see the Sinhala budget pages you publish.</p>
-    <div class="tw"><table><thead><tr><th>Name</th><th>Role</th><th>Branch or region</th><th>WhatsApp</th><th>Login</th><th>Open tasks</th><th></th></tr></thead><tbody>
+    <p class="note">Every branch task is given to one of these people; the operations head then follows it up and confirms it. Send them their tasks by WhatsApp. Once the super admin gives them a login (planner › Set-up › Logins &amp; passwords), they see only their own tasks and can report them done. Only branch and regional managers also see the Sinhala budget pages you publish.</p>
+    <div class="tw"><table><thead><tr><th>Name</th><th>Role</th><th>Branches or region</th><th>WhatsApp</th><th>Login</th><th>Open tasks</th><th></th></tr></thead><tbody>
     ${rows.map(x => { const n = bpOpen(x.id).length; return `<tr${x.active ? '' : ' class="z"'}><td>${esc(x.name)}${x.active ? '' : ' <span class="note">(inactive)</span>'}</td><td>${BPK[x.kind]}</td><td>${esc(x.place || '')}</td><td>${esc(x.wa || '—')}</td><td>${x.login ? '✓' : '<span class="note">none</span>'}</td>
       <td>${n ? `<button class="lk" data-act="goto" data-who="bp:${x.id}" data-b="">${n}</button>` : '0'}</td>
       <td class="btns">${x.active ? `${personWaBtn(x.id, true).startsWith('<a') ? personWaBtn(x.id, true) : ''}<button class="btn sm" data-act="bpedit" data-id="${x.id}">Edit</button><button class="btn sm danger" data-act="bpdel" data-id="${x.id}">Remove</button>` : `<button class="btn sm" data-act="bpon" data-id="${x.id}">Make active</button>`}</td></tr>`; }).join('') || '<tr><td colspan="7" class="empty">Nobody yet.</td></tr>'}</tbody></table></div></div>`;
 }
 async function bpEdit(id) {
   const x = id ? bpById(id) : { kind: 'bm', name: '', unit_id: '', region_id: '', wa: '' };
-  const v = await ask({ title: id ? 'Edit ' + x.name : 'Add a branch person', ok: 'Save', fields: [
+  const more = x.more_units || [];
+  const wait = ask({ title: id ? 'Edit ' + x.name : 'Add a branch person', ok: 'Save', fields: [
     { id: 'name', label: 'Name', value: x.name },
     { id: 'kind', label: 'Role', type: 'select', options: Object.entries(BPK).map(([k, l]) => `<option value="${k}"${x.kind === k ? ' selected' : ''}>${l}</option>`).join('') },
-    { id: 'unit', label: 'Branch (branch manager)', type: 'select', options: `<option value="">—</option>${S.branches.map(b => `<option value="${esc(b.id)}"${x.unit_id === b.id ? ' selected' : ''}>${esc(b.name)}</option>`).join('')}` },
-    { id: 'region', label: 'Region (regional manager)', type: 'select', options: `<option value="">—</option>${S.regions.map(r => `<option value="${esc(r.id)}"${x.region_id === r.id ? ' selected' : ''}>${esc(r.name)}</option>`).join('')}` },
+    { id: 'unit', label: 'Branch', type: 'select', options: `<option value="">—</option>${S.branches.map(b => `<option value="${esc(b.id)}"${x.unit_id === b.id ? ' selected' : ''}>${esc(b.name)}</option>`).join('')}` },
+    { id: 'more', label: 'Other branches they also look after (optional)', type: 'html', multi: true, html: `<div class="tick-list" id="q-more">${S.branches.map(b => `<label class="check"><input type="checkbox" data-multi value="${esc(b.id)}" ${more.includes(b.id) ? 'checked' : ''}> ${esc(b.name)}</label>`).join('')}</div>` },
+    { id: 'region', label: 'Region', type: 'select', options: `<option value="">—</option>${S.regions.map(r => `<option value="${esc(r.id)}"${x.region_id === r.id ? ' selected' : ''}>${esc(r.name)}</option>`).join('')}` },
     { id: 'wa', label: 'WhatsApp number', value: x.wa || '' }] });
-  if (!v) return;
-  const b = S.branches.find(z => z.id === v.unit), r = S.regions.find(z => z.id === (v.kind === 'bm' ? (b || {}).regionId : v.region));
-  const body = { id: id || '', name: v.name, kind: v.kind, unit_id: v.kind === 'bm' ? v.unit : '', region_id: v.kind === 'bm' ? ((b || {}).regionId || '') : v.region, place: v.kind === 'bm' ? (b || {}).name || '' : (r || {}).name || '', wa: v.wa };
+  const k = $('#q-kind'), put = () => { const rm = k.value === 'rm', show = (s, on) => { $(s).closest('.fld').style.display = on ? '' : 'none'; }; show('#q-unit', !rm); show('#q-more', !rm); show('#q-region', rm); };
+  k.addEventListener('change', put); put();
+  const v = await wait; if (!v) return;
+  const rm = v.kind === 'rm', extra = rm ? [] : (v.multi || []).filter(u => u !== v.unit);
+  const b = S.branches.find(z => z.id === v.unit), r = S.regions.find(z => z.id === v.region);
+  const body = { id: id || '', name: v.name, kind: v.kind, unit_id: rm ? '' : v.unit, more_units: extra, region_id: rm ? v.region : v.kind === 'bm' ? ((b || {}).regionId || '') : '', place: rm ? (r || {}).name || '' : [(b || {}).name || '', ...extra.map(branchName)].join(', '), wa: v.wa };
   return act(() => API.rpc('tm_bpeople_save', { p: body }), 'Saved.');
 }
 
@@ -731,6 +745,7 @@ document.addEventListener('click', async e => {
       let note = null;
       if (d.s === 'blocked') { const v = await ask({ title: 'Blocked', fields: [{ id: 'n', label: 'Why is it blocked?', type: 'textarea' }], ok: 'Mark blocked' }); if (!v) return; if (!v.n.trim()) return toast('Say why it is blocked.', true); note = v.n; }
       if (d.s === 'completed') {
+        if (noPerson(t)) return toast('Choose a branch person for this task first (open the task).', true);
         const need = t.proof_needed && !filesOf(t).length;
         const v = await ask({ title: t.reported_at ? 'Confirm completed' : t.needs_approval ? 'Send for approval' : 'Mark completed', text: t.needs_approval && !t.reported_at ? `${personName(t.created_by)} will be asked to approve it.` : 'The completion date and time are recorded.', fields: [{ id: 'n', label: 'Remark (optional)', type: 'textarea' }, ...(t.reported_at && filesOf(t).length ? [] : [{ id: 'f', label: need ? 'Photo or document (needed for this task)' : 'Photo or document (optional)', type: 'file' }])], ok: t.reported_at ? 'Confirm completed' : t.needs_approval ? 'Send for approval' : 'Mark completed' });
         if (!v) return; note = v.n;
@@ -783,10 +798,11 @@ document.addEventListener('change', async e => {
     case 'calf': S.calF[d.k] = v; return render();
     case 'pick': S.wsel.clear(); S.f = { who: v, bucket: '', status: '', source: '', q: '', show: 'all' }; return render();
     case 'd': S.draft[d.k] = v;
+      if (d.k === 'resp') { S.draft.person = ''; S.draft.subs.forEach(s => { if (!s.resp) s.person = ''; }); } // another branch has other people
       if (d.k === 'resp' && respPriv(v)) { S.draft.team = S.draft.team.filter(inGroup); S.draft.subs.forEach(s => { if (s.resp && (s.resp.startsWith('b:') || !inGroup(s.resp.slice(2)))) s.resp = ''; }); } // a private task keeps only the people who may see it
       if (['resp', 'start', 'due'].includes(d.k)) render(); return;
     case 'team': { const s = new Set(S.draft.team); if (el.checked) s.add(el.value); else s.delete(el.value); S.draft.team = [...s]; return; }
-    case 'sub': S.draft.subs[+d.i][d.k] = v; if (d.k === 'resp') render(); return;
+    case 'sub': S.draft.subs[+d.i][d.k] = v; if (d.k === 'resp') { S.draft.subs[+d.i].person = ''; render(); } return;
     case 'sel': if (el.checked) S.sel.add(el.value); else S.sel.delete(el.value); return render();
     case 'proof': return act(() => API.rpc('tm_set_proof', { id: d.id, needed: el.checked }), el.checked ? 'A photo or document is now needed to complete it.' : 'No longer needed.');
     case 'pwa': { const m = { ...S.pwa }, n = v.trim(); if (n && !/^[0-9+ ()-]{6,20}$/.test(n)) { toast('Check the number: digits only, e.g. 077 123 4567.', true); return render(); }
@@ -811,20 +827,31 @@ function loginHtml() {
     <p class="note" id="lg-err" style="color:var(--red)"></p><button class="btn primary" type="submit">Sign in</button></form></div></div>`;
 }
 // Edit details: title, Sinhala, description, priority, approval, team, responsible, WhatsApp numbers.
+// The person list in a dialog follows the branch chosen beside it.
+const personPick = (bid, sel, same) => `<div id="q-pbox"><select id="q-person">${bid ? bpOptions(bid, sel, same) : '<option value="">— only for branch tasks —</option>'}</select>${bid ? bpNone(bid) : ''}</div>`;
+function followBranch(cur, sel, same) {
+  const r = $('#q-resp'), box = () => $('#q-pbox');
+  const put = () => { const v = r.value || cur, b = v.startsWith('b:') ? v.slice(2) : ''; box().outerHTML = personPick(b, v === cur ? sel : '', same && v === cur); box().closest('.fld').style.display = b ? '' : 'none'; };
+  r.addEventListener('change', put); put();
+}
 async function editTask(t) {
   const isBr = t.assign_type === 'branch', curResp = isBr ? 'b:' + t.branch_id : 'p:' + t.assignee;
   const under = !!t.parent_id && isPriv(byId(t.parent_id)), teamHtml = teamList(t.team, isPriv(t), 'data-multi');
-  const v = await ask({ title: 'Edit task', ok: 'Save', fields: [
+  const wait = ask({ title: 'Edit task', ok: 'Save', fields: [
     ...(t.source === 'budget' ? [{ id: 'item', label: 'Budget item', value: bItem(t) }] : []),
     { id: 'title', label: 'Task', value: t.title }, { id: 'title_si', label: 'In Sinhala (optional)', value: t.title_si || '', si: true },
     { id: 'resp', label: 'Responsible', type: 'html', html: respSelect('q-resp', curResp, { priv: under }) + (isPriv(t) ? `<div class="privnote" style="margin-top:6px">${PRIV_NOTE()}</div>` : '') },
+    { id: 'person', label: 'Branch person responsible (branch tasks)', type: 'html', html: personPick(isBr ? t.branch_id : '', t.person_id) },
     { id: 'description', label: 'Description', type: 'textarea', value: t.description || '' },
     { id: 'priority', label: 'Priority', type: 'select', options: `<option value="normal">Normal</option><option value="high"${t.priority === 'high' ? ' selected' : ''}>High</option>` },
     { id: 'approval', label: 'Approval', type: 'check', value: t.needs_approval, hint: 'Completion needs approval' },
     { id: 'start', label: 'Start', type: 'date', value: t.start_date },
     ...(['director', 'ops'].includes(S.role) ? [{ id: 'wa', label: 'WhatsApp numbers (branch tasks)', value: t.wa.join(', ') }] : []),
     { id: 'team', label: 'Team members', type: 'html', html: teamHtml, multi: true }] });
-  if (!v) return;
+  followBranch(curResp, t.person_id);
+  const v = await wait; if (!v) return;
+  const toBr = (v.resp || curResp).startsWith('b:');
+  if (toBr && !v.person) return toast('Not saved: choose the branch person responsible.', true);
   const now = v.resp || curResp, toPriv = under || respPriv(now);
   if (toPriv && !isPriv(t) && !await ask({ title: 'Make this task private?', text: `From now on only ${names([...S.priv.owners, ...S.priv.viewers])} will see it. It disappears from everyone else's list.`, ok: 'Make it private' })) return;
   if (!toPriv && isPriv(t) && !await ask({ title: 'This task will no longer be private', text: 'Every head office login will see it, with all its past remarks and documents.', ok: 'Go ahead' })) return;
@@ -833,19 +860,23 @@ async function editTask(t) {
   if (v.wa !== undefined) patch.wa = waList(v.wa);
   if (v.item !== undefined) patch.budget_item = v.item;
   if (v.resp && v.resp !== curResp) Object.assign(patch, respJson(v.resp));
-  return act(() => API.rpc('tm_edit', { id: t.id, patch }), 'Saved.');
+  return act(async () => { await API.rpc('tm_edit', { id: t.id, patch }); if (toBr && v.person !== t.person_id) await API.rpc('tm_set_person', { id: t.id, pid: v.person }); }, 'Saved.');
 }
 async function addSub(t) {
-  const v = await ask({ title: 'Add a subtask to "' + t.title + '"', ok: 'Add subtask', fields: [
+  const cur = t.assign_type === 'branch' ? 'b:' + t.branch_id : 'p:' + t.assignee;
+  const wait = ask({ title: 'Add a subtask to "' + t.title + '"', ok: 'Add subtask', fields: [
     { id: 'title', label: 'Subtask' }, { id: 'title_si', label: 'In Sinhala (branch subtasks, optional)', si: true },
     { id: 'resp', label: 'Responsible', type: 'html', html: respSelect('q-resp', '', { same: true, priv: isPriv(t) }) },
+    { id: 'person', label: 'Branch person responsible', type: 'html', html: personPick('', '') },
     { id: 'start', label: 'Start', type: 'date', value: t.start_date }, { id: 'due', label: 'Deadline', type: 'date', value: t.due_date },
     { id: 'approval', label: 'Approval', type: 'check', value: false, hint: 'Completion needs approval' },
     ...(['director', 'ops'].includes(S.role) ? [{ id: 'wa', label: 'WhatsApp numbers (branch subtasks, optional)' }] : [])] });
-  if (!v) return; if (!v.title.trim()) return toast('Write the subtask.', true);
+  followBranch(cur, '', !!t.person_id);
+  const v = await wait; if (!v) return; if (!v.title.trim()) return toast('Write the subtask.', true);
   if (v.due > t.due_date && !await ask({ title: 'Check deadlines', text: `This subtask is due after the main task (${fmt(t.due_date)}). Add anyway?`, ok: 'Add anyway' })) return;
-  const r = v.resp || (t.assign_type === 'branch' ? 'b:' + t.branch_id : 'p:' + t.assignee);
-  return act(() => API.rpc('tm_add_subtask', { parent: t.id, sub: { title: v.title, title_si: v.title_si, start_date: v.start, due_date: v.due, needs_approval: v.approval, wa: r.startsWith('b:') ? waList(v.wa) : [], ...respJson(r) } }), 'Subtask added.');
+  const r = v.resp || cur;
+  if (r.startsWith('b:') && !v.person && !(r === cur && t.person_id)) return toast('Not added: choose the branch person responsible.', true);
+  return act(() => API.rpc('tm_add_subtask', { parent: t.id, sub: { title: v.title, title_si: v.title_si, start_date: v.start, due_date: v.due, needs_approval: v.approval, wa: r.startsWith('b:') ? waList(v.wa) : [], ...respJson(r, v.person) } }), 'Subtask added.');
 }
 // The ask() dialog reads html fields too (selects inside them have id q-<id>).
 // Keep the lists up to date while the page is open.
