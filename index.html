@@ -2434,7 +2434,7 @@ function changesCard(sc, ym) {
 }
 // The box that opens when a change is ticked: everything filled in, change anything, then Create.
 async function chgTaskBox(x) {
-  const bp = ((await bpLoad()) || []).filter(p => p.active && (p.kind === 'rm' ? p.region_id === (x.region ? x.uid : (unitById(x.uid) || {}).regionId) : !x.region && (p.unit_id === x.uid || (p.more_units || []).includes(x.uid))));
+  const bp = ((await bpLoad()) || []).filter(p => p.active && (p.kind === 'rm' ? [p.region_id, ...(p.more_regions || [])].includes(x.region ? x.uid : (unitById(x.uid) || {}).regionId) || (!x.region && (p.more_units || []).includes(x.uid)) : !x.region && (p.unit_id === x.uid || (p.more_units || []).includes(x.uid))));
   return new Promise(resolve => {
     const today = todayStr(), first = x.ym + '-01', due = first >= today ? first : new Date(Date.parse(today + 'T00:00:00Z') + 7 * 864e5).toISOString().slice(0, 10);
     const title = `${x.where} · ${monthLabel(x.ym)}: ${x.label} ${x.kind === 'chg' ? chgVal(x, x.to) : `${chgVal(x, x.from)} → ${chgVal(x, x.to)}`}`;
@@ -3139,11 +3139,13 @@ const SI_ROWS = [
   [['np'], 'ශුද්ධ ලාභය', 'total'],
   [['capex'], 'ප්‍රාග්ධන වියදම් (උපකරණ ආදිය)', '', true],
   [['pac'], 'ප්‍රාග්ධන වියදම් පසු ලාභය', 'total']];
+// The copies managers get: regional costs are joined with the branch overheads, because in older budgets they include the regional manager's salary.
+const SI_MGR = SI_ROWS.filter(r => r[0][0] !== 'back').map(r => r[0][0] === 'ohbm' ? [['ohbm', 'back'], 'ශාඛා සහ ප්‍රාදේශීය පොදු වියදම් (කුලිය, විදුලිය, කළමනාකරුවන් ආදිය)'] : r);
 function siTiming(due) { if (!due) return SI.open; const d = Math.round((new Date(todayStr() + 'T00:00:00') - new Date(due + 'T00:00:00')) / 864e5); return d > 0 ? SI.late(d) : SI.open; }
 function siBudgetDoc(s, ms, kindOf, b, opt = {}) {
   const Ls = ms.map(m => scopeL(s, m, kindOf(m))), T = sumL(Ls.filter(Boolean)), cols = [...Ls, ...(ms.length > 1 ? [T] : [])];
   const v = (L, ks) => L ? sum(ks.map(k => getV(L, k) || 0)) : null;
-  const rows = SI_ROWS.filter(([ks, , , opt]) => !opt || cols.some(L => L && Math.abs(v(L, ks)) >= 0.5));
+  const rows = SI_MGR.filter(([ks, , , opt]) => !opt || cols.some(L => L && Math.abs(v(L, ks)) >= 0.5));
   const cell = x => `<td${x < 0 ? ' class="neg"' : ''}>${x == null ? '—' : full(x)}</td>`;
   const pre = (t, k) => t === 'total' ? (k === 'sales' ? '' : '= ') : t === 'inc' ? '(+) ' : '(−) ';
   const table = `<table class="zebra sitab"><thead><tr><th class="l">${SI.line}</th>${ms.map(m => `<th>${monthLabel(m)}</th>`).join('')}${ms.length > 1 ? `<th>${SI.total}</th>` : ''}</tr></thead><tbody>
@@ -3168,7 +3170,7 @@ function siVarDoc(s, b) {
   const only = m => s.kind === 'unit' ? undefined : reportedSet(s, m); // a region: the budget of the same branches that have finished their actuals
   const table = (label, mm) => {
     const B = sumL(mm.map(m => likeL(s, m, kindOf(m), only(m))).filter(Boolean)), A = sumL(mm.map(m => scopeL(s, m, 'actual')).filter(Boolean));
-    const rows = SI_ROWS.filter(([ks, , , opt]) => !opt || Math.abs(v(B, ks)) >= 0.5 || Math.abs(v(A, ks)) >= 0.5);
+    const rows = SI_MGR.filter(([ks, , , opt]) => !opt || Math.abs(v(B, ks)) >= 0.5 || Math.abs(v(A, ks)) >= 0.5);
     const pre = (t, k) => t === 'total' ? (k === 'sales' ? '' : '= ') : t === 'inc' ? '(+) ' : '(−) ';
     return `<h2 class="sih2">${label}</h2><div class="tw"><table class="zebra sitab"><thead><tr><th class="l">${SI.line}</th><th>${SIV.bud}</th><th>${SIV.act}</th><th>${SIV.diff}</th><th>${SIV.pct}</th></tr></thead><tbody>
       ${rows.map(([ks, lab, t]) => { const x = v(B, ks), y = v(A, ks), d = Math.abs(y - x) < 0.5 ? 0 : y - x, up = t === 'total' || t === 'inc', cls = Math.abs(d) < 0.5 ? '' : (d > 0) === up ? 'good' : 'bad';
@@ -3200,7 +3202,7 @@ async function mgrPublish() {
   if (!isApprover()) return noRight('publish to managers');
   let last = null; try { const r = await Store.api('/rest/v1/rpc/mgr_status', { method: 'POST', body: '{}' }); last = ((await r.json()) || [])[0]; } catch (e) { return toast('Publishing needs the version 5 database update (task-manager-setup.sql).'); }
   const B = mgrBuildPages();
-  if (!await askConfirm(`Publish the Sinhala budget (${B.budget}) and budget-vs-actual pages to the managers? ${B.units} branch pages and ${B.regions} region pages; each manager sees only their own branch or region. This replaces what was published ${last && last.published_at ? 'on ' + fmtDate(String(last.published_at).slice(0, 10)) : 'before'}.`)) return;
+  if (!await askConfirm(`Publish the Sinhala budget (${B.budget}) and budget-vs-actual pages to the managers? ${B.units} branch pages and ${B.regions} region pages; each manager sees only the branches and regions they look after. This replaces what was published ${last && last.published_at ? 'on ' + fmtDate(String(last.published_at).slice(0, 10)) : 'before'}.`)) return;
   try { const r = await Store.api('/rest/v1/rpc/mgr_publish', { method: 'POST', body: JSON.stringify({ items: B.pages }) }); const n = await r.json(); toast(`Published: ${n} pages. Managers see them when they next open their page.`); }
   catch (e) { toast('Could not publish: ' + cpErr(e)); }
 }
@@ -7303,9 +7305,9 @@ function appBuild() {
 // The app's scoreboard: one row per branch, region and the group. What is entered, sales so far, the last finished month against its
 // budget, cost ratios, and prices out of line. The app adds the colours, the days late and the tasks.
 // Why profit before tax differs from budget, in rupees: lower sales at the budgeted margin, costs that move with sales at their
-// extra % of sales, fixed costs at their extra rupees. The parts add up to the whole gap.
+// extra % of sales, fixed costs at their extra rupees. Regional costs are inside overheads: on their own they could show the regional manager's salary. The parts add up to the whole gap.
 const SCORE_VAR = [['cos', L => L.rm + L.tr], ['sscl', L => L.sscl || 0], ['wastage', L => L.wastage], ['gaspack', L => L.gaspack]];
-const SCORE_FIX = [['branchExp', L => L.branchExp], ['prod', L => L.prod], ['ss', L => L.ss], ['inc', L => L.inc || 0], ['oh', L => L.oh + L.bm], ['xo', L => L.xo || 0], ['back', L => L.back], ['fin', L => L.fin || 0]];
+const SCORE_FIX = [['branchExp', L => L.branchExp], ['prod', L => L.prod], ['ss', L => L.ss], ['inc', L => L.inc || 0], ['oh', L => L.oh + L.bm + L.back], ['xo', L => L.xo || 0], ['fin', L => L.fin || 0]];
 function scoreGap(A, B) {
   const ra = getV(A, 'rev'), rb = getV(B, 'rev'); if (!ra || !rb) return [];
   return [['sales', (ra - rb) * (1 - sum(SCORE_VAR.map(([, f]) => f(B))) / rb)], ...SCORE_VAR.map(([k, f]) => [k, -(f(A) / ra - f(B) / rb) * ra]), ...SCORE_FIX.map(([k, f]) => [k, -(f(A) - f(B))])].map(([k, v]) => [k, Math.round(v)]);

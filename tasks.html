@@ -241,12 +241,16 @@ const bpName = id => { const x = bpById(id); return x ? x.name : ''; };
 const BPK = { bm: 'Branch manager', chef: 'Chef / Head baker', bacc: 'Branch accountant', bsup: 'Branch supervisor', rm: 'Regional manager' };
 const bpLabel = x => `${x.name} · ${BPK[x.kind]}${x.place ? ', ' + x.place : ''}`;
 // People who can be put in charge of a task at this branch: everyone who covers it, and the regional managers of its region
-const bpFor = bid => { const b = S.branches.find(x => x.id === bid) || {}; return S.bp.filter(x => x.active && (x.kind === 'rm' ? x.region_id === (b.regionId || bid) : x.unit_id === bid || (x.more_units || []).includes(bid))); };
+const inArea = (x, bid) => { const r = (S.branches.find(b => b.id === bid) || {}).regionId || bid; return x.region_id === r || (x.more_regions || []).includes(r) || (x.more_units || []).includes(bid); };
+const bpFor = bid => S.bp.filter(x => x.active && (x.kind === 'rm' ? inArea(x, bid) : x.unit_id === bid || (x.more_units || []).includes(bid)));
+// The tasks a branch person sees and can report done (same rule as the database): their own, those of people who work under them, and a regional manager's whole area
+const bpSees = (x, t) => t.assign_type === 'branch' && !!x && (t.person_id === x.id || (bpById(t.person_id) || {}).reports_to === x.id || (x.kind === 'rm' && inArea(x, t.branch_id)));
+const repBy = t => (S.bp.find(x => x.login && x.login.toLowerCase() === t.reported_by) || {}).name || t.reported_by || ''; // who really reported it done
 const noPerson = t => t.assign_type === 'branch' && !t.person_id && t.status !== 'completed'; // every branch task needs a branch person
 // The choices for the person at a branch; same = a subtask can keep the main task's person
 const bpOptions = (bid, sel, same) => `<option value="">${same ? 'Same person as the main task' : '— choose a branch person —'}</option>` + bpFor(bid).map(x => `<option value="${esc(x.id)}"${sel === x.id ? ' selected' : ''}>${esc(bpLabel(x))}</option>`).join('');
 const bpNone = bid => bpFor(bid).length ? '' : '<span class="note" style="color:var(--red)">Nobody is listed for this branch. Add them first under Branch people.</span>';
-const bpOpen = id => S.tasks.filter(t => t.person_id === id && !['completed'].includes(t.status)).sort((a, b) => a.due_date.localeCompare(b.due_date));
+const bpOpen = id => S.tasks.filter(t => bpSees(bpById(id), t) && t.status !== 'completed').sort((a, b) => a.due_date.localeCompare(b.due_date));
 // The counter (same rules as the planner's Task Manager button): my tasks are those given to me, those I am a team member of, and branch tasks for the operations head.
 const forMe = t => (t.assign_type === 'staff' && (t.assignee === S.me || t.team.includes(S.me))) || (t.assign_type === 'branch' && S.role === 'ops');
 const handedAt = t => { const l = S.logs.filter(x => x.task_id === t.id && x.kind === 'edit' && x.by_email !== S.me && ((x.data || {}).changed || []).includes('responsible')).pop(); return l ? l.at : ''; };
@@ -324,7 +328,7 @@ function itemsFor(f) {
   if (f.who === 'me') L = L.filter(t => t.assign_type === 'staff' && t.assignee === S.me);
   else if (f.who === 'mine-ops') L = L.filter(t => (t.assign_type === 'staff' && t.assignee === S.me) || t.assign_type === 'branch');
   else if (f.who === 'team') L = L.filter(t => t.team.includes(S.me) && t.assignee !== S.me);
-  else if (f.who && f.who.startsWith('bp:')) L = L.filter(t => t.person_id === f.who.slice(3));
+  else if (f.who && f.who.startsWith('bp:')) L = L.filter(t => bpSees(bpById(f.who.slice(3)), t));
   else if (f.who === 'nop') L = L.filter(noPerson);
   else if (f.who === 'rep') L = L.filter(t => t.reported_at && t.status !== 'completed');
   else if (f.who && f.who.startsWith('p:')) L = L.filter(t => t.assign_type === 'staff' && t.assignee === f.who.slice(2));
@@ -415,7 +419,7 @@ function detailHtml(t) {
   const kv = [['Responsible', esc(respName(t)) + (t.assign_type === 'branch' ? ' <span class="note">(updated by the operations head)</span>' : '')],
     ...(t.assign_type === 'staff' && t.branch_name ? [['Branch', esc(t.branch_name)]] : []),
     ...(t.assign_type === 'branch' ? [['Person in charge at the branch', isMgr() && t.status !== 'completed' ? `<select data-ch="person" data-id="${t.id}">${t.person_id ? '' : '<option value="">— choose a branch person —</option>'}${[...new Map([...bpFor(t.branch_id), ...(bpById(t.person_id) ? [bpById(t.person_id)] : [])].map(x => [x.id, x])).values()].map(x => `<option value="${esc(x.id)}"${x.id === t.person_id ? ' selected' : ''}>${esc(bpLabel(x))}</option>`).join('')}</select>${bpFor(t.branch_id).length ? '' : ' ' + bpNone(t.branch_id)}` : esc(bpName(t.person_id)) || '<span class="note">nobody named</span>']] : []),
-    ...(t.reported_at && t.status !== 'completed' ? [['Reported done', `<b>${esc(fmtTs(t.reported_at))}</b> by ${esc(bpName(t.person_id) || t.reported_by || '')}${t.reported_note ? ': ' + esc(t.reported_note) : ''} <span class="note">(waiting for the operations head to confirm)</span>`]] : []),
+    ...(t.reported_at && t.status !== 'completed' ? [['Reported done', `<b>${esc(fmtTs(t.reported_at))}</b> by ${esc(repBy(t))}${t.reported_note ? ': ' + esc(t.reported_note) : ''} <span class="note">(waiting for the operations head to confirm)</span>`]] : []),
     ...(t.team.length ? [['Team members', esc(t.team.map(personName).join(', '))]] : []),
     ['Start', fmt(t.start_date)], ['Deadline', `<b>${fmt(t.due_date)}</b>${t.orig_due !== t.due_date ? ` <span class="note">(original ${fmt(t.orig_due)}; changed ${dl.length}×)</span>` : ''}`],
     ['Priority', t.priority === 'high' ? 'High' : 'Normal'], ['Approval', t.needs_approval ? `Needed from ${esc(personName(t.created_by))}` : 'Not needed'],
@@ -519,9 +523,9 @@ function pickView(kind) {
 // ---------- WhatsApp (manual: opens WhatsApp with the message typed; you press Send) and Google Calendar links ----------
 // Sri Lankan numbers typed as 07x xxx xxxx get the country code (94) that WhatsApp links need.
 const waLink = (num, text) => { let n = String(num).replace(/[^\d]/g, ''); if (/^0\d{9}$/.test(n)) n = '94' + n.slice(1); return `https://wa.me/${n}?text=${encodeURIComponent(text)}`; };
-function waTaskText(ts, who) {
+function waTaskText(ts, who, pid) { // pid = the person it goes to: tasks of others carry their name
   const many = new Set(ts.map(t => t.branch_id)).size > 1;
-  const line = t => `• ${many ? (t.branch_name || branchName(t.branch_id)) + ': ' : ''}${t.title_si || t.title}\n   අවසන් දිනය (Deadline): ${fmt(t.due_date)}${bucket(t) === 'overdue' ? ` — දින ${-days(today(), t.due_date)}ක් ප්‍රමාදයි (overdue)` : bucket(t) === 'today' ? ' — අද (today)' : ''}`;
+  const line = t => `• ${many ? (t.branch_name || branchName(t.branch_id)) + ': ' : ''}${t.title_si || t.title}${pid && t.person_id && t.person_id !== pid ? ` (${bpName(t.person_id)})` : ''}\n   අවසන් දිනය (Deadline): ${fmt(t.due_date)}${bucket(t) === 'overdue' ? ` — දින ${-days(today(), t.due_date)}ක් ප්‍රමාදයි (overdue)` : bucket(t) === 'today' ? ' — අද (today)' : ''}`;
   const br = many ? [...new Set(ts.map(t => t.branch_name || branchName(t.branch_id)))].join(', ') : ts[0] ? (ts[0].branch_name || branchName(ts[0].branch_id)) : '';
   return `*SB – කළ යුතු වැඩ (Tasks)*\n${who ? who + ' · ' : ''}${br}\n${today() ? fmt(today()) : ''}\n\n${ts.map(line).join('\n')}\n\nකරුණාකර නියමිත දිනට පෙර සම්පූර්ණ කර මෙහෙයුම් ප්‍රධානියාට දන්වන්න.\n(Please complete these and inform the Operations Head.)`;
 }
@@ -556,9 +560,9 @@ function personWaBtn(id, short) {
   const x = bpById(id), L = bpOpen(id); if (!x) return '';
   if (!x.wa) return '<span class="note">No WhatsApp number for this person (add it under Branch people).</span>';
   if (!L.length) return '<span class="note">No open tasks.</span>';
-  if (short) return `<a class="btn sm" target="_blank" rel="noopener" href="${waLink(x.wa, waTaskText(L, x.name))}">WhatsApp ${L.length} task${L.length === 1 ? '' : 's'}</a>`;
+  if (short) return `<a class="btn sm" target="_blank" rel="noopener" href="${waLink(x.wa, waTaskText(L, x.name, x.id))}">WhatsApp ${L.length} task${L.length === 1 ? '' : 's'}</a>`;
   const P = waPick(L);
-  return `${waTickBtns()}<a class="btn sm primary" target="_blank" rel="noopener" href="${waLink(x.wa, waTaskText(P, x.name))}">${waLabel(P, L.length, x.name)}</a>`;
+  return `${waTickBtns()}<a class="btn sm primary" target="_blank" rel="noopener" href="${waLink(x.wa, waTaskText(P, x.name, x.id))}">${waLabel(P, L.length, x.name)}</a>`;
 }
 function gcalLink(t) {
   const d = t.due_date.replace(/-/g, ''), d2 = addDays(t.due_date, 1).replace(/-/g, '');
@@ -678,28 +682,34 @@ function cfgHtml() {
 function bpHtml() {
   const rows = S.bp.slice().sort((a, b) => (b.active - a.active) || a.kind.localeCompare(b.kind) || (a.place || '').localeCompare(b.place || '') || a.name.localeCompare(b.name));
   return `<div class="card"><header><h2>Branch people</h2><button class="btn sm primary" data-act="bpedit">+ Add a person</button></header>
-    <p class="note">Every branch task is given to one of these people; the operations head then follows it up and confirms it. Send them their tasks by WhatsApp. Once the super admin gives them a login (planner › Set-up › Logins &amp; passwords), they see only their own tasks and can report them done. Only branch and regional managers also see the Sinhala budget pages you publish.</p>
+    <p class="note">Every branch task is given to one of these people; the operations head then follows it up and confirms it. Send them their tasks by WhatsApp. Once the super admin gives them a login (planner › Set-up › Logins &amp; passwords), they see their own tasks and can report them done. They also see and can do the tasks of anyone who works under them, and a regional manager those of the whole region. Only branch and regional managers see the Sinhala budget pages you publish.</p>
     <div class="tw"><table><thead><tr><th>Name</th><th>Role</th><th>Branches or region</th><th>WhatsApp</th><th>Login</th><th>Open tasks</th><th></th></tr></thead><tbody>
-    ${rows.map(x => { const n = bpOpen(x.id).length; return `<tr${x.active ? '' : ' class="z"'}><td>${esc(x.name)}${x.active ? '' : ' <span class="note">(inactive)</span>'}</td><td>${BPK[x.kind]}</td><td>${esc(x.place || '')}</td><td>${esc(x.wa || '—')}</td><td>${x.login ? '✓' : '<span class="note">none</span>'}</td>
+    ${rows.map(x => { const n = bpOpen(x.id).length; return `<tr${x.active ? '' : ' class="z"'}><td>${esc(x.name)}${x.active ? '' : ' <span class="note">(inactive)</span>'}</td><td>${BPK[x.kind]}</td><td>${esc(x.place || '')}${x.reports_to ? `<div class="note">works under ${esc(bpName(x.reports_to))}</div>` : ''}${(x.fig_regions || []).length ? `<div class="note">also sees the figures of ${esc(x.fig_regions.map(regName).join(', '))}</div>` : ''}</td><td>${esc(x.wa || '—')}</td><td>${x.login ? '✓' : '<span class="note">none</span>'}</td>
       <td>${n ? `<button class="lk" data-act="goto" data-who="bp:${x.id}" data-b="">${n}</button>` : '0'}</td>
       <td class="btns">${x.active ? `${personWaBtn(x.id, true).startsWith('<a') ? personWaBtn(x.id, true) : ''}<button class="btn sm" data-act="bpedit" data-id="${x.id}">Edit</button><button class="btn sm danger" data-act="bpdel" data-id="${x.id}">Remove</button>` : `<button class="btn sm" data-act="bpon" data-id="${x.id}">Make active</button>`}</td></tr>`; }).join('') || '<tr><td colspan="7" class="empty">Nobody yet.</td></tr>'}</tbody></table></div></div>`;
 }
+const regName = id => (S.regions.find(r => r.id === id) || {}).name || '';
 async function bpEdit(id) {
   const x = id ? bpById(id) : { kind: 'bm', name: '', unit_id: '', region_id: '', wa: '' };
-  const more = x.more_units || [];
+  const ticks = (id, pre, list, on) => `<div class="tick-list" id="q-${id}">${list.map(b => `<label class="check"><input type="checkbox" data-multi value="${pre}${esc(b.id)}" ${(on || []).includes(b.id) ? 'checked' : ''}> ${esc(b.name)}</label>`).join('')}</div>`;
+  const bosses = S.bp.filter(p => p.id !== id && p.kind !== 'rm' && (p.active || p.id === x.reports_to) && (!id || p.reports_to !== id)); // regional managers already see their whole area
   const wait = ask({ title: id ? 'Edit ' + x.name : 'Add a branch person', ok: 'Save', fields: [
     { id: 'name', label: 'Name', value: x.name },
     { id: 'kind', label: 'Role', type: 'select', options: Object.entries(BPK).map(([k, l]) => `<option value="${k}"${x.kind === k ? ' selected' : ''}>${l}</option>`).join('') },
     { id: 'unit', label: 'Branch', type: 'select', options: `<option value="">—</option>${S.branches.map(b => `<option value="${esc(b.id)}"${x.unit_id === b.id ? ' selected' : ''}>${esc(b.name)}</option>`).join('')}` },
-    { id: 'more', label: 'Other branches they also look after (optional)', type: 'html', multi: true, html: `<div class="tick-list" id="q-more">${S.branches.map(b => `<label class="check"><input type="checkbox" data-multi value="${esc(b.id)}" ${more.includes(b.id) ? 'checked' : ''}> ${esc(b.name)}</label>`).join('')}</div>` },
-    { id: 'region', label: 'Region', type: 'select', options: `<option value="">—</option>${S.regions.map(r => `<option value="${esc(r.id)}"${x.region_id === r.id ? ' selected' : ''}>${esc(r.name)}</option>`).join('')}` },
+    { id: 'region', label: 'Region (every branch in it, also ones added later)', type: 'select', options: `<option value="">—</option>${S.regions.map(r => `<option value="${esc(r.id)}"${x.region_id === r.id ? ' selected' : ''}>${esc(r.name)}</option>`).join('')}` },
+    { id: 'mreg', label: 'Further regions (optional)', type: 'html', multi: true, html: ticks('mreg', 'm:', S.regions, x.more_regions) },
+    { id: 'more', label: 'Other branches they also look after (optional; a manager also sees their figures)', type: 'html', multi: true, html: ticks('more', 'u:', S.branches, x.more_units) },
+    { id: 'boss', label: 'Works under (that person also sees and can do these tasks)', type: 'select', options: `<option value="">— nobody —</option>${bosses.map(p => `<option value="${esc(p.id)}"${x.reports_to === p.id ? ' selected' : ''}>${esc(bpLabel(p))}</option>`).join('')}` },
+    { id: 'freg', label: 'Also sees the figures of a whole region (optional): the consolidated page and every branch in it', type: 'html', multi: true, html: ticks('freg', 'f:', S.regions, x.fig_regions) },
     { id: 'wa', label: 'WhatsApp number', value: x.wa || '' }] });
-  const k = $('#q-kind'), put = () => { const rm = k.value === 'rm', show = (s, on) => { $(s).closest('.fld').style.display = on ? '' : 'none'; }; show('#q-unit', !rm); show('#q-more', !rm); show('#q-region', rm); };
+  const k = $('#q-kind'), put = () => { const rm = k.value === 'rm', show = (s, on) => { $(s).closest('.fld').style.display = on ? '' : 'none'; }; show('#q-unit', !rm); show('#q-region', rm); show('#q-mreg', rm); show('#q-boss', !rm); show('#q-freg', k.value === 'bm'); };
   k.addEventListener('change', put); put();
   const v = await wait; if (!v) return;
-  const rm = v.kind === 'rm', extra = rm ? [] : (v.multi || []).filter(u => u !== v.unit);
-  const b = S.branches.find(z => z.id === v.unit), r = S.regions.find(z => z.id === v.region);
-  const body = { id: id || '', name: v.name, kind: v.kind, unit_id: rm ? '' : v.unit, more_units: extra, region_id: rm ? v.region : v.kind === 'bm' ? ((b || {}).regionId || '') : '', place: rm ? (r || {}).name || '' : [(b || {}).name || '', ...extra.map(branchName)].join(', '), wa: v.wa };
+  const rm = v.kind === 'rm', got = p => (v.multi || []).filter(z => z.startsWith(p)).map(z => z.slice(2));
+  const b = S.branches.find(z => z.id === v.unit), mreg = rm ? got('m:').filter(r => r !== v.region) : [];
+  const extra = got('u:').filter(u => rm ? ![v.region, ...mreg].includes((S.branches.find(z => z.id === u) || {}).regionId) : u !== v.unit);
+  const body = { id: id || '', name: v.name, kind: v.kind, unit_id: rm ? '' : v.unit, more_units: extra, region_id: rm ? v.region : v.kind === 'bm' ? ((b || {}).regionId || '') : '', more_regions: mreg, reports_to: rm ? '' : v.boss, fig_regions: v.kind === 'bm' ? got('f:') : [], place: [rm ? regName(v.region) : (b || {}).name || '', ...mreg.map(regName), ...extra.map(branchName)].filter(Boolean).join(', '), wa: v.wa };
   return act(() => API.rpc('tm_bpeople_save', { p: body }), 'Saved.');
 }
 
