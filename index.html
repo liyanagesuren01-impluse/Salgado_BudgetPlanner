@@ -179,6 +179,8 @@ input:disabled, select:disabled { background: var(--surface-2); color: var(--mut
 
 /* Print */
 #printhost { display: none; }
+input.num.lastm::placeholder { color: #7d8783; font-style: italic; opacity: 1; }
+@media (max-width: 600px) { table.pnltab { font-size: 13px; } table.pnltab th, table.pnltab td { padding-left: 5px; padding-right: 5px; } table.pnltab td:first-child, table.pnltab th { white-space: normal; } }
 .si, input.si { font-family: 'Noto Sans Sinhala', 'Iskoola Pota', 'Nirmala UI', 'Sinhala Sangam MN', sans-serif; }
 @media print { .sipage table.sitab { font-size: 11px; width: 100%; } .sipage table.sitab td, .sipage table.sitab th { padding: 2px 5px; } .sipage h1 { font-size: 17px; } .sipage .sih2 { font-size: 14px; margin: 10px 0 4px; } }
 @media print {
@@ -1574,7 +1576,7 @@ function perPicker(key, label) {
     ${p.n != null ? `<label class="note">for <select id="per-${key}-n" data-ch="per" data-key="${key}" data-f="n">${Array.from({ length: 24 }, (_, i) => i + 1).map(n => `<option value="${n}"${n === p.n ? ' selected' : ''}>${n} month${n > 1 ? 's' : ''}</option>`).join('')}</select></label>`
       : `<label class="note">to <select id="per-${key}-to" data-ch="per" data-key="${key}" data-f="to">${opts(p.to)}</select></label>`}</div>`;
 }
-const TABS = [['overview', 'Overview'], ['planner', 'Monthly planner'], ['decisions', 'Tasks & Actions'], ['budgets', 'Budgets'], ['actuals', 'Actuals'], ['variance', 'Variance analysis'], ['staffeff', 'Staff efficiency'], ['rmt', 'Raw materials'], ['pcmp', 'Price comparison'], ['ranking', 'Branch ranking'],
+const TABS = [['overview', 'Overview'], ['planner', 'Monthly planner'], ['decisions', 'Tasks & Actions'], ['budgets', 'Budgets'], ['actuals', 'Enter actuals'], ['pnl', 'Actual P&L'], ['variance', 'Variance analysis'], ['staffeff', 'Staff efficiency'], ['rmt', 'Raw materials'], ['pcmp', 'Price comparison'], ['ranking', 'Branch ranking'],
   ['incentives', 'Staff incentives'], ['vat', 'VAT readiness']];
 const SETUP = [['logins', 'Logins & passwords'], ['users', 'Users and roles'], ['history', 'History of changes'], ['structure', 'Group structure'], ['split', 'Regional cost distribution'], ['disc', 'Transfer discounts'], ['tax', 'Tax'], ['bench', 'Benchmark ratios & categories'], ['base', 'Base figures (today)'], ['settings', 'Settings, backup & PIN']];
 
@@ -1723,7 +1725,7 @@ function render() {
 const afterRender = [];
 // View only: on screens a role can't change, inputs and action buttons are switched off (the database refuses such saves anyway).
 // Moving around, choosing periods and months, what-if, printing and Excel stay available.
-const KEEP_ACT = new Set(['actview', 'tab', 'scope', 'menu', 'menu-region', 'daily', 'export', 'print-budget', 'print-budget-si', 'print-var', 'acttype', 'setup', 'leave-setup', 'showpay', 'signout', 'wi-reset', 'cats-open', 'cats-cancel', 'planym', 'undo']);
+const KEEP_ACT = new Set(['actview', 'go-pnl', 'tab', 'scope', 'menu', 'menu-region', 'daily', 'export', 'print-budget', 'print-budget-si', 'print-var', 'acttype', 'setup', 'leave-setup', 'showpay', 'signout', 'wi-reset', 'cats-open', 'cats-cancel', 'planym', 'undo']);
 const KEEP_CH = new Set(['actpu', 'alloc-ym', 'ym', 'planym', 'per', 'showcats', 'varrep', 'varsep', 'actperiod', 'basesel', 'rankby', 'ownersel']);
 function lockInputs() {
   if (!online()) return;
@@ -1866,7 +1868,7 @@ function metaNotes(scope, ymOrMonths) {
     if (m.missingUnits.length) out.push(pre + `not entered yet: ${m.missingUnits.map(r => esc(r.u.name)).join(', ')}. Budget and benchmark comparisons leave ${m.missingUnits.length === 1 ? 'it' : 'them'} out until entered.`);
     if (m.regMissing.length) out.push(pre + `regional costs not entered yet: ${m.regMissing.map(x => esc(regionById(x.rid).name)).join(', ')}. The ${inBudget(ym) ? 'budgeted' : 'planned'} regional costs are used until they are.`);
     const ml = m.incomplete; if (ml.length) out.push(pre + `<b>incomplete</b>, so left out of ${scope.kind === 'unit' ? 'region and group' : 'these'} totals, comparisons and rankings until finished: ${ml.map(r => `${esc(r.u.name)} (empty: ${r.missing.slice(0, 4).map(esc).join(', ')}${r.missing.length > 4 ? '…' : ''})`).join('; ')}.`);
-    const bl = m.rows.filter(r => r.blank && r.blank.length); if (bl.length) out.push(pre + `submitted with empty lines, which count as zero: ${bl.map(r => `${esc(r.u.name)} (${r.blank.slice(0, 4).map(esc).join(', ')}${r.blank.length > 4 ? '…' : ''})`).join('; ')}. To fill one in, unlock the month under Actuals.`);
+    const bl = m.rows.filter(r => r.blank && r.blank.length); if (bl.length) out.push(pre + `submitted with empty lines, which count as zero: ${bl.map(r => `${esc(r.u.name)} (${r.blank.slice(0, 4).map(esc).join(', ')}${r.blank.length > 4 ? '…' : ''})`).join('; ')}. To fill one in, unlock the month under Enter actuals.`);
     const dc = m.rows.filter(r => r.gone && r.gone.length); if (dc.length) out.push(pre + `counted, though no longer on the branch's list of categories: ${dc.map(r => `${esc(r.u.name)} (${r.gone.map(c => `${esc(catById(c).name)} ${money(num((((actualUnit(r.u, ym) || {}).v || {}).sales || {})[c]))}`).join(', ')})`).join('; ')}. Check they were not entered twice.`);
     const sw = supplyWaiting(scope, ym); if (sw.length) out.push(pre + sw.map(x => `<b>${esc(x.X.name)}: outlet figures still to come</b> from ${x.w.map(r => `${esc(r.u.name)} (${r.why})`).join(', ')}. Its outlet sales and the sales base for its raw material % and production staff count only the outlets that have entered, so those look worse than they are until the rest do.`).join(' '));
     const sp = splitPairs(scope, ym); if (sp.length) out.push(pre + `goods passing between a finished and an incomplete branch are not cancelled out in these totals (${sp.map(x => `${esc(x.from.name)} → ${esc(x.to.name)}`).join(', ')}): the finished branch's outlet sales or purchases stand in for the missing side until both are complete.`);
@@ -2493,13 +2495,13 @@ function newEventCard() {
 /* =====================================================================
    SB Planner · budgets, actuals, variance, what-if, printing
    ===================================================================== */
-const wiMonths = which => which === 'wiA' ? [entryMonth()] : perMonths('wi');
-const wiLabel = which => which === 'wiA' ? monthLabel(entryMonth()) : perLabel('wi');
+const wiMonths = which => which === 'wiA' ? [ui.ym] : perMonths('wi');
+const wiLabel = which => which === 'wiA' ? monthLabel(ui.ym) : perLabel('wi');
 function whatIfHtml(which) {
   const w = ui[which], sc = ui.scope, cats = [...new Set(scopeUnits(sc).flatMap(u => u.cats))];
   const inp = (k, label, unit, hint) => `<div class="lv"><div class="nm">${esc(label)}<small>${esc(hint)}</small></div>${stepper(`${which}-${k}`, num(w[k]), unit === '%' ? 1 : 0.5, `data-act="step" data-kind="wi" data-w="${which}" data-k="${k}"`)}</div>`;
   return `<h2>What-if</h2><p class="note">Try changes against the ${which === 'wiB' ? 'budget' : 'actual figures'} without saving anything.</p>
-    ${which === 'wiA' ? `<p class="note"><b>Month: ${monthLabel(entryMonth())}</b> (the month being entered).</p>` : perPicker('wi', 'Months to test')}<div style="height:6px"></div>
+    ${which === 'wiA' ? `<p class="note"><b>Month: ${monthLabel(ui.ym)}</b> (chosen at the top).</p>` : perPicker('wi', 'Months to test')}<div style="height:6px"></div>
     <div class="lv"><div class="nm">Sales (Rs a month)<small>± rupees a month on what is shown, shared by each branch's sales</small></div><div><input class="num" id="${which}-amt" data-ch="wiamt" data-w="${which}" value="${num(w.salesAmt) || ''}" placeholder="e.g. 500000" style="max-width:130px"></div></div>
     <p class="note">More or fewer goods sold: raw material, wastage and gas & packing move with sales; staff, overheads and regional costs stay as they are (change them below if needed).</p>
     ${inp('pricePct', 'Selling price change', '%', '± % on selling prices: sales change, every cost stays the same')}
@@ -2591,24 +2593,120 @@ function curPeriod() {
 // The month the actuals screen works on: the month of the period being entered (a week counts in the month it starts).
 const entryMonth = () => { const p = curPeriod(); return p.startsWith('m:') ? p.slice(2) : p.slice(2, 9); };
 VIEWS.actuals = {
-  levers: () => whatIfHtml('wiA'),
   main() {
     const sc = ui.scope;
     let entry = '';
     if (sc.kind === 'unit') entry = entryCard({ kind: 'unit', u: unitById(sc.id) });
     else if (sc.kind === 'region' && !isRestRegion(sc.id)) entry = entryCard({ kind: 'region', rid: sc.id }) + statusCard(sc, false);
     else entry = statusCard(sc);
-    const ms = [entryMonth()], Ls = ms.map(m => scopeL(sc, m, 'actual')), T = sumL(Ls.filter(Boolean));
-    const av = ui.actView || 'fig', top = `<div class="btns" style="margin-bottom:10px">${seg('actview', av, [['fig', 'Figures'], ['rmt', 'Raw material prices'], ['pc', 'Selling prices']])}</div>`;
-    if (av !== 'fig') return top + actPriceView(sc, ms[0], av);
-    return top + entry + monthSoFarCard(sc, ms[0]) + whatIfCard('actual', 'wiA') + `<div class="card" data-print="actual"><header><h2>Actual P&L · ${esc(scopeName(sc))} · ${monthLabel(ms[0])}</h2></header>${metaNotes(sc, ms)}
-      ${T.n ? (ms.length > 1 ? monthlyTable(Ls, T, { staff: foldPay(), rest: scopeAllRest(sc), months: ms }) : plTable([{ label: monthLabel(ms[0]), L: Ls[0] }], { cats: true, rest: scopeAllRest(sc), pctOfSales: true })) : ''}</div>`;
+    const ym = entryMonth(), av = ui.actView || 'fig', top = `<div class="btns" style="margin-bottom:10px">${seg('actview', av, [['fig', 'Figures'], ['rmt', 'Raw material prices'], ['pc', 'Selling prices']])}${av === 'fig' ? `<button class="btn" data-act="go-pnl" data-ym="${ym}">See the Actual P&L for ${monthLabel(ym)}</button>` : ''}</div>`;
+    if (av !== 'fig') return top + actPriceView(sc, ym, av);
+    return top + entry + monthSoFarCard(sc, ym);
   },
 };
+// ---------- Salaries and number of staff in a month's entry ----------
+// Last month's figures show in grey (as the box's placeholder): a reminder only, never saved or counted until the accountant confirms or types.
+// One line per production unit, the sales staff, a restaurant's chef, and the branch accountant and store keeper (only if last month had them).
+function staffEntry(u, ym) {
+  const val = (o, k, c) => { const x = k === 'ohB' ? ohBOf(o)[c] : c ? ((o || {})[k] || {})[c] : (o || {})[k]; return isNum(x) ? +x : null; };
+  const v = (Store.get(`act:${u.id}:m:${ym}`) || {}).v || {}, p = (Store.get(`act:${u.id}:m:${ymAdd(ym, -1)}`) || {}).v || {}, prodB = Object.keys(prodCostsBase(u));
+  const L = [...prodB.map(g => ({ k: 'prod', c: g, g, label: staffName(g) })), { k: 'ss', c: '', g: 'ss', label: staffName('ss') }, ...(isRest(u) ? [{ k: 'chef', c: '', label: 'Chef' }] : []), { k: 'ohB', c: 'acct', opt: true, label: 'Branch accountant' }, { k: 'ohB', c: 'sto', opt: true, label: 'Store keeper' }];
+  return L.map(x => {
+    const cost = val(v, x.k, x.c), pc = val(p, x.k, x.c), o = { ...x, cost, pc, sCost: null, sSen: null, sJun: null };
+    if (x.g) {
+      o.sen = val(v, 'hcs', x.g); o.jun = val(v, 'hcj', x.g); o.ps = val(p, 'hcs', x.g); o.pj = val(p, 'hcj', x.g);
+      const n = num(o.ps) + num(o.pj), had = o.ps != null || o.pj != null;
+      o.bad = pc > 0 && !n ? 'people' : pc === 0 && n > 0 ? 'cost' : ''; // last month cannot be right: nothing suggested for that part
+      if (pc != null && o.bad !== 'cost') o.sCost = pc;
+      if (had && o.bad !== 'people' && cost !== 0) { o.sSen = num(o.ps); o.sJun = num(o.pj); }
+      o.grey = [cost == null && o.sCost != null && 'cost', o.sen == null && o.sSen != null && 'sen', o.jun == null && o.sJun != null && 'jun'].filter(Boolean);
+      o.noCount = cost !== 0 && o.sen == null && o.jun == null && !(cost == null && o.sCost === 0);
+      o.todo = cost == null || o.grey.length > 0 || o.noCount;
+      o.canConfirm = o.todo && (cost != null || o.sCost != null) && !(o.noCount && o.sSen == null);
+      o.zero = cost > 0 && !o.todo && !(num(o.sen) + num(o.jun)); // typed as 0 people: asked about before the month is submitted
+    } else {
+      o.sCost = pc; o.grey = cost == null && pc != null ? ['cost'] : []; o.todo = cost == null && (!x.opt || pc > 0); o.canConfirm = o.todo && pc != null;
+      if (x.opt && !(pc > 0)) { o.sCost = null; o.grey = []; }
+    }
+    return o;
+  });
+}
+function staffCard(u, ym, prefix, period, locked, bud) {
+  const X = staffEntry(u, ym), n = locked ? 0 : X.filter(x => x.todo).length, pm = monthLabel(ymAdd(ym, -1)), f = x => x == null ? '' : full(x);
+  const box = (k, c, v, sug, wd, what) => `<td><input class="num${!locked && v == null && sug != null ? ' lastm' : ''}" style="max-width:${wd}px" id="ae-${k}-${esc(c)}" aria-label="${esc(what)}" data-ch="actual" data-prefix="${prefix}" data-period="${period}" data-k="${k}" data-c="${esc(c)}" value="${v == null ? '' : v}" placeholder="${locked ? '' : f(sug)}" ${locked ? 'disabled' : ''}></td>`;
+  const say = x => {
+    if (locked) return '';
+    if (x.todo && x.bad === 'people' && x.noCount) return `<span class="pill warn">${pm} shows a salary but 0 people. Type the number.</span>`;
+    if (x.todo && x.bad === 'cost' && x.cost == null) return `<span class="pill warn">${pm} shows people but no salary. Type the salary.</span>`;
+    if (x.canConfirm) return `<span class="note">${x.cost == null ? 'Same' : 'People the same'} as ${pm}?</span>`;
+    if (x.todo) return `<span class="pill warn">${x.cost == null ? (x.pc == null ? `Nothing in ${pm}. Type the salary (0 if none).` : 'Type the salary.') : 'Type the number of people.'}</span>`;
+    if (x.cost == null) return '';
+    const same = x.pc != null && x.cost === x.pc && (!x.g || (num(x.sen) === num(x.ps) && num(x.jun) === num(x.pj)));
+    return same ? `<span class="okv">✓ Same as ${pm}</span>` : `<span class="okv">✓ Entered</span>${x.zero ? ' <span class="pill warn">Salary but 0 people?</span>' : ''}`;
+  };
+  const was = x => x.pc == null && x.ps == null && x.pj == null ? '—' : `${x.pc == null ? '—' : full(x.pc)}${x.g ? ` · ${num(x.ps)} / ${num(x.pj)}` : ''}`;
+  const B = x => !bud ? null : x.k === 'prod' ? (bud.prodS || {})[x.c] || 0 : x.k === 'ohB' ? null : bud[x.k];
+  return `<h3 style="margin:18px 0 4px" id="staff-entry">Salaries and number of staff</h3>${n ? `<div class="callout warn">${n} staff line${n > 1 ? 's' : ''} still to confirm. The month can't be submitted until ${n > 1 ? 'they are' : 'it is'}.</div>` : ''}
+    ${locked ? '' : `<p class="note">Grey figures are last month's. They are not entered yet: press Confirm if they are the same, or type the new figure over them. People are counted at the end of the month.</p>`}
+    <div class="tw"><table><thead><tr><th class="l">Staff</th><th>Salary cost (Rs)</th><th>Senior</th><th>Junior</th><th>Last month (Rs · senior / junior)</th><th>Budget this month</th><th class="l"></th></tr></thead><tbody>
+    ${X.map(x => `<tr><td class="l">${esc(x.label)}</td>${box(x.k, x.c, x.cost, x.sCost, 130, x.label + ' salary cost')}${x.g ? box('hcs', x.g, x.sen, x.sSen, 70, x.label + ' senior') + box('hcj', x.g, x.jun, x.sJun, 70, x.label + ' junior') : '<td class="note">—</td><td class="note">—</td>'}<td class="note">${was(x)}</td><td class="note">${B(x) == null ? '—' : full(B(x))}</td><td class="l">${!locked && x.canConfirm ? `<button class="btn sm primary" data-act="staff-ok" data-uid="${u.id}" data-ym="${ym}" data-k="${x.k}" data-c="${esc(x.c)}" aria-label="Confirm ${esc(x.label)}">✓ Confirm</button> ` : ''}${say(x)}</td></tr>`).join('')}</tbody></table></div>`;
+}
+// ---------- Actual P&L: the finished figures only, to show to managers, in English or Sinhala, with the what-if beside it ----------
+const SI_PL = { gc: 'දළ දායකත්වය', nc: 'ශුද්ධ දායකත්වය', pbt: 'බදු පෙර ලාභය', maint: 'එයින් නඩත්තු වියදම්' };
+const siLine = k => SI_PL[k] || (SI_ROWS.find(([ks]) => ks[0] === k) || [])[1] || lineLabel(k); // product names and named one-off costs stay as typed
+const PNL_T = {
+  en: { title: 'Actual P&L', line: 'Line', act: 'Actual', pct: '% of sales', pctO: '% of sales + outlet sales', wi: 'What-if', diff: 'Difference', wpct: 'What-if %', fin: 'Final', notFin: 'Not final', unit: 'this month is not submitted yet', some: (a, b) => `${a} of ${b} branches have submitted this month`, week: 'part is estimated from weekly figures', reg: 'regional costs are not entered yet', out: 'Not included (figures missing or not finished)', part: 'some lines are still empty', none: m => `No actual figures for ${m} yet.`, rs: 'All amounts in rupees.' },
+  si: { title: 'සත්‍ය ලාභ අලාභ', line: 'විස්තරය', act: 'සත්‍ය', pct: 'විකුණුම් වලින් %', pctO: 'මුළු විකුණුම් වලින් %', wi: 'What-if', diff: 'වෙනස', wpct: 'What-if %', fin: 'අවසන්', notFin: 'තවම අවසන් නැත', unit: 'මෙම මාසය තවම තහවුරු කර නැත', some: (a, b) => `ශාඛා ${b}න් ${a}ක් මෙම මාසය අවසන් කර ඇත`, week: 'කොටසක් සතිපතා සංඛ්‍යා අනුව ඇස්තමේන්තුවකි', reg: 'ප්‍රාදේශීය වියදම් තවම ඇතුළත් කර නැත', out: 'ඇතුළත් කර නැති ශාඛා (සංඛ්‍යා තවම සම්පූර්ණ නැත)', part: 'සමහර සංඛ්‍යා තවම ඇතුළත් කර නැත', none: m => `${m} සඳහා තවම සත්‍ය සංඛ්‍යා නැත.`, rs: 'සියලු මුදල් රුපියල් වලින්.' },
+};
+function siFont() { if (document.getElementById('si-font')) return; const l = document.createElement('link'); l.id = 'si-font'; l.rel = 'stylesheet'; l.href = 'https://fonts.googleapis.com/css2?family=Noto+Sans+Sinhala:wght@400;600;700&display=swap'; document.head.appendChild(l); }
+function whatIfTextSi(w) {
+  const p = [], f = (v, u) => `${v > 0 ? '+' : ''}${v}${u}`;
+  if (num(w.salesPct)) p.push(`විකුණුම් ${f(num(w.salesPct), '%')}`);
+  if (num(w.salesAmt)) p.push(`විකුණුම් මාසයකට ${num(w.salesAmt) > 0 ? '+' : '−'}රු. ${full(Math.abs(num(w.salesAmt)))}`);
+  if (num(w.pricePct)) p.push(`විකුණුම් මිල ${f(num(w.pricePct), '%')}`);
+  Object.entries(w.rmPts || {}).filter(([, v]) => num(v)).forEach(([k, v]) => p.push(`අමු ද්‍රව්‍ය${k === '_all' ? '' : ' (' + catById(k).name + ')'} ${f(num(v), '%')}`));
+  if (num(w.prodPct)) p.push(`නිෂ්පාදන වැටුප් ${f(num(w.prodPct), '%')}`);
+  if (num(w.wastagePts)) p.push(`නාස්තිය ${f(num(w.wastagePts), '%')}`);
+  if (num(w.backPct)) p.push(`ප්‍රාදේශීය වියදම් ${f(num(w.backPct), '%')}`);
+  return p.join(', ');
+}
+// What keeps the month from being final, in the chosen language ([] = final).
+function pnlOpen(sc, ym, L, t) {
+  const m = actualMeta(sc, ym), done = m.rows.filter(r => r.src === 'month' && r.submitted).length, o = [];
+  if (done < m.rows.length) o.push(sc.kind === 'unit' ? t.unit : t.some(done, m.rows.length));
+  if (m.weekly.length) o.push(t.week); if (sc.kind === 'unit' && m.incomplete.length) o.push(t.part);
+  if (L && Math.abs(L.back) >= 0.5 && m.regMissing.length) o.push(t.reg);
+  return o;
+}
+VIEWS.pnl = {
+  levers: () => whatIfHtml('wiA'),
+  main() {
+    const sc = ui.scope, ym = ui.ym, si = ui.pnlLang === 'si', t = PNL_T[si ? 'si' : 'en'], L = scopeL(sc, ym, 'actual'), w = ui.wiA, W = L && whatIfActive(w) ? scopeWhatIf(sc, ym, 'actual', w) : null;
+    if (si) siFont();
+    const title = `${t.title} · ${esc(scopeName(sc))} · ${monthLabel(ym)}`, lang = seg('pnl-lang', si ? 'si' : 'en', [['en', 'English'], ['si', 'සිංහල']]), out = leftOut(sc, [ym]).map(x => x.replace(/^[^:]*: /, ''));
+    const outP = out.length ? `<p class="note"><b>${t.out}:</b> ${esc(out.join(' · '))}</p>` : '';
+    if (!L) return `<div class="card${si ? ' si' : ''}" data-print="pnl"><header><h2>${title}</h2>${lang}</header><div class="callout warn">${t.none(monthLabel(ym))}</div>${outP}</div>`;
+    const open = pnlOpen(sc, ym, L, t), rows = plRows({ staff: true, cats: true, rest: scopeAllRest(sc), L: W ? sumL([L, W]) : L });
+    const pc = (X, k) => { const b = shareBase(X, k); return b ? getV(X, k) / b : null; }, pcT = v => `<td data-v="${v == null ? '' : v}" data-pct="1">${pct(v)}</td>`, mT = v => `<td${v < 0 ? ' class="neg"' : ''} data-v="${v}">${full(v)}</td>`;
+    return `<div class="card${si ? ' si' : ''}" data-print="pnl"><header><h2>${title}</h2>${lang}</header>
+      <p>${open.length ? `<span class="pill warn">${t.notFin}</span> <span class="note">${esc(open.join(' · '))}</span>` : `<span class="pill good">${t.fin}</span>`}</p>${outP}
+      ${W ? `<p class="note"><b>${t.wi}:</b> ${esc(si ? whatIfTextSi(w) : whatIfText(w))}</p>` : ''}
+      <div class="tw"><table class="zebra pnltab"><thead><tr><th class="l">${t.line}</th><th>${t.act}</th><th title="Sales staff and wastage: of own sales. Raw material, production, gas & packing: of everything made. Other lines: of sales + outlet sales.">${L.osales ? t.pctO : t.pct}</th>${W ? `<th>${t.wi}</th><th>${t.wpct}</th><th>${t.diff}</th>` : ''}</tr></thead><tbody>
+      ${rows.map(r => { const a = getV(L, r.k), b = W ? getV(W, r.k) : null, d = W ? b - a : 0, better = isCostKey(r.k) || r.k === 'ohbm' ? -d : d; return `<tr class="${r.t}"><td class="l">${rowPrefix(r)}${esc(r.label || (si ? siLine(r.k) : lineLabel(r.k)))}</td>${mT(a)}${pcT(pc(L, r.k))}${W ? mT(b) + pcT(pc(W, r.k)) + (Math.abs(d) < 0.5 ? '<td data-v="0">—</td>' : `<td class="${better < 0 ? 'neg' : 'okv'}" data-v="${d}">${d > 0 ? '+' : ''}${full(d)}</td>`) : ''}</tr>`; }).join('')}</tbody></table></div>
+      <p class="note">${t.rs}</p></div>`;
+  },
+};
+async function printPnl() {
+  const si = ui.pnlLang === 'si', get = () => { const el = document.querySelector('#main [data-print="pnl"]'); if (!el) return null; const c = el.cloneNode(true); c.querySelectorAll('button, .seg').forEach(x => x.remove()); const h = c.querySelector('header'); if (h) h.remove(); return c.innerHTML; };
+  const html = get(); if (!html) return toast('Nothing to print yet.');
+  const title = `${PNL_T[si ? 'si' : 'en'].title} · ${scopeName(ui.scope)}`, ml = monthLabel(ui.ym);
+  if (si) { siFont(); try { await Promise.race([document.fonts.load('16px "Noto Sans Sinhala"', 'අයවැය'), new Promise(r => setTimeout(r, 2500))]); } catch (e) { /* the built-in Sinhala font is used */ } }
+  printDocs([si ? { bare: true, cls: 'si sipage', html: `<h1>${esc(title)}</h1><div class="meta">${ml} · ${SI.printed} ${fmtDate(todayStr())}</div>${html}` } : { title, meta: ml, html }]);
+}
 function statusCard(sc, picker = true) {
   const ym = entryMonth(), us = scopeUnits(sc).filter(u => openIn(u, ym)), m = actualMeta(sc, ym);
   return `<div class="card"><header><h2>Who has entered ${monthLabel(ym)}</h2>${picker ? seg('acttype', ui.actType, [['week', 'Week'], ['month', 'Month']]) : ''}</header>${picker ? `<div class="btns" style="margin-bottom:8px"><select id="act-period" data-ch="actperiod" aria-label="Period">${periodOptions().map(([k, l]) => `<option value="${k}"${k === curPeriod() ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select>${isUnlocked() ? '<span class="note">Later months open (director).</span>' : online() ? '' : '<button class="btn sm" data-act="unlock" data-level="director" title="Lets a director enter figures for later plan months, e.g. to test">Open later months (director)</button>'}</div>` : ''}<div class="tw"><table><thead><tr><th>Branch</th><th>Figures</th><th>Month locked</th><th class="l">Lines left empty</th><th></th></tr></thead><tbody>
-    ${m.rows.map(r => `<tr><td>${esc(r.u.name)}</td><td>${r.src === 'none' ? '<span class="pill bad">Not entered</span>' : r.src === 'weekly' ? `<span class="pill warn">Weekly · ${r.covered}/${r.days} days</span>` : '<span class="pill good">Month entered</span>'}</td><td>${r.submitted ? '🔒 Yes' : 'No'}</td><td class="l note" style="white-space:normal">${r.missing && r.missing.length ? esc(r.missing.join(', ')) : ''}</td><td><button class="btn sm" data-act="scope" data-kind="unit" data-id="${r.u.id}">Enter</button></td></tr>`).join('')}
+    ${m.rows.map(r => `<tr><td>${esc(r.u.name)}</td><td>${r.src === 'none' ? '<span class="pill bad">Not entered</span>' : r.src === 'weekly' ? `<span class="pill warn">Weekly · ${r.covered}/${r.days} days</span>` : '<span class="pill good">Month entered</span>'}</td><td>${r.submitted ? '🔒 Yes' : 'No'}</td><td class="l note" style="white-space:normal">${r.missing && r.missing.length ? esc(r.missing.join(', ')) : ''}${r.src === 'month' && !r.submitted ? (n => n ? ` <span class="pill warn">${n} staff line${n > 1 ? 's' : ''} to confirm</span>` : '')(staffEntry(r.u, ym).filter(x => x.todo).length) : ''}</td><td><button class="btn sm" data-act="scope" data-kind="unit" data-id="${r.u.id}">Enter</button></td></tr>`).join('')}
     ${m.regions.map(x => `<tr><td>${esc(regionById(x.rid).name)} · regional costs</td><td>${x.a ? (x.a.src === 'weekly' ? '<span class="pill warn">Weekly</span>' : '<span class="pill good">Month entered</span>') : '<span class="pill bad">Not entered</span>'}</td><td>${x.a && x.a.submitted ? '🔒 Yes' : 'No'}</td><td></td><td><button class="btn sm" data-act="scope" data-kind="region" data-id="${x.rid}">Enter</button></td></tr>`).join('')}
     </tbody></table></div>${us.length ? '' : '<p class="note">No branches open this month.</p>'}</div>`;
 }
@@ -2638,9 +2736,9 @@ function entryCard(t) {
     return `<tr><td>${esc(label)}</td><td><input class="num" id="ae-${k}-${esc(c || '')}" data-ch="actual" data-prefix="${prefix}" data-period="${period}" data-k="${k}" data-c="${esc(c || '')}" value="${isNum(val) ? val : ''}" ${locked ? 'disabled' : ''}></td>
       <td class="note">${isNum(pv) ? full(pv) : '—'}</td><td class="note">${budV != null ? full(budV * share) : '—'}</td>${isMonth ? `<td class="note">${wv != null ? full(wv) : '—'}</td>` : ''}</tr>`;
   };
-  let rows = '';
+  let rows = '', staff = '';
   if (t.kind === 'unit') {
-    const u = t.u;
+    const u = t.u; if (isMonth) staff = staffCard(u, monthYm, prefix, period, locked, bud);
     if (isRest(u)) {
       rows += `<tr class="head"><td colspan="${isMonth ? 5 : 4}">Sales and cost of sales by category</td></tr>`;
       u.cats.forEach(c => { rows += row(catById(c).name + ' · sales', 'sales', c, bud ? bud.salesC[c] || 0 : null) + row(catById(c).name + ' · cost of sales', 'rm', c, bud ? (bud.rmC || {})[c] || 0 : null); });
@@ -2662,10 +2760,10 @@ function entryCard(t) {
         <tr class="total"><td>Turnover after SSCL</td><td>${f(S - X.amt)}</td><td class="note">${pS == null ? '—' : f(pS - pX)}</td><td class="note">${b(bud && bud.sales - bud.sscl)}</td>${e}</tr>`;
     }
     rows += `<tr class="head"><td colspan="${isMonth ? 5 : 4}">Costs</td></tr>`;
-    (isMonth ? ACT_LINES(u).concat(hasFin(u) ? ['fin'] : []) : ACT_LINES(u).filter(k => k === 'wastage' || k === 'gaspack')).forEach(k => {
+    (isMonth ? ACT_LINES(u).filter(k => k !== 'ss' && k !== 'chef').concat(hasFin(u) ? ['fin'] : []) : ACT_LINES(u).filter(k => k === 'wastage' || k === 'gaspack')).forEach(k => {
       if (k !== 'oh') { rows += row(actLabel(k), k, null, bud ? bud[k] : null); return; }
       rows += `<tr class="head"><td colspan="${isMonth ? 5 : 4}">Branch overheads (without maintenance)${payOn() ? '' : ' · the branch manager\'s pay goes in other overheads'}</td></tr>`;
-      OH_ITEMS.forEach(([c, l]) => { rows += row(l, 'ohB', c, null); }); if (payOn()) rows += row('Branch manager salary', 'bm', null, bud ? bud.bm : null);
+      OH_ITEMS.forEach(([c, l]) => { if (c === 'acct' || c === 'sto') rows += `<tr><td>${esc(l)} <span class="note">entered below, with the staff</span></td><td>${isNum(get(v, 'ohB', c)) ? full(get(v, 'ohB', c)) : '—'}</td><td class="note">${prevA && isNum(get(prevA.v, 'ohB', c)) ? full(get(prevA.v, 'ohB', c)) : '—'}</td><td class="note">—</td>${isMonth ? '<td></td>' : ''}</tr>`; else rows += row(l, 'ohB', c, null); }); if (payOn()) rows += row('Branch manager salary', 'bm', null, bud ? bud.bm : null);
       const oT = ohBSum(ohBOf(v)) + (payOn() ? num(v.bm) : 0);
       rows += `<tr class="total"><td>Branch overheads total</td><td>${full(oT)}</td><td class="note">${prevA ? full(ohBSum(ohBOf(prevA.v)) + (payOn() ? num(prevA.v.bm) : 0)) : '—'}</td><td class="note">${bud ? full((bud.oh - (bud.maint || 0) + bud.bm) * share) : '—'}</td>${isMonth ? '<td></td>' : ''}</tr>`;
       if (isRest(u)) { // a restaurant's regional costs: its region's headings
@@ -2682,11 +2780,8 @@ function entryCard(t) {
       ['Advertising', ...actXoNames(u, monthYm, v).filter(n => n !== 'Advertising')].forEach(n => { rows += row(n, 'xc', n, num(bx[n])); });
       if (!locked) rows += `<tr><td colspan="5"><input class="txt" id="ae-xn" data-ch="act-xn" data-prefix="${prefix}" data-period="${period}" style="width:100%;max-width:380px" placeholder="Another one-off cost: type what it was, then its amount" aria-label="Another one-off cost"></td></tr>`;
     }
-    const secs = Object.keys(prodCostsBase(u));
     if (!isMonth) rows += `<tr><td colspan="4" class="note">A week takes sales, raw material / purchases, wastage and gas & packing. Staff, overheads and other fixed costs are entered with the month; until then the ${inBudget(ymRef) ? 'budget' : 'plan'} figures are used.</td></tr>`;
-    if (secs.length && isMonth) { rows += `<tr class="head"><td colspan="${isMonth ? 5 : 4}">Production staff cost (each production unit and small centre at this branch)</td></tr>`; secs.forEach(s => { rows += row(secById(s).name, 'prod', s, bud ? (bud.prodS || {})[s] || 0 : null); }); }
     if (isMonth) { rows += `<tr class="head"><td colspan="5">Month-end balances (head office accountants; required before any incentive for this branch is worked out)</td></tr>` + row('Stock value at month end', 'stockEnd', null, null) + row('Trade debtors at month end', 'debtors', null, null) + row('Trade creditors at month end', 'creditors', null, null); }
-    if (isMonth) { rows += `<tr class="head"><td colspan="5">Staff at the end of the month (people: senior / junior)</td></tr>`; [...secs, 'ss'].forEach(g => { rows += row(staffName(g) + ' · senior', 'hcs', g, null) + row(staffName(g) + ' · junior', 'hcj', g, null); }); }
   } else {
     regHeads(t.rid).forEach(h => { rows += row(h.n, 'rc', h.id, null); });
     ['bo', 'comp', 'ho', 'rmSal'].filter(x => isNum(v[x]) && (x !== 'rmSal' || payOn())).forEach(x => { rows += row(lineLabel(x), x, null, null); }); // older months
@@ -2698,7 +2793,7 @@ function entryCard(t) {
     <div class="btns"><select id="act-period" data-ch="actperiod">${periodOptions().map(([k, l]) => `<option value="${k}"${k === period ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select>${isUnlocked() || online() ? '' : '<button class="btn sm" data-act="unlock" data-level="director" title="Lets a director enter figures for later plan months, e.g. to test">Open later months (director)</button>'}
       ${isMonth ? (locked ? `<span class="pill good">🔒 Month submitted ${fmtDate(mrec.submittedAt)}</span><button class="btn" data-act="act-unlock" data-key="${prefix}:${period}">Unlock (operations head)</button>` : `<button class="btn primary" data-act="act-submit" data-key="${prefix}:${period}">Submit & lock this month</button>`) : '<span class="note">Weekly figures stay open for checking.</span>'}</div>
     <p class="note">${isMonth ? 'Final monthly figures replace the weekly ones in the analysis. ' : 'Weekly figures are scaled up to a full month in the analysis and marked "from weekly" until the month is entered. '}Each figure saves as you leave the box. Leave a box empty if you don't have it yet.</p>
-    <div class="tw"><table><thead><tr><th>Line</th><th>${isMonth ? monthLabel(monthYm) : 'This week'} (Rs)</th><th>Last month actual</th><th>Budget ${isMonth ? 'this month' : 'for a week'}</th>${isMonth ? '<th>Weeks entered so far</th>' : ''}</tr></thead><tbody>${rows}</tbody></table></div></div>`;
+    <div class="tw"><table><thead><tr><th>Line</th><th>${isMonth ? monthLabel(monthYm) : 'This week'} (Rs)</th><th>Last month actual</th><th>Budget ${isMonth ? 'this month' : 'for a week'}</th>${isMonth ? '<th>Weeks entered so far</th>' : ''}</tr></thead><tbody>${rows}</tbody></table></div>${staff}</div>`;
 }
 
 // ---------- Variance analysis ----------
@@ -2853,7 +2948,7 @@ function quoteSet(r, d, v) {
 VIEWS.rmt = {
   levers() {
     return `<h2>Raw materials</h2><p class="note">${esc(scopeName(ui.scope))} · ${monthLabel(ui.ym)}</p>${subSeg('rmtView', [['prices', 'Average purchase prices'], ['settings', 'Settings']])}
-      <p class="note" style="margin-top:10px">Each branch enters its average purchase price for the month with its actuals (Actuals tab, below the month's figures). Head office accountants enter one registered supplier's quote per raw material each month, for comparison and audit. Red = paid more than the quote. Settings holds the list: choose the bakers or the restaurants group for the common list, or one branch to change it there only.</p>`;
+      <p class="note" style="margin-top:10px">Each branch enters its average purchase price for the month with its actuals (Enter actuals tab, below the month's figures). Head office accountants enter one registered supplier's quote per raw material each month, for comparison and audit. Red = paid more than the quote. Settings holds the list: choose the bakers or the restaurants group for the common list, or one branch to change it there only.</p>`;
   },
   main() {
     if ((ui.rmtView || 'prices') === 'settings') return listSettings('rmt');
@@ -3125,12 +3220,6 @@ function whatIfText(w) {
   if (num(w.wastagePts)) p.push(`wastage ${f(num(w.wastagePts), ' pts')}`);
   if (num(w.backPct)) p.push(`regional costs ${f(num(w.backPct), '%')}`);
   return p.length ? 'Changes tested: ' + p.join(', ') : 'No changes';
-}
-function printActuals() {
-  const sc = ui.scope, docs = [], mk = (sel, title) => { const el = document.querySelector(`#main [data-print="${sel}"]`); if (!el) return; const c = el.cloneNode(true); c.querySelectorAll('button, .seg').forEach(x => x.remove()); docs.push({ title: `${title} · ${scopeName(sc)}`, meta: monthLabel(entryMonth()) + (sel === 'whatif' ? ' · ' + whatIfText(ui.wiA) : ''), html: c.innerHTML }); };
-  mk('actual', 'Actual P&L'); mk('whatif', 'What-if scenario');
-  if (!docs.length) return toast('Nothing to print yet.');
-  printDocs(docs);
 }
 function printVariance() {
   const sc = ui.scope, n = ui.varRep;
@@ -3735,13 +3824,13 @@ function doExport0(kind) {
   const v = VIEWS[ui.tab] || {}, title = `${tabName()} · ${scopeName(ui.scope)}`;
   if (kind === 'xlsx') {
     const sheets = v.sheets ? v.sheets() : domSheets();
-    sheets.unshift({ name: 'About', rows: [[{ v: 'SB Planner', bold: true }], ['Report', tabName()], ['Showing', scopeName(ui.scope)], ['Period', periodText()], ['Downloaded', fmtDate(todayStr())], ...((ui.tab === 'budgets' && whatIfActive(ui.wiB)) || (ui.tab === 'actuals' && whatIfActive(ui.wiA)) ? [['What-if months', ui.tab === 'actuals' ? monthLabel(entryMonth()) : perLabel('wi')], ['What-if', whatIfText(ui.tab === 'budgets' ? ui.wiB : ui.wiA)]] : [])], widths: [16, 60] });
+    sheets.unshift({ name: 'About', rows: [[{ v: 'SB Planner', bold: true }], ['Report', tabName()], ['Showing', scopeName(ui.scope)], ['Period', periodText()], ['Downloaded', fmtDate(todayStr())], ...((ui.tab === 'budgets' && whatIfActive(ui.wiB)) || (ui.tab === 'pnl' && whatIfActive(ui.wiA)) ? [['What-if months', ui.tab === 'pnl' ? monthLabel(ui.ym) : perLabel('wi')], ['What-if', whatIfText(ui.tab === 'budgets' ? ui.wiB : ui.wiA)]] : [])], widths: [16, 60] });
     XLSX.download(`${tabName()} - ${scopeName(ui.scope)} - ${periodText()}`, sheets); toast('Excel file downloaded.'); return;
   }
   if (ui.tab === 'overview') return ovPdf();
   if (ui.tab === 'budgets' && kind === 'print') return printBudget();
   if (ui.tab === 'variance' && kind === 'print') return printVariance();
-  if (ui.tab === 'actuals' && (kind === 'print' || kind === 'pdf')) return printActuals();
+  if (ui.tab === 'pnl') return printPnl();
   if (kind === 'pdf') toast('In the print window, choose "Save as PDF" as the printer.');
   printDocs([{ title, meta: periodText(), html: cleanMain() }]);
 }
@@ -4841,7 +4930,7 @@ function incFinCard(ym) {
   const us = incOutlets(ui.scope, ym), q = incCfgOf(ym).cfg.accq;
   const rows = us.map(u => { const F = incBranchFin(u, ym), f = F.f, miss = incBalMiss(u, ym); return `<tr><td>${esc(u.name)}</td><td>${rs(f.credA)}</td><td>${rs(f.stockA)}</td><td>${rs(f.debtA)}</td><td class="${F.csOk == null ? '' : F.csOk ? 'incg' : 'incb'}">${pctOrDash(F.csA)}</td><td class="l note">${miss.length ? 'not entered: ' + miss.join(', ') : ''}</td></tr>`; }).join('');
   return `<div class="card"><h2>Month-end balances · ${monthLabel(ym)}</h2>
-    <p class="note">Entered by the head office accountants with the month's actuals (Actuals › Enter actuals): stock, trade debtors and trade creditors at month end. Incentives are not worked out for a branch until all three are in. Creditors ÷ stock must be below ${num(q.cs)}%.</p>
+    <p class="note">Entered by the head office accountants with the month's actuals (Enter actuals): stock, trade debtors and trade creditors at month end. Incentives are not worked out for a branch until all three are in. Creditors ÷ stock must be below ${num(q.cs)}%.</p>
     <div class="tw"><table class="zebra"><thead><tr><th>Branch</th><th>Trade creditors</th><th>Stock value</th><th>Trade debtors</th><th>Creditors ÷ stock</th><th class="l"></th></tr></thead><tbody>${rows}</tbody></table></div></div>`;
 }
 // POS and back-end system: confirmed branch by branch each month by the operations head (head office accountants: that branch's part; HR: in proportion).
@@ -6595,6 +6684,17 @@ document.addEventListener('click', async e => {
     case 'staff-task': { TM.force.add(d.key); delete TM.synced[d.key]; const u = unitById(d.uid); await syncStaffTasks(u, d.key.split(':')[3]); toast('Task sent to the Task Manager.'); return go(); }
     case 'staffview': ui.staffView = d.v === 'true'; return go();
     case 'actview': ui.actView = d.v; return go();
+    case 'pnl-lang': ui.pnlLang = d.v; return go();
+    case 'go-pnl': ui.ym = d.ym; ui.per.var = null; ui.per.wi = null; ui.tab = 'pnl'; go(); return window.scrollTo(0, 0);
+    case 'staff-ok': { // the grey figures of one staff line become this month's figures
+      const u = unitById(d.uid), key = `act:${d.uid}:m:${d.ym}`; if (!u || !can.actuals()) return noRight('enter actual figures');
+      if ((Store.get(key) || {}).submitted) { toast('This month is locked.'); return go(); }
+      const x = staffEntry(u, d.ym).find(y => y.k === d.k && y.c === d.c); if (!x || !x.canConfirm) return go();
+      await updRec(key, r => { const v = r.v = r.v || {}, put = (k, c, n) => { if (k === 'ohB' && !v.ohB) v.ohB = ohBOf(v); if (c) { v[k] = v[k] || {}; v[k][c] = n; } else v[k] = n; };
+        if (x.grey.includes('cost')) put(x.k, x.c, x.sCost); if (x.grey.includes('sen')) put('hcs', x.g, x.sSen); if (x.grey.includes('jun')) put('hcj', x.g, x.sJun);
+        syncTotals(v); r.at = new Date().toISOString(); }, { v: {} });
+      return go();
+    }
     case 'acttype': ui.actType = d.v; ui.actPeriod = null; return go();
     case 'dectab': ui.decTab = d.v; return go();
     case 'tm-refresh': await tmTick(); toast('Tasks refreshed.'); return render();
@@ -6689,8 +6789,9 @@ document.addEventListener('click', async e => {
     // Actuals
     case 'flush': { const ok = await Store.flush(); toast(ok ? 'All changes saved.' : `Still not saved. ${/Failed to fetch|NetworkError|Load failed/i.test(Store.error) || !Store.error ? 'No connection to the database' : 'Supabase answered: ' + Store.error.replace(/^Not saved: /, '').slice(0, 300)}. They are kept on this computer and will be sent again.`, 15000); return go(); }
     case 'act-submit': {
-      { const p = d.key.split(':'), u = p[0] === 'act' ? unitById(p[1]) : null, mt = u ? regionActual(u.regionId, p[3]).meta[u.id] || {} : {}, miss = mt.missing || [];
-        if (!await askConfirm(`${miss.length ? `These lines are empty and will count as zero: ${miss.slice(0, 8).join(', ')}${miss.length > 8 ? ` and ${miss.length - 8} more` : ''}. ` : ''}Submit and lock this month? Only the operations head or the super admin can unlock it.`)) return; }
+      { const p = d.key.split(':'), u = p[0] === 'act' ? unitById(p[1]) : null, mt = u ? regionActual(u.regionId, p[3]).meta[u.id] || {} : {}, miss = mt.missing || [], st = u ? staffEntry(u, p[3]) : [], todo = st.filter(x => x.todo), zero = st.filter(x => x.zero);
+        if (todo.length) { toast(`Not submitted. Confirm or type these staff lines first: ${todo.map(x => x.label).join(', ')}.`, 8000); const h = $('#staff-entry'); if (h) h.scrollIntoView({ block: 'center' }); return; }
+        if (!await askConfirm(`${miss.length ? `These lines are empty and will count as zero: ${miss.slice(0, 8).join(', ')}${miss.length > 8 ? ` and ${miss.length - 8} more` : ''}. ` : ''}${zero.length ? `These show a salary but 0 people at the month end: ${zero.map(x => x.label).join(', ')}. Is that right? ` : ''}Submit and lock this month? Only the operations head or the super admin can unlock it.`)) return; }
       await updRec(d.key, r => { r.v = r.v || {}; r.submitted = true; r.submittedAt = todayStr(); r.submittedBy = Store.session ? Store.session.user : ''; }, { v: {} }); toast('Month submitted and locked.'); return go();
     }
     case 'act-unlock': if (!await needApprove('Unlocking a submitted month needs the operations head password or the director PIN.')) return; await updRec(d.key, r => { r.submitted = false; }); toast('Month unlocked.'); return go();
