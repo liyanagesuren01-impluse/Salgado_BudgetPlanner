@@ -3144,13 +3144,11 @@ const SI_ROWS = [
   [['np'], 'ශුද්ධ ලාභය', 'total'],
   [['capex'], 'ප්‍රාග්ධන වියදම් (උපකරණ ආදිය)', '', true],
   [['pac'], 'ප්‍රාග්ධන වියදම් පසු ලාභය', 'total']];
-// The copies managers get: regional costs are joined with the branch overheads, because in older budgets they include the regional manager's salary.
-const SI_MGR = SI_ROWS.filter(r => r[0][0] !== 'back').map(r => r[0][0] === 'ohbm' ? [['ohbm', 'back'], 'ශාඛා සහ ප්‍රාදේශීය පොදු වියදම් (කුලිය, විදුලිය, කළමනාකරුවන් ආදිය)'] : r);
 function siTiming(due) { if (!due) return SI.open; const d = Math.round((new Date(todayStr() + 'T00:00:00') - new Date(due + 'T00:00:00')) / 864e5); return d > 0 ? SI.late(d) : SI.open; }
 function siBudgetDoc(s, ms, kindOf, b, opt = {}) {
   const Ls = ms.map(m => scopeL(s, m, kindOf(m))), T = sumL(Ls.filter(Boolean)), cols = [...Ls, ...(ms.length > 1 ? [T] : [])];
   const v = (L, ks) => L ? sum(ks.map(k => getV(L, k) || 0)) : null;
-  const rows = SI_MGR.filter(([ks, , , opt]) => !opt || cols.some(L => L && Math.abs(v(L, ks)) >= 0.5));
+  const rows = SI_ROWS.filter(([ks, , , opt]) => !opt || cols.some(L => L && Math.abs(v(L, ks)) >= 0.5));
   const cell = x => `<td${x < 0 ? ' class="neg"' : ''}>${x == null ? '—' : full(x)}</td>`;
   const pre = (t, k) => t === 'total' ? (k === 'sales' ? '' : '= ') : t === 'inc' ? '(+) ' : '(−) ';
   const table = `<table class="zebra sitab"><thead><tr><th class="l">${SI.line}</th>${ms.map(m => `<th>${monthLabel(m)}</th>`).join('')}${ms.length > 1 ? `<th>${SI.total}</th>` : ''}</tr></thead><tbody>
@@ -3175,7 +3173,7 @@ function siVarDoc(s, b) {
   const only = m => s.kind === 'unit' ? undefined : reportedSet(s, m); // a region: the budget of the same branches that have finished their actuals
   const table = (label, mm) => {
     const B = sumL(mm.map(m => likeL(s, m, kindOf(m), only(m))).filter(Boolean)), A = sumL(mm.map(m => scopeL(s, m, 'actual')).filter(Boolean));
-    const rows = SI_MGR.filter(([ks, , , opt]) => !opt || Math.abs(v(B, ks)) >= 0.5 || Math.abs(v(A, ks)) >= 0.5);
+    const rows = SI_ROWS.filter(([ks, , , opt]) => !opt || Math.abs(v(B, ks)) >= 0.5 || Math.abs(v(A, ks)) >= 0.5);
     const pre = (t, k) => t === 'total' ? (k === 'sales' ? '' : '= ') : t === 'inc' ? '(+) ' : '(−) ';
     return `<h2 class="sih2">${label}</h2><div class="tw"><table class="zebra sitab"><thead><tr><th class="l">${SI.line}</th><th>${SIV.bud}</th><th>${SIV.act}</th><th>${SIV.diff}</th><th>${SIV.pct}</th></tr></thead><tbody>
       ${rows.map(([ks, lab, t]) => { const x = v(B, ks), y = v(A, ks), d = Math.abs(y - x) < 0.5 ? 0 : y - x, up = t === 'total' || t === 'inc', cls = Math.abs(d) < 0.5 ? '' : (d > 0) === up ? 'good' : 'bad';
