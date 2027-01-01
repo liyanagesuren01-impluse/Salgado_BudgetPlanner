@@ -2440,7 +2440,7 @@ function changesCard(sc, ym) {
 }
 // The box that opens when a change is ticked: everything filled in, change anything, then Create.
 async function chgTaskBox(x) {
-  const bp = ((await bpLoad()) || []).filter(p => p.active && (p.kind === 'rm' ? p.region_id === (x.region ? x.uid : (unitById(x.uid) || {}).regionId) : !x.region && (p.unit_id === x.uid || (p.more_units || []).includes(x.uid))));
+  const bp = ((await bpLoad()) || []).filter(p => p.active && (p.kind === 'rm' ? [p.region_id, ...(p.more_regions || [])].includes(x.region ? x.uid : (unitById(x.uid) || {}).regionId) || (!x.region && (p.more_units || []).includes(x.uid)) : !x.region && (p.unit_id === x.uid || (p.more_units || []).includes(x.uid))));
   return new Promise(resolve => {
     const today = todayStr(), first = x.ym + '-01', due = first >= today ? first : new Date(Date.parse(today + 'T00:00:00Z') + 7 * 864e5).toISOString().slice(0, 10);
     const title = `${x.where} · ${monthLabel(x.ym)}: ${x.label} ${x.kind === 'chg' ? chgVal(x, x.to) : `${chgVal(x, x.from)} → ${chgVal(x, x.to)}`}`;
@@ -3205,7 +3205,7 @@ async function mgrPublish() {
   if (!isApprover()) return noRight('publish to managers');
   let last = null; try { const r = await Store.api('/rest/v1/rpc/mgr_status', { method: 'POST', body: '{}' }); last = ((await r.json()) || [])[0]; } catch (e) { return toast('Publishing needs the version 5 database update (task-manager-setup.sql).'); }
   const B = mgrBuildPages();
-  if (!await askConfirm(`Publish the Sinhala budget (${B.budget}) and budget-vs-actual pages to the managers? ${B.units} branch pages and ${B.regions} region pages; each manager sees only their own branch or region. This replaces what was published ${last && last.published_at ? 'on ' + fmtDate(String(last.published_at).slice(0, 10)) : 'before'}.`)) return;
+  if (!await askConfirm(`Publish the Sinhala budget (${B.budget}) and budget-vs-actual pages to the managers? ${B.units} branch pages and ${B.regions} region pages; each manager sees only the branches and regions they look after. This replaces what was published ${last && last.published_at ? 'on ' + fmtDate(String(last.published_at).slice(0, 10)) : 'before'}.`)) return;
   try { const r = await Store.api('/rest/v1/rpc/mgr_publish', { method: 'POST', body: JSON.stringify({ items: B.pages }) }); const n = await r.json(); toast(`Published: ${n} pages. Managers see them when they next open their page.`); }
   catch (e) { toast('Could not publish: ' + cpErr(e)); }
 }
@@ -7307,9 +7307,9 @@ function appBuild() {
 // The app's scoreboard: one row per branch, region and the group. What is entered, sales so far, the last finished month against its
 // budget, cost ratios, and prices out of line. The app adds the colours, the days late and the tasks.
 // Why profit before tax differs from budget, in rupees: lower sales at the budgeted margin, costs that move with sales at their
-// extra % of sales, fixed costs at their extra rupees. The parts add up to the whole gap.
+// extra % of sales, fixed costs at their extra rupees. Regional costs are inside overheads: on their own they could show the regional manager's salary. The parts add up to the whole gap.
 const SCORE_VAR = [['cos', L => L.rm + L.tr], ['sscl', L => L.sscl || 0], ['wastage', L => L.wastage], ['gaspack', L => L.gaspack]];
-const SCORE_FIX = [['branchExp', L => L.branchExp], ['prod', L => L.prod], ['ss', L => L.ss], ['inc', L => L.inc || 0], ['oh', L => L.oh + L.bm], ['xo', L => L.xo || 0], ['back', L => L.back], ['fin', L => L.fin || 0]];
+const SCORE_FIX = [['branchExp', L => L.branchExp], ['prod', L => L.prod], ['ss', L => L.ss], ['inc', L => L.inc || 0], ['oh', L => L.oh + L.bm + L.back], ['xo', L => L.xo || 0], ['fin', L => L.fin || 0]];
 function scoreGap(A, B) {
   const ra = getV(A, 'rev'), rb = getV(B, 'rev'); if (!ra || !rb) return [];
   return [['sales', (ra - rb) * (1 - sum(SCORE_VAR.map(([, f]) => f(B))) / rb)], ...SCORE_VAR.map(([k, f]) => [k, -(f(A) / ra - f(B) / rb) * ra]), ...SCORE_FIX.map(([k, f]) => [k, -(f(A) - f(B))])].map(([k, v]) => [k, Math.round(v)]);

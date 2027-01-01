@@ -39,8 +39,8 @@ iframe.page { width: 100%; height: 78vh; border: 0; background: #fff; }
 'use strict';
 // =====================================================================
 // SB Planner · page for branch managers and regional managers (same login and database as the Budget Planner).
-// They see only their own tasks (and report them done), and the Sinhala budget and budget-vs-actual pages
-// the operations head publishes for their branch (regional managers: their region). The database checks every rule.
+// They see their own tasks, those of people who work under them and, for a regional manager, of the whole area (and report them done).
+// Managers also see the Sinhala budget and budget-vs-actual pages the operations head publishes for the branches and regions they look after. The database checks every rule.
 // =====================================================================
 const CONF = window.SALGADO_CONFIG || {};
 const URL0 = String(CONF.url || 'https://fsvdtgzkzjngykdetwah.supabase.co').trim().replace(/\/+$/, '');
@@ -100,7 +100,7 @@ async function uploadTo(tid, f) {
 }
 
 // ---------- State ----------
-const S = { me: null, tasks: [], pages: [], view: 'tasks', loaded: false, err: null };
+const S = { me: null, tasks: [], pages: [], view: 'tasks', page: 0, loaded: false, err: null };
 const KIND = { bm: 'ශාඛා කළමනාකරු · Branch manager', rm: 'කලාප කළමනාකරු · Regional manager', chef: 'Chef / Head baker', bacc: 'Branch accountant', bsup: 'Branch supervisor' };
 const seesPages = () => ['bm', 'rm'].includes(S.me.kind); // the others have tasks only; the database sends them no pages either
 async function load(quiet) {
@@ -129,29 +129,31 @@ function render() {
     return;
   }
   const open = S.tasks.filter(t => t.status !== 'completed');
-  const tabs = [['tasks', `මගේ වැඩ · My tasks${open.length ? ` (${open.length})` : ''}`], ['bud', 'අයවැය · Budget'], ['var', 'අයවැය සහ සත්‍ය · Budget vs actual']].filter(x => x[0] === 'tasks' || seesPages());
+  const tabs = [['tasks', `${open.some(t => t.mine === false) ? 'වැඩ · Tasks' : 'මගේ වැඩ · My tasks'}${open.length ? ` (${open.length})` : ''}`], ['bud', 'අයවැය · Budget'], ['var', 'අයවැය සහ සත්‍ය · Budget vs actual']].filter(x => x[0] === 'tasks' || seesPages());
   app.innerHTML = `<header class="top"><div class="bar"><h1>SB Planner</h1><div class="who"><span>${esc(S.me.name)} · ${KIND[S.me.kind] || ''}${S.me.place ? ' · ' + esc(S.me.place) : ''}</span><button class="btn sm" data-act="reload" title="Refresh">↻</button><button class="btn sm" data-act="signout">Sign out</button></div></div>
     <nav class="tabs">${tabs.map(([k, l]) => `<button class="${S.view === k ? 'on' : ''}" data-act="view" data-v="${k}">${l}</button>`).join('')}</nav></header>
     <main>${S.view === 'tasks' ? tasksHtml() : pageHtml(S.view)}</main>`;
 }
 function tasksHtml() {
-  const open = S.tasks.filter(t => t.status !== 'completed'), done = S.tasks.filter(t => t.status === 'completed');
+  const open = S.tasks.filter(t => t.status !== 'completed'), own = open.filter(t => t.mine !== false), team = open.filter(t => t.mine === false), done = S.tasks.filter(t => t.status === 'completed');
   const card = t => `<div class="task ${cls(t)}"><div class="t">${esc(t.title_si || t.title)}${t.priority === 'high' ? ' <span class="pill red">HIGH</span>' : ''}</div>${t.title_si ? `<div class="note">${esc(t.title)}</div>` : ''}
     ${t.description ? `<div class="note" style="white-space:pre-line;margin-top:4px">${esc(t.description)}</div>` : ''}
-    <div class="meta"><span>${esc(dueText(t))}</span>${t.files ? `<span>📎 ${t.files}</span>` : ''}${t.proof_needed && !t.files && t.status !== 'completed' ? '<span class="pill amber">📷 ඡායාරූපයක් අවශ්‍යයි · Photo needed</span>' : ''}${t.parent_title ? `<span>↳ ${esc(t.parent_title)}</span>` : ''}<span>${esc(t.branch_name || '')}</span><span>පවරුවේ · From ${esc(t.assigned_by || '')}</span></div>
+    <div class="meta"><span>${esc(dueText(t))}</span>${t.files ? `<span>📎 ${t.files}</span>` : ''}${t.proof_needed && !t.files && t.status !== 'completed' ? '<span class="pill amber">📷 ඡායාරූපයක් අවශ්‍යයි · Photo needed</span>' : ''}${t.parent_title ? `<span>↳ ${esc(t.parent_title)}</span>` : ''}<span>${esc(t.branch_name || '')}</span>${t.mine === false ? `<span class="pill">👤 ${esc(t.person || 'තවම කෙනෙක් නැත · Nobody named yet')}</span>` : ''}<span>පවරුවේ · From ${esc(t.assigned_by || '')}</span></div>
     ${t.last_remark && !t.reported_at && t.status !== 'completed' ? `<div class="back">💬 ${esc(t.last_remark)}</div>` : ''}
-    ${t.status === 'completed' ? '' : t.reported_at ? `<div style="margin-top:8px"><span class="pill purple">📩 කළා ලෙස දැනුම් දුන්නා · Reported done ${fmt(t.reported_at)}</span> <span class="note">මෙහෙයුම් ප්‍රධානියා තහවුරු කරයි · The operations head will confirm.</span> <button class="btn sm" data-act="undo" data-id="${t.id}">Undo</button></div>`
+    ${t.status === 'completed' ? '' : t.reported_at ? `<div style="margin-top:8px"><span class="pill purple">📩 කළා ලෙස දැනුම් දුන්නා · Reported done ${fmt(t.reported_at)}${t.reported_name ? ' · ' + esc(t.reported_name) : ''}</span> <span class="note">මෙහෙයුම් ප්‍රධානියා තහවුරු කරයි · The operations head will confirm.</span> <button class="btn sm" data-act="undo" data-id="${t.id}">Undo</button></div>`
       : `<div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap"><label class="tick"><input type="checkbox" data-act="done" data-id="${t.id}"> කළා · Done</label><button class="btn sm" data-act="attach" data-id="${t.id}" style="margin-top:8px">📎 ඡායාරූපය / ලේඛනය · Add photo</button></div>`}</div>`;
   return `<div class="card"><h2>මගේ වැඩ · My tasks</h2><p class="note">වැඩය අවසන් වූ විට සලකුණු කරන්න. මෙහෙයුම් ප්‍රධානියා එය තහවුරු කරයි. · Tick a task when it is done; the operations head confirms it.</p>
-    ${open.length ? open.map(card).join('') : '<p class="note">කළ යුතු වැඩ නැත · No open tasks.</p>'}</div>
+    ${own.length ? own.map(card).join('') : '<p class="note">කළ යුතු වැඩ නැත · No open tasks.</p>'}</div>
+    ${team.length ? `<div class="card"><h2>${S.me.kind === 'rm' ? 'මගේ කලාපයේ වැඩ · Tasks in my area' : 'මගේ කණ්ඩායමේ වැඩ · My team\'s tasks'} (${team.length})</h2><p class="note">මේ වැඩ ඔබටත් කර සලකුණු කළ හැක. · You can do these yourself too; the record shows who did them.</p>${team.map(card).join('')}</div>` : ''}
     ${done.length ? `<div class="card"><h2>තහවුරු කළ වැඩ · Confirmed (last 30 days)</h2>${done.map(card).join('')}</div>` : ''}`;
 }
 function pageHtml(kind) {
-  const p = S.pages.find(x => x.kind === kind);
+  const L = S.pages.filter(x => x.kind === kind), p = L[S.page] || L[0]; // own branch or region first, then the others they look after
   if (!p) return '<div class="card"><p>තවම ප්‍රකාශ කර නැත · Not published yet.</p><p class="note">The operations head publishes these pages from the Budget planner.</p></div>';
   const css = "body{font-family:'Noto Sans Sinhala','Iskoola Pota','Nirmala UI',system-ui,sans-serif;color:#16201d;margin:12px;font-size:14px}h1{font-size:18px;margin:0 0 2px}.meta{color:#5b6662;font-size:12px;margin-bottom:8px}h2,.sih2{font-size:15px;margin:14px 0 6px}table{border-collapse:collapse;width:100%;margin-bottom:10px}td,th{border-bottom:1px solid #d6dad3;padding:4px 6px;text-align:right;white-space:nowrap}th{background:#eceee9;font-weight:600}td.l,th.l{text-align:left;white-space:normal}tr.total td{font-weight:700;background:#f7f7f2}.neg{color:#c0362f}.good{color:#0a7a3a;font-weight:600}.bad{color:#c0362f;font-weight:600}.note{color:#5b6662;font-size:12px}.pdoc{margin-bottom:26px;padding-bottom:10px;border-bottom:2px solid #d6dad3}.tw{overflow-x:auto}";
   const doc = `<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+Sinhala:wght@400;600;700&display=swap"><style>${css}</style>${p.html}`;
-  return `<div class="card"><iframe class="page" sandbox="allow-same-origin allow-modals" srcdoc="${esc(doc)}" title="${esc(p.title || '')}"></iframe><p class="note">ප්‍රකාශ කළේ · Published ${fmt(p.published_at)}. <button class="btn sm" data-act="print">Print</button></p></div>`;
+  const pick = L.length > 1 ? `<label class="note">ශාඛාව / කලාපය · Branch or region <select class="txt" data-ch="page" style="margin:4px 0 10px">${L.map((x, i) => `<option value="${i}"${x === p ? ' selected' : ''}>${esc(x.title || '')}</option>`).join('')}</select></label>` : '';
+  return `<div class="card">${pick}<iframe class="page" sandbox="allow-same-origin allow-modals" srcdoc="${esc(doc)}" title="${esc(p.title || '')}"></iframe><p class="note">ප්‍රකාශ කළේ · Published ${fmt(p.published_at)}. <button class="btn sm" data-act="print">Print</button></p></div>`;
 }
 function loginHtml() {
   return `<div class="login"><div class="card"><h1>SB Planner</h1><p class="note">ශාඛා / කලාප කළමනාකරුවන් සඳහා · For branch people. Use the login name and password from the operations head.</p>
@@ -174,7 +176,7 @@ document.addEventListener('click', async e => {
   switch (d.act) {
     case 'view': S.view = d.v; window.scrollTo(0, 0); return render();
     case 'reload': S.err = null; return load();
-    case 'signout': Auth.set(null); Object.assign(S, { me: null, tasks: [], pages: [], loaded: false, view: 'tasks' }); return render();
+    case 'signout': Auth.set(null); Object.assign(S, { me: null, tasks: [], pages: [], loaded: false, view: 'tasks', page: 0 }); return render();
     case 'print': { const f = document.querySelector('iframe.page'); if (f && f.contentWindow) f.contentWindow.print(); return; }
     case 'forgot': { const u = ($('#lg-user') || {}).value || ''; if (!u.trim()) return toast('Type your login name first · පිවිසුම් නම ලියන්න.', true);
       try { await fetch(`${URL0}/rest/v1/rpc/tm_pw_request`, { method: 'POST', headers: { apikey: KEY0, 'Content-Type': 'application/json' }, body: JSON.stringify({ p_login: u.includes('@') ? u.trim().toLowerCase() : `${u.trim().toLowerCase()}@${LOGIN_DOMAIN}` }) }); } catch (x) { /* nothing to add */ }
@@ -195,6 +197,7 @@ document.addEventListener('click', async e => {
     case 'undo': { try { await rpc('tm_report_done', { id: d.id, note: null, undo: true }); } catch (x) { toast(x.message, true); } return load(true); }
   }
 });
+document.addEventListener('change', e => { if (e.target.dataset.ch === 'page') { S.page = +e.target.value; render(); } });
 document.addEventListener('submit', async e => {
   if (e.target.id !== 'login-form') return; e.preventDefault();
   const err = $('#lg-err'); err.textContent = '';
