@@ -7510,7 +7510,14 @@ async function startRemote() {
 // themselves. Only these totals leave the planner; the database decides which login sees which of them.
 // =====================================================================
 const AppLink = { t: null, last: '', off: false, busy: false, at: '' };
-const appLines = L => { const o = { sales: L.sales + (L.osales || 0), sscl: L.sscl || 0, cos: L.rm + L.tr, gp: L.gp, direct: L.wastage + L.gaspack + L.branchExp, gc: L.gc, staff: L.prod + L.ss + (L.inc || 0), oh: L.oh + L.bm + (L.xo || 0) + L.back + (L.fin || 0), tax: L.tax, np: L.np }; for (const k in o) o[k] = Math.round(o[k]); return o; };
+const appLines = L => { const o = { sales: L.sales + (L.osales || 0), sscl: L.sscl || 0, cos: L.rm + L.tr, gp: L.gp, direct: L.wastage + L.gaspack + L.branchExp, wastage: L.wastage, gaspack: L.gaspack, gc: L.gc, staff: L.prod + L.ss + (L.inc || 0), oh: L.oh + L.bm + (L.xo || 0) + L.back + (L.fin || 0), tax: L.tax, np: L.np }; for (const k in o) o[k] = Math.round(o[k]); return o; };
+// A branch's staff groups, under the names the app shows: [key, name, budget ratio, actual ratio]. The staff ratios and the sales sent with them both use this, so the names always match.
+function appStaff(u, B, A) {
+  const seen = {}, ks = [...new Set([...Object.keys((B || {}).prodS || {}), ...Object.keys((A || {}).prodS || {})].filter(k => ((B || {}).prodS || {})[k] || ((A || {}).prodS || {})[k])), 'ss'];
+  return ks.map(k => [k, seName(u, k), seRatio(B, k), seRatio(A, k)]).filter(([, , b, a]) => b != null || a != null).map(([k, n, b, a]) => { seen[n] = (seen[n] || 0) + 1; return [k, seen[n] > 1 ? `${n} ${seen[n]}` : n, b, a]; });
+}
+// The actual sales each staff ratio is measured on. Sent only inside the branch's own actual figures, never with the staff ratios, which HR also reads.
+const appStaffSales = (u, B, A) => Object.fromEntries(appStaff(u, B, A).filter(([, , , a]) => a != null).map(([k, n]) => [n, Math.round(k === 'ss' ? A.sales : A.secSales[k])]));
 // Finished months only: the figures the app compares with budget.
 const appDone = (u, m) => { const x = openIn(u, m) && regionActual(u.regionId, m).meta[u.id]; return !!x && x.src === 'month' && !x.incomplete; };
 // The budget the app's finished branches are compared with, and the outlets it was changed for (see likeUnit). Weekly figures do not count as finished.
@@ -7519,24 +7526,25 @@ function appBudgetL(scope, m, set) {
   return { L: X.length ? sumScope(X.map(([u, x]) => [u, x.L])) : null, out: [...new Set(X.flatMap(([, x]) => x.late))] };
 }
 function appBuild() {
-  const c = CFG(), now = thisYm(), ms = monthRange(ymAdd(now, -3), 8), us = c.units.filter(u => !u.closes || u.closes > ymAdd(now, -3)), P = { units: [], fig: [], eff: [], week: [], rm: [] }, r2 = v => v == null || !isFinite(v) ? null : Math.round(v * 10000) / 100;
+  const c = CFG(), now = thisYm(), back = ymAdd(now, -3), from = back < OV_FROM ? back : OV_FROM, ms = []; for (let m = from; m <= ymAdd(now, 4); m = ymAdd(m, 1)) ms.push(m); // every month since the actuals began, for the app's graphs
+  const us = c.units.filter(u => !u.closes || u.closes > ymAdd(now, -3)), P = { units: [], fig: [], eff: [], week: [], rm: [] }, r2 = v => v == null || !isFinite(v) ? null : Math.round(v * 10000) / 100;
   us.forEach((u, i) => P.units.push({ id: u.id, name: u.name, region_id: u.regionId, region_name: (regionById(u.regionId) || {}).name || '', opens: u.opens && u.opens > now ? u.opens : null, sort: i }));
   const scopes = [[{ kind: 'group' }, 'g', null], ...c.regions.map(g => [{ kind: 'region', id: g.id }, 'r:' + g.id, g.id]), ...us.map(u => [{ kind: 'unit', id: u.id }, 'u:' + u.id, u.regionId])];
   for (const m of ms) {
-    const plan = inBudget(m) || months().includes(m), done = new Set(us.filter(u => appDone(u, m)).map(u => u.id));
+    const plan = inBudget(m) || months().includes(m), done = new Set(c.units.filter(u => appDone(u, m)).map(u => u.id)); // also branches closed since: they still count in that month's totals
     for (const [s, scope, region_id] of scopes) {
       const B = plan ? scopeL(s, m, 'bp') : null; if (B && B.sales) P.fig.push({ scope, region_id, ym: m, kind: 'bud', lines: { ...appLines(B), own: Math.round(B.sales), ...(inBudget(m) ? {} : { plan: 1 }) } });
       const open = scopeUnits(s).filter(u => openIn(u, m)), got = open.filter(u => done.has(u.id)); if (!got.length || m > now) continue;
       const set = new Set(got.map(u => u.id)), A = scopeL(s, m, 'actual', set), { L: K, out: lo } = plan ? appBudgetL(s, m, set) : { L: null, out: [] }; if (!A || !A.sales) continue;
       const miss = open.filter(u => !set.has(u.id)).map(u => u.name); // left out, and left out of the budget it is compared with
-      P.fig.push({ scope, region_id, ym: m, kind: 'act', lines: { ...appLines(A), ...(K && K.sales ? { bl: appLines(K) } : {}), ...(miss.length ? { miss } : {}), ...(K && K.sales && lo.length ? { lo } : {}), ...(got.some(u => !isRestRegion(u.regionId) && regionActual(u.regionId, m).regPlanned) ? { est: 1 } : {}) } });
+      const un = s.kind === 'unit' ? unitById(s.id) : null, se = un && un.type !== 'franchise' ? appStaffSales(un, plan ? unitL(un, m, 'bp') : null, unitL(un, m, 'actual')) : null;
+      P.fig.push({ scope, region_id, ym: m, kind: 'act', lines: { ...appLines(A), ...(se ? { se } : {}), ...(K && K.sales ? { bl: appLines(K) } : {}), ...(miss.length ? { miss } : {}), ...(K && K.sales && lo.length ? { lo } : {}), ...(got.some(u => !isRestRegion(u.regionId) && regionActual(u.regionId, m).regPlanned) ? { est: 1 } : {}) } });
     }
   }
   for (const m of [-2, -1, 0].map(n => ymAdd(now, n))) for (const u of us) {
     if (!openIn(u, m) || u.type === 'franchise') continue;
-    const B = inBudget(m) || months().includes(m) ? unitL(u, m, 'bp') : null, mt = regionActual(u.regionId, m).meta[u.id], A = mt && mt.src === 'month' && !mt.incomplete ? unitL(u, m, 'actual') : null, seen = {};
-    const ks = [...new Set([...Object.keys((B || {}).prodS || {}), ...Object.keys((A || {}).prodS || {})].filter(k => ((B || {}).prodS || {})[k] || ((A || {}).prodS || {})[k])), 'ss'];
-    for (const k of ks) { const b = seRatio(B, k), a = seRatio(A, k), n = seName(u, k); if (b == null && a == null) continue; seen[n] = (seen[n] || 0) + 1; P.eff.push({ unit_id: u.id, region_id: u.regionId, ym: m, staff: seen[n] > 1 ? `${n} ${seen[n]}` : n, bench: r2(seBench(u, k)), bud: r2(b), act: r2(a) }); }
+    const B = inBudget(m) || months().includes(m) ? unitL(u, m, 'bp') : null, mt = regionActual(u.regionId, m).meta[u.id], A = mt && mt.src === 'month' && !mt.incomplete ? unitL(u, m, 'actual') : null;
+    for (const [k, staff, b, a] of appStaff(u, B, A)) P.eff.push({ unit_id: u.id, region_id: u.regionId, ym: m, staff, bench: r2(seBench(u, k)), bud: r2(b), act: r2(a) });
   }
   for (const m of [ymAdd(now, -1), now]) for (const u of us) for (const key of Store.keys(`act:${u.id}:w:`)) { // a week across two months is split by its days
     const ws = key.slice(-10), d = Array.from({ length: 7 }, (_, i) => addDays(ws, i)).filter(x => x.slice(0, 7) === m), v = ((Store.get(key) || {}).v || {}).sales || {}, S = sum(Object.values(v).map(num));
