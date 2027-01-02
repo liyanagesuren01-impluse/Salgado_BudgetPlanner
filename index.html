@@ -230,6 +230,7 @@ tr.sel > td { box-shadow: inset 0 0 0 9999px rgba(46,125,50,.08); }
 .hb-l { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .hb-v { text-align: right; font-weight: 600; }
 .hb-b { display: flex; height: 16px; background: var(--surface-2); border-radius: 4px; overflow: hidden; }
 .hb-b span { display: block; height: 100%; background: var(--s1); } .hb-b span.s { background: var(--s2); } .hb-b span.g { background: var(--good); }
+table.ovmiss td { white-space: normal; vertical-align: top; text-align: left; font-size: 13px; } table.ovmiss th { text-align: left; } table.ovmiss td:first-child { white-space: nowrap; }
 table.heat td { font-weight: 600; } table.heat th { white-space: normal; vertical-align: bottom; } table.heat th, table.heat td { padding-left: 6px; padding-right: 6px; }
 .grid2 .tw th { white-space: normal; vertical-align: bottom; } .grid2 .tw th, .grid2 .tw td { padding-left: 5px; padding-right: 5px; } .hm-g { background: var(--good-soft); color: var(--good); } .hm-a { background: var(--warn-soft); color: var(--warn); } .hm-r { background: var(--bad-soft); color: var(--bad); } .hm-n { color: var(--muted); background: var(--surface-2); }
 .cols { display: flex; gap: 10px; align-items: flex-end; overflow-x: auto; padding-top: 8px; }
@@ -6261,11 +6262,11 @@ function ovCols({ ms, series, fmt = money, h = 250 }) {
   const ticks = [...new Set([S.min, 0, (S.max + Math.max(0, S.min)) / 2, S.max])], halo = 'paint-order="stroke" stroke="#fff" stroke-width="3" stroke-linejoin="round"';
   const col = (s, i, x) => { const v = s.vals[i]; if (!ok(v)) return ''; return `<rect x="${x}" y="${Math.min(y(v), y(0))}" width="${bw - 2}" height="${Math.max(1, Math.abs(y(0) - y(v)))}" rx="2" fill="${s.color}"><title>${monthLabel(ms[i])} · ${esc(s.name)}: ${fmt(v)}</title></rect>`; };
   const lab = (s, i, x) => { const v = s.vals[i]; return !few || !ok(v) ? '' : `<text x="${x + bw / 2 - 1}" y="${(k => { let t = v >= 0 ? y(v) - 5 : y(v) + 12; if (ok(k) && y(k) > t - 12 && y(k) < t + 4) t = v >= 0 ? y(k) - 5 : y(k) + 13; return t; })(K && K.vals[i])}" font-size="10" text-anchor="middle" fill="var(--ink)" ${halo}>${fmt(v)}</text>`; };
-  const mark = (i, c) => { const v = K && K.vals[i]; return !ok(v) ? '' : `<line x1="${c - bw - 4}" x2="${c + bw + 4}" y1="${y(v)}" y2="${y(v)}" stroke="#fff" stroke-width="5"/><line x1="${c - bw - 4}" x2="${c + bw + 4}" y1="${y(v)}" y2="${y(v)}" stroke="${K.color}" stroke-width="3"><title>${monthLabel(ms[i])} · Benchmark: ${fmt(v)}</title></line>`; };
+  const mark = (i, c) => { const v = K && K.vals[i]; return !ok(v) ? '' : `<line x1="${c - bw - 4}" x2="${c + bw + 4}" y1="${y(v)}" y2="${y(v)}" stroke="#fff" stroke-width="5"/><line x1="${c - bw - 4}" x2="${c + bw + 4}" y1="${y(v)}" y2="${y(v)}" stroke="${K.color}" stroke-width="3"><title>${monthLabel(ms[i])} · ${esc(K.name)}: ${fmt(v)}</title></line>`; };
   return `<div class="chart"><svg viewBox="0 0 ${OV_W} ${h}" role="img" aria-label="${esc(series.filter(Boolean).map(s => s.name).join(', '))}">
     ${ticks.map(t => `<line x1="${P.l}" x2="${OV_W - P.r}" y1="${y(t)}" y2="${y(t)}" stroke="${t === 0 ? '#333' : 'var(--line)'}"/><text x="${P.l - 6}" y="${y(t) + 4}" font-size="11" text-anchor="end" fill="var(--muted)">${fmt(t)}</text>`).join('')}
     ${ms.map((m, i) => { const c = P.l + cw * i + cw / 2; return col(A, i, c - bw) + col(B, i, c + 1) + mark(i, c) + lab(A, i, c - bw) + lab(B, i, c + 1) + `<text x="${c}" y="${h - 8}" font-size="11" text-anchor="middle" fill="var(--dbrown)" font-weight="600">${monthLabel(m)}</text>`; }).join('')}</svg>
-    <div class="legend">${[A, B].map(s => `<span><i style="background:${s.color}"></i>${esc(s.name)}</span>`).join('')}${K && K.vals.some(ok) ? `<span><i style="background:${K.color};height:4px;vertical-align:3px"></i>Benchmark${few && K.vals.filter(ok).length ? ` (${fmt(K.vals.filter(ok).pop())} in ${monthLabel(ms[K.vals.reduce((a, v, i) => ok(v) ? i : a, 0)])})` : ''}</span>` : ''}</div></div>`;
+    <div class="legend">${[A, B].map(s => `<span><i style="background:${s.color}"></i>${esc(s.name)}</span>`).join('')}${K && K.vals.some(ok) ? `<span><i style="background:${K.color};height:4px;vertical-align:3px"></i>${esc(K.name)}${few && K.vals.filter(ok).length ? ` (${fmt(K.vals.filter(ok).pop())} in ${monthLabel(ms[K.vals.reduce((a, v, i) => ok(v) ? i : a, 0)])})` : ''}</span>` : ''}</div></div>`;
 }
 // series: [{ name, vals, color, dash, dot }]; refs: [{ name, value, color, dash }]
 function ovLine({ ms, series, refs = [], fmt = money, h = 250, zero = true, zeroLine = false, note = '' }) {
@@ -6380,6 +6381,72 @@ function ovKpi(label, a, b, k, kind, sub = '') {
   const dTxt = d == null ? '' : isR ? `${spts(d)}` : `${d >= 0 ? '+' : '−'}${money(Math.abs(d))}`;
   return `<div class="ovk ${sev}"><div class="lab">${label}</div><div class="v">${f(a)}</div><div class="sub">${b != null ? `${ovState().ref === 'k' ? 'Benchmark' : bpLabel(ovState().mode === 'ytd' ? fyMonths(ui.ym).filter(m => m <= ui.ym) : [ui.ym])} ${f(b)} · <b>${dTxt}</b>` : 'no comparison'}</div>${sub ? `<div class="sub">${sub}</div>` : ''}</div>`;
 }
+// Missing entries: for each finished month (from November 2026, the last three), what each branch has still to enter.
+const ovDue = () => monthRange(OV_FROM, Math.max(0, monthDiff(OV_FROM, thisYm()))).slice(-3);
+function ovGap(u, m) { // null = not open; st: ok | none | part | week
+  if (!openIn(u, m)) return null;
+  const x = regionActual(u.regionId, m).meta[u.id]; if (!x || x.src === 'none') return unitL(u, m, 'bp') ? { st: 'none', miss: [] } : null; // no budget and nothing entered: not expected
+  const v = (actualUnit(u, m) || {}).v || {}, B = unitL(u, m, 'bp'), noS = x.submitted ? [] : u.cats.filter(c => B && B.salesC[c] > 0 && !isNum((v.sales || {})[c])).map(c => 'Sales · ' + catById(c).name);
+  const miss = [...noS, ...(x.missing || []).map(t => t.replace(/^RM · /, 'Raw material · '))];
+  return { st: x.src === 'weekly' ? 'week' : miss.length ? 'part' : 'ok', miss, sub: !!x.submitted, blank: x.blank || [] };
+}
+function ovMissing(id, units) {
+  const ms = ovDue(); if (!ms.length || !units.some(u => ms.some(m => openIn(u, m)))) return '';
+  const G = units.map(u => [u, ms.map(m => ovGap(u, m))]), one = units.length === 1, open = i => G.filter(([, g]) => g[i]).length, ok = i => G.filter(([, g]) => g[i] && g[i].st === 'ok').length, rows = G.filter(([, g]) => g.some(x => x && x.st !== 'ok'));
+  const cell = x => !x ? '<td class="hm-n">not open / no budget</td>' : x.st === 'ok' ? `<td class="hm-g">✓ Complete${x.sub ? '' : ', not submitted'}</td>` : x.st === 'none' ? '<td class="hm-r">Nothing entered</td>' : `<td class="hm-a">${x.st === 'week' ? 'Weekly figures only. ' : ''}${x.miss.length ? `Blank: ${x.miss.map(esc).join(', ')}` : 'The month itself is still to be entered'}</td>`;
+  const regs = [...new Set(units.filter(u => !isRest(u)).map(u => u.regionId))], noReg = ms.flatMap(m => regs.filter(id => !actualRegion(id, m) && G.some(([u, g]) => u.regionId === id && g[ms.indexOf(m)] && g[ms.indexOf(m)].st !== 'none')).map(id => `${regionById(id).name} (${monthLabel(m)})`));
+  return `<section id="${id}"><h2 class="ovsec o7">Missing entries</h2><div class="card"><p>${ms.map((m, i) => one ? '' : `<b>${monthLabel(m)}</b>: ${ok(i)} of ${open(i)} branches complete`).filter(Boolean).join(' · ')}</p>${!rows.length ? '<p>Everything is entered for the finished months. 👍</p>' : `<div class="tw"><table class="ovmiss"><thead><tr><th>Branch</th>${ms.map(m => `<th>${monthLabel(m)}</th>`).join('')}</tr></thead><tbody>${rows.map(([u, g]) => `<tr><td>${one ? esc(u.name) : `<button class="linkbtn" data-act="scope" data-kind="unit" data-id="${u.id}">${esc(u.name)}</button>`}</td>${g.map(cell).join('')}</tr>`).join('')}</tbody></table></div>`}
+    <p class="note">Finished months only${one ? '' : '; branches with nothing missing are not listed'}. A branch with a blank is left out of the actual totals until it is filled. If a cost is really nil, type 0.${noReg.length ? ` Regional costs not entered, so the budget is used: ${noReg.map(esc).join(', ')}.` : ''}</p></div></section>`;
+}
+// Break-even: the sales at which profit before tax is nil. Costs that move with sales: raw material, purchases, wastage, gas & packing, SSCL.
+// All the others (staff, overheads, branch expenses, regional and head office shares, finance cost) are taken as fixed rupees, as in the Monthly planner.
+function ovBe(L, n = 1) {
+  const R = rev(L); if (!L || R <= 0) return null;
+  const c = R - L.rm - L.tr - L.wastage - L.gaspack - (L.sscl || 0), fixed = c - L.pbt, be = c > 0 ? Math.max(0, R * fixed / c) : null;
+  return { sales: R / n, fixed: fixed / n, cm: c / R, be: be == null ? null : be / n, gap: be == null ? null : (R - be) / n, pct: be == null ? null : (R - be) / R };
+}
+// One branch's break-even for the period, a month on average: complete actuals, else the budget; a branch not open yet: its opening month's plan.
+function ovBeUnit(u, ms) {
+  const P = ovPeriod(u, ms); if (P.A) return { src: 'Actual', ...ovBe(P.A, P.got.length) };
+  const n = ms.filter(m => ovB(u, m)).length; if (P.B && n) return { src: bpLabel(ms), ...ovBe(P.B, n) };
+  const L = u.opens && u.opens > ms[ms.length - 1] ? ovB(u, u.opens) : null; return L ? { src: `${bpLabel([u.opens])} ${monthLabel(u.opens)}`, later: true, ...ovBe(L) } : null;
+}
+const BE_NOTE = 'Break-even = the sales at which profit before tax is nil. Costs that move with sales: raw material, purchases, wastage, gas & packing. All other costs (staff, overheads, branch expenses, regional and head office shares, finance cost) are taken as fixed rupees a month. Sales include goods sold to outlets.';
+function ovSafe(rows) { // bars: how far sales are above (+) or below (−) break-even, % of sales
+  const W = 600, L = 195, H = rows.length * 28 + 10, cap = .6, max = Math.max(.05, ...rows.map(r => Math.min(cap, Math.abs(r.pct)))), mid = L + (W - L - 20) / 2, sx = v => Math.max(-cap, Math.min(cap, v)) / max * (W - L - 150) / 2;
+  return `<div class="chart"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Sales above or below break-even">${rows.map((r, i) => { const y = 5 + i * 28, w = sx(r.pct), act = r.src === 'Actual';
+    return `<text x="${L - 8}" y="${y + 16}" font-size="12" text-anchor="end">${esc(r.name)}</text><rect x="${w >= 0 ? mid : mid + w}" y="${y + 4}" width="${Math.max(1, Math.abs(w))}" height="18" rx="2" fill="${r.pct >= 0 ? 'var(--good)' : 'var(--bad)'}"${act ? '' : ` fill-opacity=".35" stroke="${r.pct >= 0 ? 'var(--good)' : 'var(--bad)'}" stroke-dasharray="3 2"`}><title>${esc(r.name)} (${esc(r.src)}): sales Rs ${full(r.sales)}, break-even Rs ${full(r.be)}</title></rect><text x="${w >= 0 ? mid + w + 4 : mid + w - 4}" y="${y + 17}" font-size="11" font-weight="600" text-anchor="${w >= 0 ? 'start' : 'end'}">${r.pct >= 0 ? '+' : '−'}${pct(Math.abs(r.pct), 0)}</text>`; }).join('')}<line x1="${mid}" x2="${mid}" y1="0" y2="${H}" stroke="#333"/></svg>
+    <div class="legend"><span><i style="background:var(--good)"></i>Above break-even</span><span><i style="background:var(--bad)"></i>Below break-even</span><span>solid = actual, pale = budget</span></div></div>`;
+}
+function ovBeScope(units, ms, periodTxt) {
+  const R = units.map(u => ({ u, name: u.name, ...(ovBeUnit(u, ms) || {}) })).filter(r => r.sales), K = R.filter(r => r.be != null).sort((a, b) => a.pct - b.pct), bad = R.filter(r => r.be == null); if (!R.length) return '';
+  return `<section id="ovrb"><h2 class="ovsec o5">Break-even sales · ${periodTxt}</h2><div class="grid2"><div class="card"><h3>Sales above or below break-even</h3>${ovSafe(K)}<p class="note">How far sales could fall before the branch makes a loss (+), or how short they are (−), as % of sales. Weakest first.</p></div>
+    <div class="card"><h3>Sales needed, a month</h3><div class="tw"><table class="zebra"><thead><tr><th>Branch</th><th>Figures</th><th>Sales</th><th>Break-even</th><th>Above / below</th></tr></thead><tbody>${[...K, ...bad].map(r => `<tr><td><button class="linkbtn" data-act="scope" data-kind="unit" data-id="${r.u.id}">${esc(r.name)}</button></td><td>${esc(r.src)}</td><td>${money(r.sales)}</td><td>${r.be == null ? 'none' : money(r.be)}</td><td class="${r.be == null || r.gap < 0 ? 'incb' : 'incg'}">${r.be == null ? 'each sale loses money' : (r.gap >= 0 ? '+' : '') + money(r.gap)}</td></tr>`).join('')}</tbody></table></div><p class="note">${BE_NOTE}</p></div></div></section>`;
+}
+function ovBeBranch(u, fy, bl) {
+  const X = fy.map(m => { const A = ovA(u, m), B = ovB(u, m), L = A || B; return { m, A, B, src: A ? 'Actual' : bl, x: L ? ovBe(L) : null }; }).filter(r => r.x); if (!X.length) return '';
+  const at = m => X.find(r => r.m === m), dim = m => new Date(+m.slice(0, 4), +m.slice(5, 7), 0).getDate();
+  return `<section id="ovsb"><h2 class="ovsec o5">Break-even sales</h2><div class="grid2"><div class="card"><h3>Sales against break-even</h3>${ovCols({ ms: fy, series: [{ name: 'Actual sales', vals: fy.map(m => { const r = at(m); return r && r.A ? rev(r.A) : null; }), color: C_ACT }, { name: bl + ' sales', vals: fy.map(m => { const r = at(m); return r && r.B ? rev(r.B) : null; }), color: C_BUD }, { name: 'Break-even', vals: fy.map(m => (at(m) || { x: {} }).x.be ?? null), color: '#c0362f' }] })}</div>
+    <div class="card"><h3>Sales needed</h3><div class="tw"><table class="zebra"><thead><tr><th>Month</th><th>Figures</th><th>Sales</th><th>Break-even</th><th>Above / below</th><th>Needed a day</th></tr></thead><tbody>${X.map(({ m, src, x }) => `<tr><td>${monthLabel(m)}</td><td>${esc(src)}</td><td>${money(x.sales)}</td><td>${x.be == null ? 'none' : money(x.be)}</td><td class="${x.be == null || x.gap < 0 ? 'incb' : 'incg'}">${x.be == null ? 'each sale loses money' : `${x.gap >= 0 ? '+' : ''}${money(x.gap)}`}</td><td>${x.be == null ? '—' : money(x.be / dim(m))}</td></tr>`).join('')}</tbody></table></div><p class="note">${BE_NOTE}</p></div></div></section>`;
+}
+// Year-end forecast: actuals where complete, the budget for the other months. Goods for outlets that have not finished a month stay at budget.
+function ovFc(units, fy) {
+  const g = [L => L.sales, opOf], rows = units.map(u => {
+    const o = { u, got: 0, n: 0, b: [0, 0], f: [0, 0], d: [0, 0], by: fy.map(() => null) };
+    fy.forEach((m, i) => { const B = openIn(u, m) ? unitL(u, m, 'bp') : null, A = ovA(u, m); if (!B && !A) return; o.n++; const k = A ? (B ? likeUnit(u, m, 'bp').L : null) : null, row = g.map(h => [B ? h(B) : 0, A ? h(A) - (k ? h(k) : 0) : 0]);
+      if (A) o.got++; row.forEach(([b, d], j) => { o.b[j] += b; o.d[j] += d; o.f[j] += b + d; }); o.by[i] = { b: row[1][0], d: row[1][1], act: !!A }; });
+    o.t = o.f.map((v, j) => o.got ? v + o.d[j] / o.got * (o.n - o.got) : v); return o; }).filter(o => o.n);
+  const S = k => [0, 1].map(j => sum(rows.map(o => o[k][j])));
+  return { rows, b: S('b'), f: S('f'), t: S('t'), got: sum(rows.map(o => o.got)), n: sum(rows.map(o => o.n)) };
+}
+function ovForecast(id, units, fy, bl) {
+  const F = ovFc(units, fy); if (!F.n) return ''; const last = fy[fy.length - 1], one = units.length === 1, d = v => `<td class="${v < -0.5 ? 'incb' : v > 0.5 ? 'incg' : ''}">${v > 0.5 ? '+' : ''}${money(v)}</td>`;
+  const cum = f => { let t = 0; return fy.map((m, i) => { t += sum(F.rows.map(o => o.by[i] ? f(o.by[i], o) : 0)); return t; }); }, cl = bl.toLowerCase();
+  return `<section id="${id}"><h2 class="ovsec o1">Forecast to the year end · ${monthLabel(fy[0])} to ${monthLabel(last)}</h2>${F.got ? '' : `<p class="ovsrc b">No complete actuals yet, so the forecast is the ${cl}.</p>`}<div class="grid2"><div class="card"><h3>Operating profit, adding up month by month</h3>${ovLine({ ms: fy, series: [{ name: bl, vals: cum(x => x.b), color: C_BUD, dash: '7 5' }, { name: 'Forecast', vals: cum(x => x.b + x.d), color: C_ACT }, { name: 'If the gap so far continues', vals: cum((x, o) => x.b + (x.act ? x.d : o.got ? o.d[1] / o.got : 0)), color: C_REF, dash: '2 4' }], zero: true })}</div>
+    <div class="card"><h3>Where the year will end</h3><div class="tw"><table class="zebra"><thead><tr><th></th><th>${bl}</th><th>Forecast</th><th>Difference</th><th>If the gap so far continues</th></tr></thead><tbody>${['Sales', 'Operating profit'].map((l, j) => `<tr><td>${l}</td><td>${money(F.b[j])}</td><td>${money(F.f[j])}</td>${d(F.f[j] - F.b[j])}<td>${money(F.t[j])}</td></tr>`).join('')}</tbody></table></div>
+      <p class="note"><b>Forecast</b> = actuals for months that are complete, and the ${cl} for all the others, so it assumes every other month goes exactly to ${cl}. Now ${F.got} of ${F.n} ${one ? 'months are' : 'branch months are'} actual.${F.got * 2 < F.n ? ' With so few actuals it is still mostly the ' + cl + '.' : ''} <b>If the gap so far continues</b> repeats each branch's average monthly gap in the months still to come: a what-if, not a prediction. Operating profit is before finance cost and tax.</p></div></div>
+    ${one ? '' : `<div class="card"><h3>Operating profit by branch</h3><div class="tw"><table class="zebra"><thead><tr><th>Branch</th><th>Months with actuals</th><th>${bl}</th><th>Forecast</th><th>Difference</th><th>If the gap so far continues</th></tr></thead><tbody>${F.rows.slice().sort((a, b) => (a.f[1] - a.b[1]) - (b.f[1] - b.b[1])).map(o => `<tr><td><button class="linkbtn" data-act="scope" data-kind="unit" data-id="${o.u.id}">${esc(o.u.name)}</button></td><td>${o.got} of ${o.n}</td><td>${money(o.b[1])}</td><td>${money(o.f[1])}</td>${o.got ? d(o.f[1] - o.b[1]) : '<td>—</td>'}<td>${o.got ? money(o.t[1]) : '—'}</td></tr>`).join('')}</tbody></table></div></div>`}</section>`;
+}
 function ovBranch() {
   const u = unitById(ui.scope.id), s = ovState(), ms = ovMonths(), fy = fyMonths(ui.ym), P = ovPeriod(u, ms), A = P.A, B = P.B, K = P.K, R = s.ref === 'k' ? K : B;
   const bl = bpLabel(ms), periodTxt = s.mode === 'ytd' ? `${monthLabel(ms[0])} – ${monthLabel(ui.ym)} (year to date)` : monthLabel(ui.ym);
@@ -6387,7 +6454,7 @@ function ovBranch() {
   const head = `<div class="card ovhead"><header><h2>Branch Overview · ${esc(u.name)}</h2><span class="ovdate">Financial year ${fyLabel(ui.ym)} · ${periodTxt}</span></header>
     <div class="btns"><button class="btn primary" data-act="ov-present" title="Full screen, one chart or table per slide; manager pay never shown">▶ Present</button>${ovSeg('mode', [['m', 'Month'], ['ytd', 'Year to date']])}${ovSeg('ref', [['b', 'Against ' + bl.toLowerCase()], ['k', 'Against benchmark']])}
       <span class="note">${got}${P.got.length < ms.length ? ' · the budget is compared for the same months only' : ''}. Month: the selector at the top.</span></div>
-    <nav class="ovnav">${['Executive', 'Sales', 'Products', 'Cost efficiency', 'Wastage & overheads', 'Profitability', 'Exceptions', 'Benchmarks & tasks'].map((t, i) => `<a href="#ovs${i}">${t}</a>`).join('')}</nav></div>`;
+    <nav class="ovnav">${[['m', 'Missing entries'], [0, 'Executive'], [1, 'Sales'], [2, 'Products'], [3, 'Cost efficiency'], [4, 'Wastage & overheads'], [5, 'Profitability'], ['b', 'Break-even'], ['f', 'Forecast'], [6, 'Exceptions'], [7, 'Benchmarks & tasks']].map(([i, t]) => `<a href="#ovs${i}">${t}</a>`).join('')}</nav></div>`;
   if (!A && !B) return head + '<div class="card"><p>No budget or actual figures for this branch in this period.</p></div>';
   // 1. KPIs
   const kp = (lab, k, kind, sub, ref = R) => ovKpi(lab, A ? RT[k](A) : null, ref ? RT[k](ref) : null, k, kind, sub);
@@ -6449,7 +6516,7 @@ function ovBranch() {
       <p class="note">Sales here include sales to outlets. Finance cost and tax come after operating profit. Benchmark = benchmark ratios × budgeted sales.</p></div></div>
     <div class="card"><h3>From ${bl.toLowerCase()} to actual operating profit · ${periodTxt}</h3>${wf ? ovWaterfall({ label: bl + ' operating profit', value: opOf(B) }, wf, { label: 'Actual operating profit', value: opOf(A) }) + `<p class="note">Sales volume = change in sales at the ${bl.toLowerCase()} gross profit margin; sales mix = the effect of selling more of higher- or lower-margin categories; raw material = the categories' cost % against ${bl.toLowerCase()} (as in the chart above). Other bars are the rupee differences. The bars add up exactly to the change.</p>` : `<p class="note">${ovWhy([u], ms, B, bl)}</p>`}</div></section>`;
   // 7. Exceptions
-  return head + likeNote(ui.scope, P.got) + kpis + traj + comp + eff + wo + prof + ovExceptions(u, A, B, K, periodTxt, bl, ms) + ovExtras('ovs7', fy, m => ({ A: ovA(u, m), B: ovB(u, m), K: ovK(u, m) }), A, B, K, bl, periodTxt);
+  return head + likeNote(ui.scope, P.got) + ovMissing('ovsm', [u]) + kpis + traj + comp + eff + wo + prof + ovBeBranch(u, fy, bl) + ovForecast('ovsf', [u], fy, bl) + ovExceptions(u, A, B, K, periodTxt, bl, ms) + ovExtras('ovs7', fy, m => ({ A: ovA(u, m), B: ovB(u, m), K: ovK(u, m) }), A, B, K, bl, periodTxt);
 }
 // Budget → actual net contribution, reconciling exactly.
 function ovWaterfallData(A, B) {
@@ -6586,7 +6653,7 @@ function ovScope() {
   const head = `<div class="card ovhead"><header><h2>${isG ? 'Group' : 'Regional'} Overview · ${esc(name)}</h2><span class="ovdate">Financial year ${fyLabel(ui.ym)} · ${periodTxt}</span></header>
     <div class="btns"><button class="btn primary" data-act="ov-present" title="Full screen, one chart or table per slide; manager pay never shown">▶ Present</button>${ovSeg('mode', [['m', 'Month'], ['ytd', 'Year to date']])}${ovSeg('ref', [['b', 'Against ' + bl.toLowerCase()], ['k', 'Against benchmark']])}
       <span class="note">${s.mode === 'm' ? `${lastX.n} of ${lastX.open} branches with complete actuals for ${monthLabel(ui.ym)}` : `${P.got.length} of ${ms.length} months with actuals`}: figures compare like for like with the ${bl.toLowerCase()} of the same branches.</span></div>
-    <nav class="ovnav">${[[0, 'Executive'], [1, 'Sales'], [2, 'Products'], [3, 'Branch comparison'], [4, 'Cost & overheads'], isG ? [5, 'Production units across branches'] : null, [6, 'Expansion'], [7, 'Profitability'], [8, 'Exceptions'], [9, 'Benchmarks & tasks']].filter(Boolean).map(([n, t]) => `<a href="#ovr${n}">${t}</a>`).join('')}</nav></div>`;
+    <nav class="ovnav">${[['m', 'Missing entries'], [0, 'Executive'], [1, 'Sales'], [2, 'Products'], [3, 'Branch comparison'], [4, 'Cost & overheads'], isG ? [5, 'Production units across branches'] : null, [6, 'Expansion'], [7, 'Profitability'], ['b', 'Break-even'], ['f', 'Forecast'], [8, 'Exceptions'], [9, 'Benchmarks & tasks']].filter(Boolean).map(([n, t]) => `<a href="#ovr${n}">${t}</a>`).join('')}</nav></div>`;
   if (!A && !B) return head + '<div class="card"><p>No budget or actual figures in this period.</p></div>';
   const kp = (lab, k, kind, sub, ref = R) => ovKpi(lab, A ? RT[k](A) : null, ref ? RT[k](ref) : null, k, kind, sub);
   const ach = A && B && B.sales ? A.sales / B.sales : null;
@@ -6677,7 +6744,7 @@ function ovScope() {
     ${ex.sort((a, b) => a.impact - b.impact).slice(0, 25).map(x => `<tr><td>${x.where ? `<button class="linkbtn" data-act="scope" data-kind="unit" data-id="${x.where.id}">${esc(x.where.name)}</button>` : esc(name)}</td><td><span class="pill ${x.sev}">${x.sev === 'bad' ? 'Act' : 'Watch'}</span> ${esc(x.what)}</td><td>${f(x, x.a)}</td><td>${f(x, x.b)}</td><td>${x.isPts ? spts(x.a - x.b) : spct(x.b ? (x.a - x.b) / Math.abs(x.b) : null)}</td><td class="incb">${money(x.impact)}</td><td><button class="linkbtn" data-act="ov-var">Variance analysis →</button></td></tr>`).join('')}</tbody></table></div>${ex.length > 25 ? `<p class="note">The 25 largest of ${ex.length}.</p>` : ''}` : `<p>${A ? 'Nothing beyond the alert levels in Set-up.' : ovWhy(units, ms, B, bl)}</p>`}
     <p class="note">Each branch against its own ${bl.toLowerCase()} for the months it reported; largest effect first. Alert levels from Set-up (watch ${CFG().alerts.amber}%, act ${CFG().alerts.red}%). A sales shortfall counts only the gross profit lost on it. Some lines are part of others, so don't add them up.</p></div></section>`;
   const extras = ovExtras('ovr9', fy, m => { const x = ovScopeMonth(sc, m); return { A: x.A, B: x.A ? x.Bl : x.Bf, K: x.K }; }, A, B, K, bl, periodTxt);
-  return head + likeNote(sc, P.got) + kpis + sales + prods + heat + costs + inter + expan + prof + excs + extras;
+  return head + likeNote(sc, P.got) + ovMissing('ovrm', units) + kpis + sales + prods + heat + costs + inter + expan + prof + ovBeScope(units, ms, periodTxt) + ovForecast('ovrf', units, fy, bl) + excs + extras;
 }
 // Exception rows for one branch (shared with the branch page).
 function ovExceptionRows(u, A, B) {
@@ -6810,6 +6877,7 @@ function ovSheets() {
     for (const x of scopeUnits(sc)) { const p = ovPeriod(x, ms); rows.push([x.name, UNIT_TYPES[x.type] || x.type, N(p.A && p.A.sales), N(p.B && p.B.sales), P(p.A && p.B && p.B.sales ? p.A.sales / p.B.sales : null), ...ratios.flatMap(([, g]) => [P(p.A && g(p.A)), P(p.B && g(p.B))])]); }
     sheets.push({ name: 'Branches', rows });
   }
+  for (const [id, name] of [[isU ? '#ovsm' : '#ovrm', 'Missing entries'], [isU ? '#ovsb' : '#ovrb', 'Break-even'], [isU ? '#ovsf' : '#ovrf', 'Forecast']]) { const el = $(id); if (el) sheets.push(...domSheets(ovClean(el)).map((x, i) => ({ ...x, name: name + (i ? ` ${i + 1}` : '') }))); }
   const ex = $(isU ? '#ovs6' : '#ovr8'); if (ex) sheets.push(...domSheets(ovClean(ex)).map(s => ({ ...s, name: 'Exceptions' })));
   return sheets;
 }
